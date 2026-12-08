@@ -1,0 +1,232 @@
+# Data integration
+
+This is where a device's points are joined to the model: put on the equipment or space they belong to, named, given a unit, and their values put right. Mechanical builds the model; this page puts data on it. Devices themselves are added and learned on Data sources.
+
+## The screen
+
+- **Building**, beside the page's name: the building everything below is for.
+- **Bind**, **Points** and **Virtual points** (top right): the three tabs.
+  - **Bind** has the model on the left, the devices on the right, and what is selected in the middle.
+  - **Points** is every point of the building in one table.
+  - **Virtual points** is the points Plenum works out from other points.
+
+## Bind: put a device's points on the model
+
+A controller is not an equipment. One controller often carries the points of several equipment, so points are put on equipment one equipment at a time.
+
+1. On the right, under **Devices**, click a device to see its points. Beside each point's name is its object on the device, in the short form: AV1, BI3, MSV2 (for a Modbus point, its register: HR100). Hover it for the full identifier.
+2. Drag a point onto a row on the left, or onto the **Points** list of what is selected. To move several at once, click each one to pick it, then drag any of them.
+3. A dialog lists each point with the name it has on the device. For each, type a few letters of what it is and choose from the list: "zone air temp" finds Zone Air Temperature Sensor. The list is Brick's point names.
+4. Click **Add point**.
+
+The left side lists what a point can go on, in three groups, with how many points each has. The find box above narrows all three.
+
+- **Equipment**: the building's equipment, by name.
+- **Loops and systems**: a point that is no single equipment's goes on its loop or system: the duct pressure two exhaust fans hold together, a chilled water loop's differential pressure and its setpoint.
+- **Spaces**: a point that measures a space itself goes on the space: building pressure, or a room sensor that belongs to no equipment. A point goes on one equipment, loop or space, never two.
+
+The model is not changed here. To add an equipment, a loop or a room, use Mechanical or Spatial.
+
+The point is named in full for what it is (Zone Air Temperature Sensor), not for what the controller calls it (ZN-T). The device's own name stays visible beside it.
+
+- **Remembered names.** After you name ZN-T once, the dialog offers the same name the next time a device has a ZN-T. It is offered, not applied: check it. Nothing is offered for a device name you have not named before.
+- **Qualifier.** An equipment cannot have two points with the same name. If it has two of the same thing, give each a qualifier: North and South, or 1 and 2. The name becomes Mixed Air Temperature Sensor North. Leave it empty otherwise.
+- **New name…** If Brick has no name for the point, add your own: type the name, and choose the Brick name it is a kind of (for example Pressure Sensor). Your name is then in the list for every later point, and is exported as a subclass of the Brick name.
+- **Remove** takes a point off what it is on. It stays on its device and can be dragged again.
+
+## A point
+
+Click a point, in the **Points** list of what is selected or in the table, to see what it has. Click the owner's name under the title to go back.
+
+- **Change name…** changes what the point is, from the same list, and its qualifier. The point is renamed. The new name is the one offered the next time a device has a point of that device name.
+- **Unit**: type a few letters and choose from the units list. A unit set here is kept when the device is learned again. **Use the device's** goes back to the unit the device reports. The unit is a label: changing it does not convert the value. A point that reads 22 in °C still reads 22 if you relabel it °F. To convert, use **Adjust value…**.
+- **Value** says how the point's number is made from what the device sends: see the next section.
+- **Located in**: for an equipment's point, the room its sensor is in. A VAV that feeds three rooms has its temperature sensor in one of them. The list offers the rooms the equipment feeds or is fed by (its zone's rooms, when it is on a zone), so tie the equipment to its rooms on Mechanical first. The point still belongs to the equipment; the room shows it too. Leave it empty when the place is not known or does not matter.
+- **Read from** shows the device, the point's name, object (AV1) and unit there, and its topic. These come from the device and are not changed here.
+- **Sampling** says whether values are arriving: *sampling* when a sample came within the last three poll intervals, *not sampling* with how long ago the last one came, *no samples yet*, *device disabled*, or *not bound*. **History from** is the oldest sample Plenum still keeps for the point, and **Last sample** is the newest value and its time.
+
+## A value that reads wrong, or is in the wrong unit
+
+Some devices do not send the number you want: a register that holds tenths, so 723 means 72.3; a temperature in °F in a building kept in °C. This is a setting of the point. It is not a second point.
+
+Open the point and click **Adjust value…**.
+
+- **Divide by** or **Multiply by** a number. A register of tenths is **Divide by** 10. **As the device sends it** takes the step away.
+- **then add** a number. A minus sign takes it away from the value.
+- **Convert from** the unit the device's value is in, **to** the unit to keep. The unit to keep becomes the point's unit. Plenum converts between units that measure the same thing: °F and °C, W and kW, cfm and L/s, psi and kPa. A pair that does not is refused, and so is a unit Plenum has no factor for (pH, dB).
+
+The value is multiplied or divided first, then added to, then converted: the first two put the device's number right in the device's own unit.
+
+Under the form Plenum shows the point's latest sample three ways: what the device sent, what it reads now, and what it would read. Check it there, then click **Save**. Number points only.
+
+- What the device sent is kept as it was. **Last sample** shows the finished value, and beside it what was sent.
+- If the building's point data is streaming, the point is held from the analytics store until the building's points are published again (Publish). Its samples wait in Plenum meanwhile, and none is lost.
+- Samples already in the store stay as they were sent, until you correct them: see the next section.
+
+## Samples already stored, after a value was adjusted
+
+A meter that was a factor of ten out since it was bound is still a factor of ten out in the analytics store for all that time. Changing the adjustment puts right what is sent from then on. The earlier samples are put right only when you ask.
+
+After you save an adjustment and publish the building's points, the point shows **Samples already stored**: each stretch of its samples, with the adjustment it was sent under.
+
+1. Click **Correct them…**.
+2. **Starting from**: leave it empty for every sample from the first, or choose a date if the value was only wrong from then.
+3. Plenum counts the samples it would rewrite. Click **Correct samples**.
+
+- Every stretch that was sent under another adjustment than the present one is rewritten to read as the point does now. A stretch that already reads right is left alone.
+- What was first sent is kept in the store, in `point_data_measured`. The rewritten samples are not marked estimated: they are the measured value, read correctly.
+- Each correction is listed under the stretches with who made it and when. **Undo** takes the newest one back, and the samples read again as they were sent. The record stays, marked undone.
+- A correction is refused while samples in the range are filled or excluded on Data quality: undo those there first, correct, then fill again.
+- Findings on Data quality are not looked at again by themselves. If a range limit was tripping only because of the wrong scale, ask for the point to be checked again there.
+- One correction rewrites at most 5,000,000 samples. For more, choose a later date and correct in parts.
+
+## Points: every point in one table
+
+One row a point: what it is, what it belongs to, its unit, how its value is made, its device and its name there, and whether it is going to the analytics store.
+
+- The find box, the device list and **No unit** narrow the table. **No unit** lists the number points with no unit, with how many there are.
+- **Store** is *flowing* when the point's samples are going to the analytics store, *held* when the point changed since it was published and waits to be published again, and *not published* when its building's point data has not been started.
+- Click a point's name to open it beside the table.
+- To change several at once, tick them (the box in the heading ticks every point shown). Then choose a class and click **Set class**, or choose a unit and click **Set unit**. Every ticked point is checked first: if one is refused, none is changed. **Set unit** sets a label and converts nothing. **Clear** unticks them.
+
+## Virtual points: a value worked out from other points
+
+A virtual point is a point like any other: it has a name, a unit and an equipment, meter or space it belongs to, and its samples are in the analytics store. Its samples do not come from a device. Plenum works them out from other points by a formula you write: a total of several meters, a difference, an average.
+
+It is not for a device value that reads wrong. That is **Adjust value…** on the point itself.
+
+1. Click **New virtual point**.
+2. **Belongs to**: the equipment, meter, loop or space it is a point of. Type a few letters of its name or its kind ("ahu 3", "chiller", "main elec") and choose. The buttons above the list narrow it to **Equipment**, **Meters**, **Loops and systems** or **Spaces**. Every meter on Utilities is under Meters.
+3. **What it is**: type a few letters and choose from Brick's point names. **Name** starts as that name; change it if the owner has one already.
+4. **Unit**: the unit of the result. Plenum does not convert inside a formula. If you add points that are in different units, it says so and still lets you save.
+5. **Formula**: name each point the value is made of in square brackets, with arithmetic between them. Use the **Add a point** box under the formula to find one. It opens on the points of what you chose in Belongs to; **Whole building** shows every point, grouped by the kind of thing that owns it. Type a point's name, its owner, what it is or its unit ("supply air temp", "kW", "AHU-3"). Each row shows the owner, the unit, and *held* or *not published* when the point is not going to the store. Choosing one puts it into the formula where the cursor was, and the list stays open for the next; press Esc or click away to close it.
+6. Click **Draw it** to see what the formula gives over the last day in the store, with each point it reads drawn beneath. Nothing is saved by this.
+7. Click **Make virtual point**, then publish the building's points (Publish). It is worked out from the first time all of its points have samples.
+
+Writing a formula:
+
+- A point of the same owner is written by its name: `[Supply Air Temperature Sensor]`. A point of another owner is written with the owner first: `[Chiller 1: Electric Power Sensor]`.
+- Between them: `+ - * /`, parentheses, and `abs(x)`, `min(a, b)`, `max(a, b)`. Numbers are written plainly: `([A] + [B]) / 2`.
+- A formula reads at most 12 points. It may read another virtual point, but not itself, and not through a chain more than five deep.
+- A true/false point counts as 1 or 0.
+- Under the formula Plenum says which points it read the names as, or what is wrong, as you type.
+
+How it is worked out:
+
+- **One value every** is its step: one value at each step, on the clock. Left as it is, the step is the longest interval among the points it reads, or five minutes.
+- At each step every point gives its latest sample at or before that time, if it is recent enough: within three steps, or longer for a point that is sampled less often or kept on change.
+- If a point it reads has no recent sample, or its sample there was excluded on Data quality, the virtual point has no value at that step. It is a gap, not a guess. Fix the point it reads, and the gap closes.
+- If a point it reads was filled on Data quality, the virtual point's value there is marked estimated.
+- It is worked out again after every few minutes' new samples. When a point it reads is filled, excluded or corrected, that stretch is worked out again.
+- Renaming a point it reads changes nothing: the formula follows the new name.
+
+The list shows each virtual point's **Calculation**: *not published* until the building's points are published, *waiting* or *calculating* while its history is worked out, *up to date*, *held*, or *stopped* with the reason when you hover it.
+
+- Click a virtual point to change it. Changing its formula, step or unit holds it until the building's points are published again, and its whole history is then worked out again. **Save** asks first.
+- **Remove** takes it out of the model. Its samples stay in the store.
+- A point that a formula reads cannot be removed or unbound until the formula is changed.
+- Data quality does not check a virtual point's samples. A fault in one is a fault in a point it reads or in its formula.
+
+**Suggested totals**: for each meter marked virtual on Utilities (a sum of the meters under it), Plenum lists the sums it would make, one for each thing every meter under it measures. Click **Review…** to open one, check or change it, and make it. Nothing is made until you do.
+
+## Templates: one virtual point for every equipment of a kind
+
+A template is a virtual point written once for a kind of equipment and made on every equipment of that kind: the temperature difference across every air handler, the load of every chiller. A template is of no building. It serves them all, and is listed above the virtual points whichever building is chosen.
+
+To make one:
+
+1. Click **New template** and give it a name.
+2. **For every**: the kind of equipment. Kinds under it are taken in: Air Handling Unit takes in every kind of air handler. A meter is equipment, so a kind of meter can be chosen.
+3. **It makes a**, **Named**, **Unit**: the point each equipment gets. The name is the class's name unless you type one.
+4. Write the **Formula**, naming each point by what it is in [square brackets]:
+
+   ```
+   [Return Air Temperature Sensor] - [Supply Air Temperature Sensor]
+   ```
+
+   The **Add a point** box under the formula lists what the equipment of that kind have: by what a point is (its Brick class) first, then by name where a name differs from the class. *On 12 of 14* is how many of them have exactly one such point, which is where the formula can be read. Choosing one puts it into the formula.
+
+   On each equipment a name is read first as a point of that equipment with that name, then as its one point of that Brick class or of a class under it. Only the equipment's own points can be named.
+5. As you type, the panel says how many equipment can have the point and which cannot, with why. The **Draw it for** button works the formula out for one of them over the last day.
+6. Click **Save template**. No point is made yet.
+7. Click **Apply…**. Plenum lists the equipment that will get the point (untick any you do not want), how many already have it, and those that cannot, with why. Click the **Make** button, then publish the building's points.
+
+Three more worked examples to copy and change to your own classes and units:
+
+| For every | It makes | Formula |
+|---|---|---|
+| Chiller | Chilled water temperature difference, °F | `[Chilled Water Return Temperature Sensor] - [Chilled Water Supply Temperature Sensor]` |
+| Variable Air Volume Box | Air flow error, cfm | `[Supply Air Flow Sensor] - [Supply Air Flow Setpoint]` |
+| Electrical Meter | Power in MW, MW | `[Electric Power Sensor] / 1000` |
+
+What to know:
+
+- Plenum never makes a point by itself. When equipment is added, or one gains the point it was missing, the template's row says how many more can have it. Open it and **Apply…** again.
+- An equipment that cannot have the point is not an error. The reason is a gap in the model: it has no such point, the point has no class, or two points fit the name. Fix it on Bind or Points and apply again. Where two points are of the named class, name the one meant by its point name.
+- Each point a template makes is an ordinary virtual point: worked out, published and held like any other. The list shows which template it is from.
+- Changing a template changes every point it made. **Save** says how many first. Each that is published is held until its building's points are published again, and its history is then worked out again. A point the new formula cannot be read on stays as it was, and is listed.
+- A point a template made is not changed by hand. Open it and click **Detach** to make it an ordinary virtual point; the template then leaves it alone, and may make its point on that equipment again.
+- **Remove** on a template asks whether the points it made go too. Kept, they are ordinary virtual points.
+- A template's formula cannot yet read a point of other equipment (the air handler that feeds a box), or add up however many meters are under one. Building totals are under **Suggested totals**.
+
+## Many points at once: a table
+
+Controllers of one kind run one program, so their points are the same objects under the same numbers. You do not bind two hundred boxes by hand, and you do not have to learn each one first. Work the first controller out, then give the agent a table with one row for each point:
+
+```
+device,object,target,brick_class,qualifier,historian_id
+VAV-201,AV5,VAV-201,Discharge Air Flow Sensor,,
+VAV-201,AV51,EAV-201,Exhaust Air Flow Setpoint,,
+```
+
+- device is the controller, by its name on Data sources. object is the object on it, written as AV5 or in full as analogValue,5.
+- target is the equipment the point goes on. It is per row, so one controller's points are divided between the equipment it runs: a supply box and its exhaust box.
+- brick_class is what the point is, in Brick's words. qualifier tells two of the same apart on one equipment.
+- historian_id is optional: the point's record ID in the system that holds its history today.
+- A controller that was never learned takes the object as you wrote it. A controller that was learned is checked: a row naming an object it does not have is refused.
+
+Drop the file into the agent and say which building it is for. The agent shows what it would bind and every row with a problem. Nothing is written until no row has one and you say go. A table can be run again: points already bound that way are left alone.
+
+## With the agent or the shell
+
+Everything on this page can be asked of the agent, which shows what it would change before it changes it. From the shell:
+
+```
+plenum points list "Building A" --no-unit
+plenum points adjust <point id> --divide 10
+plenum points adjust <point id> --from "°F" --to "°C" --commit
+plenum points set <point id> <point id> --unit "%" --commit
+plenum points history <point id>
+plenum points correct <point id> --since 2026-11-01 --commit
+plenum points undo-correction <correction id> --commit
+```
+
+Virtual points:
+
+```
+plenum virtual list "Building A"
+plenum virtual check "Main Meter" "[Meter A: Electric Power Sensor] + [Meter B: Electric Power Sensor]"
+plenum virtual set --owner "Main Meter" --class "Electric Power Sensor" --unit kW --formula "[Meter A: Electric Power Sensor] + [Meter B: Electric Power Sensor]" --commit
+plenum virtual proposals "Building A"
+```
+
+Templates:
+
+```
+plenum virtual template list
+plenum virtual template set --name "AHU temperature difference" --for "Air Handling Unit" --class "Differential Temperature Sensor" --unit "°F" --formula "[Return Air Temperature Sensor] - [Supply Air Temperature Sensor]" --commit
+plenum virtual template apply "AHU temperature difference" "Building A"
+plenum virtual template apply "AHU temperature difference" "Building A" --commit
+plenum virtual template remove "AHU temperature difference" --commit
+plenum virtual detach <point id> --commit
+```
+
+Each is a dry run until `--commit`.
+
+## Not here yet
+
+- Python for a virtual point where a formula is not enough.
+- A virtual point that is true/false or a state: the result is a number.
+- Turning a counter into a rate inside a formula.
+- A template that reads a point of other equipment, or adds up the meters under one.
+- One setting for the same point on many equipment of a kind.

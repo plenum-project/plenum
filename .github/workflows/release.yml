@@ -1,0 +1,46 @@
+name: Release
+
+# Tag a version (v0.1.0, v0.2.0a1 ...) on GitHub and this builds the UI and
+# three wheels and attaches them to the release: Plenum's, so an operator
+# installs with pip and no Node on the box, and the two a VOLTTRON node
+# installs (node/credentials, node/distech). All three carry the tag's
+# version; the build stops if one does not.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: ui
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install build
+      - run: python -m build --wheel
+      - run: python -m build --wheel --outdir dist node/credentials
+      - run: python -m build --wheel --outdir dist node/distech
+      - name: Three wheels, all at the tag's version
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          ls dist
+          test -f "dist/plenum-$v-py3-none-any.whl"
+          test -f "dist/plenum_node_credentials-$v-py3-none-any.whl"
+          test -f "dist/plenum_node_distech-$v-py3-none-any.whl"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.whl
+          prerelease: ${{ contains(github.ref_name, 'a') || contains(github.ref_name, 'b') || contains(github.ref_name, 'rc') }}
+          generate_release_notes: true

@@ -1,0 +1,3217 @@
+"""Plenum GDF, the Grounded Data Foundation for Buildings.
+
+Command line: a front on `plenum.ops`, no logic of its own.
+
+`plenum --help` lists every command, and `plenum COMMAND --help` its options.
+The usual first ones: migrate, brick-load, load-locations, status, user add, web.
+
+Every command takes `--json` to print the operation's result as the MCP
+server would return it. Loads write by default here (a person typed the
+command) and take `--dry-run`; the ops functions themselves default to a
+dry run, which is what an agent gets.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import getpass
+import json
+import os
+import sys
+from pathlib import Path
+
+import psycopg
+
+from plenum import __version__, ops
+from plenum.db import acting, connect
+from plenum.ops import activity as activity_ops
+from plenum.ops import alerts as alerts_ops
+from plenum.ops import credentials as credential_ops
+from plenum.ops import diagnostics as diagnostics_ops
+from plenum.ops import publish as publish_ops
+from plenum.ops import quality as quality_ops
+from plenum.ops import quality_checks as quality_checks_ops
+from plenum.ops import quality_fix as quality_fix_ops
+from plenum.ops import quality_rules as quality_rules_ops
+from plenum.ops import sampling as sampling_ops
+from plenum.ops import stream as stream_ops
+from plenum.ops import users as user_ops
+from plenum.ops import virtual_calc as virtual_calc_ops
+from plenum.ops.results import Result
+
+# an optional dependency's import name -> the extra that installs it (pyproject.toml)
+_EXTRA_FOR_MODULE = {
+    "brickschema": "brick",
+    "bacpypes3": "bacnet",
+    "requests": "distech",
+    "modbus_tk": "modbus",
+    "openpyxl": "xlsx",
+}
+
+
+def _emit(args: argparse.Namespace, result: Result, text: str, errors: list[str] = ()) -> None:
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2, default=str))
+        return
+    if errors and getattr(result, "ok", True) is False:
+        # A refused write: say so, and not the line that describes success.
+        print("refused — nothing was changed:", file=sys.stderr)
+    else:
+        print(text)
+    for line in errors:
+        print("  " + line, file=sys.stderr)
+
+
+def cmd_migrate(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        r = ops.migrate(conn)
+    _emit(args, r, "applied: " + (", ".join(r.applied) if r.applied else "nothing (up to date)"))
+    return 0
+
+
+def cmd_brick_load(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        r = ops.brick_load(conn, args.file)
+    _emit(
+        args,
+        r,
+        f"Brick {r.brick_version}: {r.classes} classes ({r.deprecated} deprecated), "
+        f"{r.subclass_edges} subclass edges",
+    )
+    return 0
+
+
+def _upgrade_lines(s: dict) -> list[str]:
+    """What a release changes for the model, a line a kind."""
+    c = s["classes"]
+    lines = [
+        f"Brick {s['version']} ({s['source']}) against {s['was']}",
+        f"  classes: {c['after']} ({c['added']} added, {c['removed']} gone, "
+        f"{c['newly_deprecated']} newly deprecated)",
+        f"  findings: {s['before']['violations']} violation(s) now, "
+        f"{s['after']['violations']} under this release",
+    ]
+    for m in s["model_classes"]:
+        to = f", use {m['replaced_by']}" if m["replaced_by"] else ""
+        lines.append(f"  {m['change']}: {m['curie']} ({m['entities']} in the model{to})")
+    for f in s["new_findings"]:
+        lines.append(f"  new {f['severity']}: {f['said']}")
+    for f in s["resolved_findings"]:
+        lines.append(f"  no longer reported: {f['said']}")
+    for d in s["stale"]:
+        lines.append(f"  approved, no longer reported: {d['said']} ({d['reason']})")
+    for w in s["reworded"]:
+        d = w["deviation"]
+        lines.append(f"  approved, rule reworded: {d['said']} ({d['reason']})")
+        lines.append(f"      was: {w['was']}")
+        lines.append(f"      now: {w['now']}")
+    return lines
+
+
+def cmd_brick_upgrade(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        if args.discard:
+            r = ops.brick_upgrade_discard(conn)
+            _emit(args, r, "; ".join(r.notes))
+            return 0
+        if args.file:
+            raw = Path(args.file).read_bytes()
+            r = ops.brick_upgrade_check(conn, raw, Path(args.file).name, args.by or _cli_actor())
+            if r.ok and args.commit:
+                sha = r.summary["sha256"]
+                checked = r.summary
+                r = ops.brick_upgrade_load(conn, args.by or _cli_actor(), sha)
+                r.summary = r.summary or checked
+        elif args.commit:
+            r = ops.brick_upgrade_load(conn, args.by or _cli_actor())
+        else:
+            info = ops.brick_release(conn)
+            lines = [f"in use: {info.brick} ({info.classes} classes, {info.deprecated} deprecated)"]
+            for m in info.deprecated_in_use:
+                to = f", use {m.replaced_by}" if m.replaced_by else ""
+                lines.append(f"  deprecated: {m.curie} ({m.entities} in the model{to})")
+            if info.pending:
+                lines.append("checked, not loaded (load it with --commit):")
+                lines += _upgrade_lines(info.pending["summary"])
+            _emit(args, info, "\n".join(lines))
+            return 0
+    lines = _upgrade_lines(r.summary) if r.summary else []
+    if r.ok:
+        lines.append(
+            "loaded: run `plenum validate-brick`"
+            if r.committed
+            else "checked, not loaded: load it with `plenum brick-upgrade --commit`"
+        )
+    _emit(args, r, "\n".join(lines), r.problems)
+    return 0 if r.ok else 1
+
+
+def cmd_load_locations(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        r = ops.load_locations(
+            conn,
+            args.file,
+            mapping=args.mapping,
+            source=args.source,
+            commit=not args.dry_run,
+            under=args.under,
+        )
+    head = f"run {r.run_id}" if r.committed else "dry run (nothing written)"
+    text = (
+        f"{head}: created {r.created}, updated {r.updated}, unchanged {r.unchanged}, "
+        f"reinstated {r.reinstated}, missing {len(r.missing)}; "
+        f"{r.locations.have} of {r.locations.population} locations have their parent"
+        + (f"; collections {r.collections} ({r.memberships} members)" if r.collections else "")
+        + (f"; into {r.under}" if r.under else "")
+    )
+    for n in r.notes:
+        text += f"\n  {n}"
+    for m in r.missing:
+        text += (
+            f"\n  missing since {m.missing_since:%Y-%m-%d}: {m.external_id}  {m.name}  ({m.curie})"
+        )
+    errors = list(r.problems)
+    if r.unknown_classes:
+        errors.append("(run `plenum brick-load` if the class exists in the Brick release)")
+    _emit(args, r, text, errors)
+    return 0 if r.ok else 1
+
+
+def cmd_load_attributes(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        r = ops.load_attributes(conn, args.file, args.mapping, commit=not args.dry_run)
+    head = f"run {r.run_id}" if r.committed else "dry run (nothing written)"
+    text = (
+        f"{head}: matched {r.rows.have} of {r.rows.population} rows, attributes {r.attributes}, "
+        f"identifiers {r.identifiers_added}, unmatched {len(r.unmatched)}"
+    )
+    if args.json:
+        _emit(args, r, text, r.problems)
+    else:
+        # The rows that matched are loaded; the ones that did not are named.
+        # Before 0.26.0 this printed "refused: nothing was changed" over a
+        # load that had been written (the Activity page showed it had).
+        print(text)
+        for line in r.problems:
+            print("  " + line, file=sys.stderr)
+    return 0
+
+
+def cmd_export_brick(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        r = ops.export_brick(conn, args.out, base=args.base)
+    _emit(args, r, f"wrote {r.triples} triples to {r.path}")
+    return 0
+
+
+def cmd_validate_brick(args: argparse.Namespace) -> int:
+    try:
+        with connect(args.database_url) as conn:
+            r = ops.validate_brick(conn, file=args.file, base=args.base)
+    except psycopg.OperationalError:
+        if not args.file:
+            raise
+        # a Turtle file can be checked with no database: against the packaged Brick
+        r = ops.validate_brick(file=args.file, base=args.base)
+    text = f"{len(r.violations)} violation(s), {len(r.warnings)} warning(s), against {r.brick}"
+    if r.deviations:
+        text += f"\n{len(r.deviations)} approved deviation(s):"
+        for d in r.deviations:
+            text += f"\n  {d.said} — {d.reason} ({d.approved_by}, {d.approved_at:%Y-%m-%d})"
+    if r.stale:
+        text += f"\n{len(r.stale)} approved deviation(s) the check no longer reports:"
+        for d in r.stale:
+            text += f"\n  {d.said} ({d.id})"
+    if args.json:
+        _emit(args, r, text)
+    else:
+        # a check that finds violations is a finding, not a refused write
+        print(text)
+        for block in (*r.warnings, *r.violations):
+            print("  " + block, file=sys.stderr)
+    return 0 if r.ok else 1
+
+
+def _deviation_line(d) -> str:
+    where = f" [{d.subject.building}]" if d.subject.building else ""
+    line = f"{d.id}  {d.said}{where}\n    {d.reason} — {d.approved_by}, {d.approved_at:%Y-%m-%d}"
+    if d.revoked_at:
+        line += f"; revoked by {d.revoked_by}, {d.revoked_at:%Y-%m-%d}"
+    return line
+
+
+def cmd_deviations(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        if args.action == "approve":
+            if not args.subject:
+                print("approve needs the entity the finding is about", file=sys.stderr)
+                return 2
+            finding = {"subject": args.subject, "path": args.path or "", "object": args.object}
+            r = ops.approve_deviations(
+                conn, [finding], args.reason or "", args.by or "", commit=not args.dry_run
+            )
+        elif args.action == "revoke":
+            if not args.subject:
+                print("revoke needs the deviation's id", file=sys.stderr)
+                return 2
+            r = ops.revoke_deviation(conn, args.subject, args.by or "", commit=not args.dry_run)
+        else:
+            listed = ops.deviations(conn, revoked=args.revoked)
+            lines = [_deviation_line(d) for d in (*listed.deviations, *listed.revoked)]
+            _emit(args, listed, "\n".join(lines) or "no approved deviations from Brick")
+            return 0
+    done = "approved" if args.action == "approve" else "revoked"
+    head = done if r.committed else f"dry run — would be {done}"
+    lines = [_deviation_line(d) for d in r.deviations] or ["(already approved: nothing to add)"]
+    _emit(args, r, head + ":\n" + "\n".join(lines), r.problems)
+    return 0 if r.ok else 1
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        r = ops.status(conn)
+    lines = [f"{c.entities:>8}  {c.curie}" for c in r.by_class]
+    lines.append(f"{r.roots:>8}  location(s) with no parent")
+    lines.append(f"{r.missing_from_source:>8}  location(s) no longer listed by their source")
+    if r.migrations_pending:
+        lines.append(f"pending migrations: {', '.join(r.migrations_pending)}")
+    _emit(args, r, "\n".join(lines))
+    return 0
+
+
+def cmd_activity(args: argparse.Namespace) -> int:
+    """Who changed what, newest first: the Activity page, from a shell. On
+    the host everything is shown, the setup and sign-ins included."""
+    with connect(args.database_url) as conn:
+        r = activity_ops.activity(
+            conn,
+            admin=True,
+            before=args.before,
+            who=args.who,
+            area=args.area,
+            q=args.find,
+            limit=args.limit,
+        )
+    out = []
+    for e in r.entries:
+        how = f" through {e.via}" if e.via else ""
+        out.append(f"{e.at.astimezone():%Y-%m-%d %H:%M}  {e.who}{how}")
+        out += [f"    {ln.area}: {ln.text}" for ln in e.lines]
+    if not out:
+        out.append("Nothing was changed, or nothing matches.")
+    if r.older:
+        out.append(f"Older: plenum activity --before {r.older}")
+    _emit(args, r, "\n".join(out))
+    return 0
+
+
+def _alerts(args: argparse.Namespace, conn) -> int:
+    """`plenum diagnostics alerts`: where warnings are sent and the last ones;
+    `--test` sends a test to each place."""
+    if args.test:
+        t = alerts_ops.test()
+        _emit(args, t, f"test sent to: {', '.join(t.sent_to)}" if t.sent_to else "", t.problems)
+        return 0 if t.ok else 1
+    a = alerts_ops.alerts(conn)
+    out = [
+        f"webhook: {a.webhook or 'not set'}",
+        f"email:   {', '.join(a.email_to) or 'nobody'}"
+        + (f" through {a.mail_server}" if a.mail_server else ""),
+    ]
+    if not a.webhook and not (a.email_to and a.mail_server):
+        out.append("Nowhere to send to: set it on the Diagnostics page (Alerts), or in plenum.env.")
+    out.append("")
+    out += [
+        f"{r.first_seen:%Y-%m-%d %H:%M}  {r.state:<8}  {r.text}  [{r.told}]"
+        + (f"  ({r.error})" if r.error else "")
+        for r in a.recent
+    ] or ["No alerts yet."]
+    _emit(args, a, "\n".join(out), a.problems)
+    return 0
+
+
+def cmd_diagnostics(args: argparse.Namespace) -> int:
+    """How the install is keeping up: the Diagnostics page's figures and
+    warnings, from a shell. `collect` takes one minute's figures by hand
+    (plenum-web does it by itself); `line` moves a warning line."""
+    with connect(args.database_url) as conn:
+        if args.action == "collect":
+            c = diagnostics_ops.collect(conn)
+            text = (
+                "another collection took this minute's figures"
+                if c.busy
+                else f"{c.figures} figures kept"
+            )
+            _emit(args, c, text, c.problems)
+            return 0 if c.ok else 1
+        if args.action == "line":
+            value = None if args.value.lower() == "default" else float(args.value)
+            ln = diagnostics_ops.set_line(conn, args.key, value)
+            _emit(args, ln, f"{ln.key}: {ln.value:g}" if ln.ok else "", ln.problems)
+            return 0 if ln.ok else 1
+        if args.action == "alerts":
+            return _alerts(args, conn)
+        r = diagnostics_ops.report(conn, "long" if args.long else "recent")
+    out = [f"Plenum {r.version}"]
+    if r.collected_at is None:
+        out.append(
+            "No figures in the last five minutes: plenum-web takes them while it runs "
+            "(or `plenum diagnostics collect`)."
+        )
+    out.append(
+        "\n".join(["WARNINGS"] + [f"  {w.text}" for w in r.warnings])
+        if r.warnings
+        else "No warnings."
+    )
+    for section in r.sections:
+        out.append("")
+        out.append(section.title.upper())
+        for group in section.groups:
+            if group.title:
+                out.append(f"  {group.title}" + (f": {group.note}" if group.note else ""))
+            for block in group.blocks:
+                head = f"    {block.title}: " if block.title else "    "
+                rows = [f"{x.label} {x.text}" + (" (!)" if x.warn else "") for x in block.rows]
+                if rows:
+                    out.append(head + "; ".join(rows))
+                if block.table:
+                    for row in block.table.rows:
+                        out.append("    " + "  ".join(row))
+    out.append("")
+    out.append("WARNING LINES")
+    for ln in r.lines:
+        moved = "" if ln.value == ln.default else f" (Plenum's own: {ln.default:g})"
+        out.append(f"  {ln.key:<12} {ln.label}: {ln.value:g} {ln.unit}{moved}")
+    _emit(args, r, "\n".join(out))
+    return 1 if r.warnings else 0
+
+
+def cmd_wiki(args: argparse.Namespace) -> int:
+    """A building's wiki page from a shell: list, show, set from a file."""
+    with connect(args.database_url) as conn:
+        if args.action == "list":
+            r = ops.wiki(conn, hidden=args.all)
+            pages = [b for b in r.buildings if b.has_page or args.all]
+            lines = [
+                f"{b.name} ({b.code or '-'}): "
+                + (
+                    f"revision {b.revision}, {b.chars:,} characters, by {b.updated_by or '?'}"
+                    if b.has_page
+                    else "no page"
+                )
+                for b in pages
+            ]
+            _emit(args, r, "\n".join(lines) or "no building has a wiki page")
+            return 0
+        if args.action == "show":
+            r = ops.wiki(conn, args.building, revision=args.revision)
+            if r.ok and r.text is None:
+                text = f"{r.building.name} has no wiki page"
+            else:
+                text = r.text or ""
+            _emit(args, r, text, r.problems)
+            return 0 if r.ok else 1
+        body = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+        e = ops.set_wiki(
+            conn, args.building, body, by=_cli_actor(), note=args.note, commit=args.commit
+        )
+        if e.problems:
+            text = ""
+        elif not e.changed:
+            text = e.notes[0]
+        else:
+            text = (
+                f"{'saved' if e.committed else 'would save'} {e.target.name}'s page: "
+                f"{e.before['chars']:,} -> {e.after['chars']:,} characters"
+                + ("" if e.committed else "\n(dry run; --commit to save)")
+            )
+        _emit(args, e, text, e.problems)
+        return 0 if e.ok else 1
+
+
+def _when(t) -> str:
+    return t.strftime("%Y-%m-%d %H:%M") + " UTC" if t else "never"
+
+
+def _quality_lines(q) -> str:
+    if q.busy:
+        return "data quality: another run is at work"
+    lines = [
+        f"data quality, {b.name}: "
+        + (
+            f"NOT CHECKED: {b.error}"
+            if b.error
+            else f"{b.points} points checked through {_when(b.checked_through)}, "
+            f"{b.found} new findings"
+            + (f", {b.cleared} cleared (samples arrived late)" if b.cleared else "")
+            + ("" if b.caught_up else "; more to check, the next run goes on")
+        )
+        for b in q.buildings
+    ]
+    return "\n".join(lines) or "data quality: no building's point data is streaming"
+
+
+KIND_WORDS = quality_ops.KIND_WORDS
+
+
+def cmd_quality(args: argparse.Namespace) -> int:
+    """Data quality: what the checks found, device health, an older range."""
+    with connect(args.database_url) as conn:
+        a = args.action
+        if a == "run":
+            q = quality_ops.run(conn, budget_s=args.seconds)
+            _emit(args, q, _quality_lines(q), q.problems)
+            return 0 if q.ok else 1
+        if a == "health":
+            h = quality_ops.device_health(conn, args.building)
+            lines = [
+                f"{d.health.colour:<6} {d.label}: "
+                + (
+                    "nothing was due"
+                    if d.health.delivery is None
+                    else f"delivery {d.health.delivery}%, data "
+                    + ("-" if d.health.data is None else f"{d.health.data}%")
+                )
+                + f"  [{d.points} points"
+                + (f", {d.now} findings now" if d.now else "")
+                + "]"
+                for d in h.devices
+            ]
+            _emit(args, h, "\n".join(lines) or "no device has points in the store")
+            return 0
+        if a == "check":
+            r = quality_ops.check_range(
+                conn,
+                args.building,
+                args.start,
+                args.end,
+                point=args.point,
+                budget_s=None,
+                commit=args.commit,
+            )
+            text = ""
+            if r.ok:
+                text = (
+                    f"{r.target.name}: {r.points} points, {_when(r.start)} to {_when(r.end)}: "
+                    + (
+                        f"{r.found} new findings"
+                        if r.committed
+                        else "would be put through the checks (dry run; --commit to do it)"
+                    )
+                )
+            _emit(args, r, text, r.problems)
+            return 0 if r.ok else 1
+        if a == "preview":
+            p = quality_fix_ops.preview(conn, args.id, value=args.value)
+            lines = []
+            if p.ok:
+                lines.append(f"{p.point}: {p.note}")
+                for m in p.methods:
+                    if m.usable:
+                        said = f"{m.first:g}" if m.first == m.last else f"{m.first:g} to {m.last:g}"
+                        said += f" {p.unit}" if p.unit else ""
+                    else:
+                        said = f"not here: {m.why_not}"
+                    star = "  (Plenum would start with this)" if m.suggested else ""
+                    lines.append(f"  {m.method:<7} {m.words:<22} {said}{star}")
+            _emit(args, p, "\n".join(lines), p.problems)
+            return 0 if p.ok else 1
+        if a == "fill":
+            r = quality_fix_ops.fill(
+                conn,
+                args.id,
+                args.method,
+                value=args.value,
+                note=args.note,
+                by=_cli_actor(),
+                commit=args.commit,
+            )
+            text = ""
+            if r.ok:
+                text = f"{r.point}: {r.words}. {r.note}" + (
+                    f"\nto undo it: plenum quality undo {r.correction} --commit"
+                    if r.committed
+                    else "\n(dry run; --commit to do it)"
+                )
+            _emit(args, r, text, r.problems)
+            return 0 if r.ok else 1
+        if a == "undo":
+            r = quality_fix_ops.undo(
+                conn,
+                correction_id=None if args.finding else args.id,
+                finding_id=args.id if args.finding else None,
+                by=_cli_actor(),
+                commit=args.commit,
+            )
+            text = ""
+            if r.ok:
+                n = f"{r.corrections} correction{'' if r.corrections == 1 else 's'}"
+                text = (
+                    f"{n} undone ({r.samples:,} samples). {r.note}"
+                    if r.committed
+                    else f"would undo {n} ({r.samples:,} samples)\n(dry run; --commit to do it)"
+                )
+            _emit(args, r, text, r.problems)
+            return 0 if r.ok else 1
+        if a == "history":
+            h = quality_fix_ops.corrections(conn, args.building)
+            lines = []
+            for c in h.corrections:
+                state = {
+                    "done": "",
+                    "undone": f"  [undone by {c.undone_by or 'someone'}]",
+                    "writing": "  [did not finish: undo it]",
+                    "failed": "  [failed: undo it]",
+                }[c.state]
+                lines.append(
+                    f"{c.made_at:%Y-%m-%d %H:%M}  {c.point}: {c.words}, {c.samples:,} "
+                    f"sample{'' if c.samples == 1 else 's'} "
+                    f"{'added' if c.added else 'replaced' if c.outcome == 'fill' else 'excluded'}"
+                    f", {c.first_ts:%Y-%m-%d %H:%M} to {c.last_ts:%Y-%m-%d %H:%M} UTC, "
+                    f"by {c.made_by or 'someone'}{state}\n    {c.id}"
+                )
+            _emit(args, h, "\n".join(lines) or "no corrections yet", h.problems)
+            return 0 if h.ok else 1
+        if a == "decide":
+            r = quality_ops.decide(
+                conn,
+                args.ids,
+                args.outcome,
+                note=args.note,
+                again=args.again,
+                by=_cli_actor(),
+                commit=args.commit,
+            )
+            text = ""
+            if r.ok:
+                text = (
+                    f"{'' if r.committed else 'would set: '}{r.decided} "
+                    f"finding{'' if r.decided == 1 else 's'}: {r.outcome_words}"
+                    + "".join(f"\n{x}, from the next run" for x in r.rules)
+                    + (f"\n{r.note}" if r.note else "")
+                    + ("" if r.committed else "\n(dry run; --commit to do it)")
+                )
+            _emit(args, r, text, r.problems)
+            return 0 if r.ok else 1
+        if a == "checks":
+            got = quality_checks_ops.quality_checks(conn)
+            lines = [
+                f"{c.name}, {c.group_words}: {c.words}  [{c.checked} of {c.points} points"
+                + (f"; set by {c.set_by}" if c.set_by else "")
+                + "]"
+                + ("  OFF" if c.off else "")
+                + (f"  NOT IN USE: {c.problem}" if c.problem else "")
+                for c in got.checks
+            ]
+            _emit(args, got, "\n".join(lines) or "no custom checks")
+            return 0
+        if a == "custom":
+            if args.remove:
+                r = quality_checks_ops.remove_quality_check(
+                    conn, args.name, by=_cli_actor(), commit=args.commit
+                )
+            elif not (args.group and args.condition):
+                print("give the group and the condition, or --remove", file=sys.stderr)
+                return 2
+            else:
+                r = quality_checks_ops.set_quality_check(
+                    conn,
+                    args.name,
+                    args.group,
+                    args.condition,
+                    minutes=args.minutes,
+                    unit=args.unit,
+                    off=args.off,
+                    by=_cli_actor(),
+                    commit=args.commit,
+                )
+            text = ""
+            if r.ok and r.check:
+                k = r.check
+                text = (
+                    (
+                        f"{'' if r.committed else 'would remove: '}{k.name}: removed "
+                        f"(it was {r.before})"
+                        if args.remove
+                        else f"{'' if r.committed else 'would set: '}{k.name}, "
+                        f"{k.group_words}: {k.words}"
+                        + (" (off)" if k.off else "")
+                        + (f" (it was {r.before})" if r.before else "")
+                        + f"\n{k.checked} of {k.points} points in the store would be checked"
+                    )
+                    + f"\n{r.note}"
+                    + ("" if r.committed else "\n(dry run; --commit to do it)")
+                )
+            _emit(args, r, text, r.problems)
+            return 0 if r.ok else 1
+        if a == "look":
+            r = quality_checks_ops.look(
+                conn,
+                args.building,
+                args.group,
+                args.condition,
+                args.start,
+                args.end,
+                minutes=args.minutes,
+                unit=args.unit,
+            )
+            lines = []
+            if r.ok:
+                lines.append(
+                    f"{r.group_words}: {r.condition}\n{r.total} found"
+                    + (f" ({len(r.found)} listed)" if r.truncated else "")
+                    + f". {r.note}"
+                )
+                for x in r.found:
+                    read = f"{x.low:g}" if x.low == x.high else f"{x.low:g} to {x.high:g}"
+                    lines.append(
+                        f"  {x.owner} {x.point}: {x.started_at:%Y-%m-%d %H:%M} to "
+                        f"{x.ended_at:%Y-%m-%d %H:%M} UTC, {x.samples:,} "
+                        f"sample{'' if x.samples == 1 else 's'}, read {read}"
+                        + (f" {x.unit}" if x.unit else "")
+                    )
+            _emit(args, r, "\n".join(lines), r.problems)
+            return 0 if r.ok else 1
+        if a == "rules":
+            got = quality_rules_ops.quality_rules(conn)
+            lines = [
+                f"rule, {KIND_WORDS[r.check]}, {r.group_words}: {r.words}  [{r.points} points"
+                + (f"; set by {r.set_by}" if r.set_by else "")
+                + "]"
+                + (f"  NOT IN USE: {r.problem}" if r.problem else "")
+                for r in got.rules
+            ] + [
+                f"default, {KIND_WORDS[d['check']]}, {d['group_words']}"
+                + (f" in {d['unit']}" if d["unit"] else "")
+                + f": {d['words']}"
+                for d in got.defaults
+            ]
+            _emit(args, got, "\n".join(lines))
+            return 0
+        if a == "rule":
+            if args.remove:
+                r = quality_rules_ops.remove_quality_rule(
+                    conn, args.check, args.group, unit=args.unit, commit=args.commit
+                )
+            else:
+                r = quality_rules_ops.set_quality_rule(
+                    conn,
+                    args.check,
+                    args.group,
+                    off=args.off,
+                    low=args.low,
+                    high=args.high,
+                    size=args.size,
+                    hours=args.hours,
+                    zero_ok=args.zero_ok,
+                    intervals=args.intervals,
+                    unit=args.unit,
+                    by=_cli_actor(),
+                    commit=args.commit,
+                )
+            text = ""
+            if r.ok and r.rule:
+                what = f"{KIND_WORDS[r.rule.check]}, {r.rule.group_words}"
+                text = (
+                    (
+                        f"{'' if r.committed else 'would: '}{what}: rule removed "
+                        f"(it was {r.before})"
+                        if args.remove
+                        else f"{'' if r.committed else 'would set: '}{what}: {r.rule.words}"
+                        + (f" (it was {r.before})" if r.before else "")
+                    )
+                    + f"\n{r.rule.points} points in the store are in this group\n{r.note}"
+                    + ("" if r.committed else "\n(dry run; --commit to do it)")
+                )
+            _emit(args, r, text, r.problems)
+            return 0 if r.ok else 1
+        r = quality_ops.findings(
+            conn,
+            args.building,
+            kind=args.kind,
+            state=args.state,
+            since=args.since,
+            area=args.area,
+            limit=args.limit,
+            outcome=args.outcome,
+        )
+        lines = []
+        if r.ok:
+            lines.append(
+                f"{r.target.name}: {r.total} findings, {r.now} going on now, "
+                f"{r.undecided} to decide; checked through "
+                f"{_when(r.checked_through)}"
+                + (f"; last run failed: {r.last_error}" if r.last_error else "")
+            )
+
+            def when(x) -> str:
+                return f"({_when(x.started_at)}" + (
+                    f" to {_when(x.ended_at)})" if x.ended_at else ", still)"
+                )
+
+            def said(x) -> str:
+                if not x.outcome:
+                    return ""
+                return f"  [{quality_ops.OUTCOME_WORDS.get(x.outcome, 'decided in part')}]"
+
+            for o in r.outages:
+                lines.append(f"Outage, {o.node}: {o.words}, {o.points} points  {when(o)}{said(o)}")
+                if args.ids:
+                    lines.append("      ids: " + " ".join(o.ids))
+            for area, count in (("utility", r.utility), ("mechanical", r.mechanical)):
+                if not count:
+                    continue
+                lines.append(f"{area.capitalize()}: {count} findings")
+                for d in r.devices:
+                    groups = [g for g in d.groups if g.area == area]
+                    if not groups:
+                        continue
+                    h = d.health
+                    lines.append(
+                        f"  {d.label}  [{h.colour}"
+                        + ("" if h.delivery is None else f", delivery {h.delivery}%")
+                        + ("" if h.data is None else f", data {h.data}%")
+                        + "]"
+                    )
+                    for g in groups:
+                        who = (
+                            f"{g.findings[0].owner} {g.findings[0].point}"
+                            if g.points == 1
+                            else f"{g.points} points"
+                        )
+                        lines.append(f"    {g.kind_words}, {who}: {g.words}  {when(g)}{said(g)}")
+                        if args.ids:
+                            lines.append("      ids: " + " ".join(f.id for f in g.findings))
+            if r.truncated:
+                lines.append(
+                    f"{r.listed} of them are listed, those going on now first: narrow it with "
+                    "--kind, --state, --area or --since, or raise --limit"
+                )
+        _emit(args, r, "\n".join(lines), r.problems)
+        return 0 if r.ok else 1
+
+
+def cmd_sampling(args: argparse.Namespace) -> int:
+    """Sampling rules: which of a point's samples are kept in the store."""
+    with connect(args.database_url) as conn:
+        if args.action == "list":
+            got = sampling_ops.sampling_rules(conn)
+            lines = [
+                ("default, " if r.default else "rule, ")
+                + f"{r.group_words}: {r.words}"
+                + (f" ({got.read_every})" if r.keep == "every" and got.read_every else "")
+                + f"  [{r.points} of {got.points} points"
+                + (f"; set by {r.set_by}" if r.set_by and r.set_by != "plenum" else "")
+                + "]"
+                + (f"  NOT IN USE: {r.problem}" if r.problem else "")
+                for r in got.rules
+            ]
+            _emit(args, got, "\n".join(lines))
+            return 0
+        if args.action == "set":
+            r = sampling_ops.set_sampling_rule(
+                conn,
+                args.group,
+                every_minutes=args.every,
+                on_change=args.on_change,
+                heartbeat_minutes=args.heartbeat,
+                by=_cli_actor(),
+                commit=args.commit,
+            )
+        else:
+            r = sampling_ops.remove_sampling_rule(
+                conn, args.group, by=_cli_actor(), commit=args.commit
+            )
+        text = ""
+        if r.ok and r.rule:
+            where = "; ".join(f"{c.building} {c.points}" for c in r.buildings) or "none"
+            what = (
+                f"{r.rule.group_words}: {r.rule.words}"
+                if args.action == "set"
+                else f"{r.rule.group_words}: rule removed (it was {r.before})"
+            )
+            text = (
+                f"{'' if r.committed else 'would set: ' if args.action == 'set' else 'would: '}"
+                f"{what}\n{r.points_changed} points kept differently ({where})\n{r.note}"
+                + ("" if r.committed else "\n(dry run; --commit to do it)")
+            )
+        _emit(args, r, text, r.problems)
+        return 0 if r.ok else 1
+
+
+def cmd_publish(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        a = args.action
+        if a == "status":
+            r = publish_ops.publish_status(conn)
+            s = r.store
+            lines = [
+                f"store: {s.username}@{s.host}:{s.port}/{s.database}"
+                if s.configured
+                else "store: not set up (plenum publish store ...)",
+                f"building records: {_publish_state(r.building_list)}  ({r.building_count} "
+                f"buildings, {r.records_changed} not published as they are now)",
+            ]
+            for b in r.buildings:
+                areas = (b.spatial, b.mechanical, b.utilities, b.wiki, b.points)
+                if all(a.status == "never" for a in areas) and not args.all:
+                    continue
+                lines.append(f"  {b.name} ({b.code or '-'})")
+                lines.append(f"    spatial:    {_publish_state(b.spatial)}")
+                lines.append(f"    mechanical: {_publish_state(b.mechanical)}")
+                lines.append(f"    utilities:  {_publish_state(b.utilities)}")
+                lines.append(f"    wiki:       {_publish_state(b.wiki)}")
+                lines.append(f"    point data: {_points_state(b.points)}")
+            for kind, names in r.unplaced.items():
+                lines.append(
+                    f"in no building, so never published: {len(names)} {kind} "
+                    f"({', '.join(names[:8])}{', ...' if len(names) > 8 else ''})"
+                )
+            for line in r.added:
+                lines.append(f"total adds several meters (double if they measure the same): {line}")
+            _emit(args, r, "\n".join(lines))
+            return 0
+        if a == "store":
+            password = getpass.getpass(
+                "The store account's password (empty keeps the one stored): "
+            )
+            r = publish_ops.set_store_settings(
+                conn,
+                args.host,
+                args.username,
+                port=args.port,
+                database=args.database,
+                secure=args.secure,
+                password=password or None,
+                actor=_cli_actor(),
+            )
+            _emit(args, r, f"saved: {r.username}@{r.host}:{r.port}/{r.database}", r.problems)
+            return 0 if r.ok else 1
+        if a == "test":
+            c = publish_ops.test_store(conn, actor=_cli_actor())
+            print(
+                f"OK: ClickHouse {c.version}, database {c.database}"
+                if c.ok
+                else "NOT USABLE:\n  " + "\n  ".join(c.problems)
+            )
+            return 0 if c.ok else 1
+        if a == "stream":
+            t = stream_ops.stream(conn, budget_s=args.seconds)
+            lines = [
+                f"{b.name}: "
+                + (
+                    f"NOT SENT: {b.error}"
+                    if b.error
+                    else f"{b.rows} samples of {b.flowing} points"
+                    + (f", {b.waiting} points waiting for a person" if b.waiting else "")
+                    + (
+                        f", samples came late for {b.late} virtual point"
+                        f"{'' if b.late == 1 else 's'}, worked out again there"
+                        if b.late
+                        else ""
+                    )
+                    + ("" if b.caught_up else "; more to send, the next run goes on")
+                )
+                for b in t.buildings
+            ]
+            text = (
+                "another run is at work"
+                if t.busy
+                else "\n".join(lines) or "no building's point data is streaming"
+            )
+            _emit(args, t, text, t.problems)
+            if t.ok and not t.busy:
+                # the virtual points are worked out from what was just sent (0.21.0)
+                v = virtual_calc_ops.run(conn, budget_s=args.quality_seconds)
+                for p in v.points:
+                    if args.json or not (p.samples or p.error):
+                        continue
+                    did = f"NOT WORKED OUT: {p.error}" if p.error else f"{p.samples:,} samples"
+                    more = "" if p.caught_up or p.error else "; more to do, the next run goes on"
+                    print(f"  virtual point {p.name}: {did}{more}")
+                for line in v.problems:
+                    print("  " + line, file=sys.stderr)
+            if t.ok and not t.busy and not args.no_quality:
+                # the samples just sent go through the checks (0.20.0)
+                q = quality_ops.run(conn, budget_s=args.quality_seconds)
+                if not args.json:
+                    print(_quality_lines(q))
+                for line in q.problems:
+                    print("  " + line, file=sys.stderr)
+                return 0 if q.ok else 1
+            return 0 if t.ok else 1
+        if a == "stop":
+            w = stream_ops.stop_streaming(conn, args.building, by=_cli_actor(), commit=args.commit)
+            text = (
+                f"{w.target.name}'s point data is stopped; what is in the store stays"
+                if w.committed
+                else f"would stop {w.target.name}'s point data\n(dry run; --commit to stop it)"
+                if w.target and w.ok
+                else ""
+            )
+            _emit(args, w, text, w.problems)
+            return 0 if w.ok else 1
+        if a == "start":
+            r = stream_ops.start_streaming(conn, args.building, by=_cli_actor(), commit=args.commit)
+            n = r.rows.get("point", 0)
+            text = (
+                f"{r.target.name}'s point data is streaming: {n} points published as "
+                f"publish {r.publish_no}; the samples already stored are sent first"
+                if r.committed
+                else f"would start {r.target.name}'s point data: {n} points"
+                "\n(dry run; --commit to start it)"
+                if r.target and r.ok
+                else ""
+            )
+            _emit(args, r, text, r.problems)
+            return 0 if r.ok else 1
+        if a == "changed":
+            c = publish_ops.publish_changed(
+                conn, by=_cli_actor(), commit=args.commit, first=args.first
+            )
+            names = (
+                "\n  ".join(
+                    f"{x['building']}, {x['area']}" + (" (first time)" if x["first"] else "")
+                    for x in c.areas
+                )
+                or "nothing"
+            )
+            if c.problems:
+                text = "\n".join(c.problems)
+            elif c.committed:
+                text = f"published:\n  {names}"
+            else:
+                text = f"to publish:\n  {names}" + (
+                    "\n(dry run; --commit to publish them)" if c.areas else ""
+                )
+            _emit(args, c, text)
+            return 0 if c.ok else 1
+        r = publish_ops.publish(
+            conn,
+            a,
+            getattr(args, "building", None),
+            by=_cli_actor(),
+            commit=args.commit,
+        )
+        what = f"{r.target.name}, {r.area}" if r.target else "every building's record"
+        if r.record:
+            what += " (with the building's own record)"
+        counts = ", ".join(f"{n} {t}" for t, n in r.rows.items())
+        if r.withdrawn:
+            text = (
+                f"{r.target.name}'s wiki page was taken down: "
+                + (
+                    "it is out of the store"
+                    if r.committed
+                    else "publishing takes it out of the store"
+                )
+                + ("" if r.committed else "\n(dry run; --commit to publish)")
+            )
+        elif r.committed:
+            text = f"published {what} as publish {r.publish_no}: {counts}"
+        else:
+            text = (
+                f"would publish {what}: {counts}"
+                + ("" if r.changed else "  (nothing changed since the last publish)")
+                + "\n(dry run; --commit to publish)"
+            )
+        _emit(args, r, text, r.problems)
+        return 0 if r.ok else 1
+
+
+def _points_state(s) -> str:
+    if s.status == "never":
+        return s.blocked or ("off" if s.count else "no points bound")
+    if s.streaming:
+        newest = (
+            f"newest sample sent {s.newest_sent:%Y-%m-%d %H:%M} UTC"
+            if s.newest_sent
+            else "nothing sent yet"
+        )
+        text = f"streaming, {s.flowing} of {s.count} points, {newest}"
+    else:
+        text = "stopped"
+    if s.status == "changed":
+        text += f"; CHANGED since publish {s.publish_no}"
+        if s.waiting:
+            text += f" ({s.waiting} waiting for a person)"
+    if s.last_error:
+        text += f"; last run failed: {s.last_error}"
+    return text
+
+
+def _publish_state(s) -> str:
+    if s.blocked:
+        return s.blocked
+    if s.status == "never":
+        return "never published"
+    when = s.published_at.strftime("%Y-%m-%d %H:%M") if s.published_at else "?"
+    what = "up to date" if s.status == "current" else "CHANGED since"
+    return f"{what} (publish {s.publish_no}, {when}, by {s.published_by or '?'})"
+
+
+def cmd_completeness(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        r = ops.completeness(conn, site=args.site, stage=args.stage, blocking_only=args.blocking)
+    if args.site and not r.site_ids:
+        _emit(args, r, f"no site named {args.site!r}")
+        return 1
+    lines = []
+    for c in r.checks:
+        lines.append(
+            f"{c.severity:<9} {c.code:<26} {c.count.have:>6} of {c.count.population:<6} "
+            f"gap {c.gap:<6} {c.description}"
+        )
+        if c.gap:
+            lines.append(f"          closes by: {c.closes_by}")
+            for s in c.samples:
+                lines.append(f"          - {s.external_id or s.id}  {s.name}  ({s.curie})")
+    lines.append("passes" if r.passes else f"blocked by {len(r.blocking)} check(s)")
+    _emit(args, r, "\n".join(lines))
+    return 0 if r.passes else 1
+
+
+def _render_node(n: ops.core.Node, indent: int, out: list[str]) -> None:
+    ids = " ".join(f"{k}:{v}" for k, v in n.identifiers.items())
+    st = f" [{n.space_type}]" if n.space_type else ""
+    out.append(f"{'  ' * indent}{n.name}  ({n.curie}){st}  {ids}")
+    for a in n.attributes:
+        unit = f" {a.unit}" if a.unit else ""
+        out.append(
+            f"{'  ' * indent}  · {a.key} = {a.value}{unit}  <{a.source_system} {a.confidence:.2f}>"
+        )
+    for c in n.children:
+        _render_node(c, indent + 1, out)
+    hidden = n.child_count - len(n.children)
+    if hidden > 0:
+        out.append(f"{'  ' * (indent + 1)}… {hidden} more (raise --depth)")
+
+
+def cmd_tree(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        r = ops.tree(conn, root=args.root, depth=args.depth, attributes=not args.no_attributes)
+    out: list[str] = []
+    for n in r.roots:
+        _render_node(n, 0, out)
+    _emit(args, r, "\n".join(out) if out else "(no locations)")
+    return 0
+
+
+def cmd_inspect(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        r = ops.inspect_source(args.file, conn)
+    lines = [
+        f"{r.file}: {r.rows} rows, header at row {r.skip_rows + 1}, "
+        f"delimiter {r.delimiter!r}, {r.encoding}"
+    ]
+    for c in r.columns:
+        flag = " unique" if c.unique else ""
+        lines.append(
+            f"  {c.name:<28} {c.type:<7} {c.non_empty:>6} filled {c.distinct:>6} distinct{flag}"
+            f"   e.g. {', '.join(c.samples[:3])}"
+        )
+    for p in r.presets:
+        lines.append(f"  preset fits: {p.name} ({p.source}, {p.columns_used} columns)")
+    _emit(args, r, "\n".join(lines))
+    return 0
+
+
+def _groups_text(groups) -> list[str]:
+    lines = []
+    for g in groups:
+        subj = ", ".join(
+            str(x.get("value", x.get("column", x.get("preset", x)))) for x in g.subjects
+        )
+        more = f" (+{g.count - len(g.subjects)} more)" if g.count > len(g.subjects) else ""
+        lines.append(
+            f"  {g.group_key:<36} {g.kind:<14} {g.method:<22} {g.count:>4} × "
+            f"{json.dumps(g.proposed)}  {g.confidence:.2f}\n      {subj}{more}"
+        )
+    return lines
+
+
+def cmd_propose_mapping(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        r = ops.propose_mapping(conn, args.file, args.scope, args.source)
+    lines = [
+        f"{r.columns.have} of {r.columns.population} columns classified; "
+        f"{r.values.have} of {r.values.population} room-type values classified"
+    ]
+    lines += _groups_text(r.groups)
+    for c in r.unclassified_columns:
+        lines.append(f"  unclassified column: {c.name}  ({c.type}, {c.distinct} distinct)")
+    for v in r.unclassified_values:
+        lines.append(f"  unclassified value: {v['value']!r} in {v['column']} ({v['rows']} rows)")
+    _emit(args, r, "\n".join(lines))
+    return 0
+
+
+def cmd_proposals(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        r = ops.proposals(conn, args.scope, args.status, args.kind)
+    lines = [f"{r.total} {r.status} proposal(s) in {r.scope!r}, {len(r.groups)} group(s)"]
+    lines += _groups_text(r.groups)
+    _emit(args, r, "\n".join(lines))
+    return 0
+
+
+def cmd_decide(args: argparse.Namespace) -> int:
+    value = json.loads(args.value) if args.value else None
+    with connect(args.database_url) as conn:
+        r = ops.decide(
+            conn, args.decision, args.group, args.ids, value, args.scope, args.by, args.note
+        )
+    _emit(args, r, f"{r.decision}: {r.decided} proposal(s); {r.aliases_learned} alias(es) learned")
+    return 0 if r.decided else 1
+
+
+def cmd_edit(args: argparse.Namespace) -> int:
+    kw = {"by": args.by or "cli", "note": args.note, "commit": args.commit}
+    with connect(args.database_url) as conn:
+        if args.action == "rename":
+            r = ops.rename(conn, args.target, args.name, **kw)
+        elif args.action == "move":
+            r = ops.move(conn, args.target, None if args.root else args.parent, **kw)
+        elif args.action == "create":
+            r = ops.create(conn, args.name, args.brick_class, args.parent, args.space_type, **kw)
+        elif args.action == "remove":
+            r = ops.remove(conn, args.target, **kw)
+        elif args.action == "link":
+            r = ops.link(conn, args.target, args.source, args.external_id, **kw)
+        elif args.action == "unlink":
+            r = ops.unlink(conn, args.target, args.source, **kw)
+        elif args.action == "set":
+            r = ops.set_attribute(conn, args.target, args.key, args.value, args.unit, **kw)
+        elif args.action == "clear":
+            r = ops.clear_attribute(conn, args.target, args.key, **kw)
+        elif args.action == "define":
+            r = ops.define_attribute(
+                conn, args.key, args.label, args.applies_to, args.datatype, args.unit, None, **kw
+            )
+        elif args.action == "create-equipment":
+            r = ops.create_equipment(
+                conn, args.name, args.brick_class, args.location, args.connection, **kw
+            )
+        elif args.action == "bind":
+            r = ops.bind(conn, args.point, args.target, args.name, args.brick_class, **kw)
+        elif args.action == "bind-connection":
+            r = ops.bind_connection(conn, args.connection, args.target, args.brick_class, **kw)
+        elif args.action == "unbind":
+            r = ops.unbind(conn, args.point, **kw)
+        else:
+            r = ops.restore(conn, args.target, **kw)
+    who = (
+        f"{r.target.name} ({r.target.curie})"
+        if r.target
+        else getattr(args, "name", args.key if hasattr(args, "key") else "")
+    )
+    verb = "committed" if r.committed else "dry run (add --commit)"
+    if isinstance(r, ops.BindResult):
+        pts = ", ".join(p.name for p in r.points[:8]) + (" …" if len(r.points) > 8 else "")
+        _emit(args, r, f"{r.action} {who}: {len(r.points)} point(s) {pts} [{verb}]", r.problems)
+        return 0 if r.ok else 1
+    extra = f"; {r.descendants} descendant(s) with it" if r.descendants else ""
+    _emit(args, r, f"{r.action} {who}: {r.before} -> {r.after}{extra} [{verb}]", r.problems)
+    return 0 if r.ok else 1
+
+
+def cmd_trend(args: argparse.Namespace) -> int:
+    """Points over time, read from the analytics store (what Trends shows)."""
+    import datetime as dt
+
+    end = args.end or dt.datetime.now(dt.UTC).replace(tzinfo=None).isoformat()
+    start = (
+        args.start
+        or (
+            dt.datetime.fromisoformat(end.replace("Z", "+00:00")) - dt.timedelta(hours=24)
+        ).isoformat()
+    )
+    with connect(args.database_url) as conn:
+        r = ops.trend(conn, args.points, start, end, args.interval, args.time_zone)
+    lines = []
+    for p in r.points:
+        unit = f" {p.unit}" if p.unit else ""
+        lines.append(f"{p.owner}: {p.name} ({p.samples} samples){unit}")
+        if p.problem:
+            lines.append("  " + p.problem)
+        for t, v, _lo, _hi, mark in p.values:
+            lines.append(f"  {t}  {'' if v is None else v}{'  ' + mark if mark else ''}")
+    _emit(args, r, "\n".join(lines), r.problems)
+    return 0 if r.ok else 1
+
+
+def cmd_virtual(args: argparse.Namespace) -> int:
+    """Virtual points: points worked out from other points by a formula."""
+    with connect(args.database_url) as conn:
+        a = args.action
+        if a == "list":
+            r = ops.virtual_points(conn, args.building)
+            lines = [
+                f"{p.owner}: {p.name} = {p.formula}  [{p.unit or 'no unit'}; every "
+                f"{p.step_s} s; {p.words}]  {p.id}"
+                for p in r.points
+            ]
+            _emit(args, r, "\n".join(lines) or "no virtual points", r.problems)
+            return 0 if r.ok else 1
+        if a == "check":
+            c = ops.check_virtual_formula(conn, args.owner, args.formula, args.step)
+            text = ""
+            if c["ok"]:
+                reads = ", ".join(f"{i['owner']}: {i['name']}" for i in c["inputs"])
+                text = f"{c['formula']}\n  every {c['step_s']} s; reads {reads}"
+                for n in c["notes"]:
+                    text += "\n  " + n
+            if args.json:
+                print(json.dumps(c, default=str))
+            else:
+                print(text or "NOT USABLE:\n  " + "\n  ".join(c["problems"]))
+            return 0 if c["ok"] else 1
+        if a == "proposals":
+            got = ops.virtual_total_proposals(conn, args.building)
+            if args.json:
+                print(json.dumps(got, default=str))
+            else:
+                for x in got["proposals"]:
+                    unit = x["unit"] or "no unit"
+                    print(f"{x['owner_name']}: {x['name']} [{unit}] = {x['formula']}")
+                for n in got["notes"]:
+                    print("  " + n)
+                if not got["proposals"]:
+                    print("nothing to propose")
+            return 0
+        if a == "run":
+            v = virtual_calc_ops.run(conn, budget_s=args.seconds)
+            lines = [
+                f"{p.name}: "
+                + (f"NOT WORKED OUT: {p.error}" if p.error else f"{p.samples:,} samples")
+                + ("" if p.caught_up or p.error else "; more to do, the next run goes on")
+                for p in v.points
+            ]
+            _emit(args, v, "\n".join(lines) or "no virtual point is published", v.problems)
+            return 0 if v.ok else 1
+        if a == "template":
+            return _virtual_template(args, conn)
+        if a == "detach":
+            r = ops.detach_virtual_point(conn, args.point, by=args.by or "cli", commit=args.commit)
+            verb = "committed" if r.committed else "dry run (add --commit)"
+            _emit(args, r, "\n".join(r.notes) + f" [{verb}]", r.problems)
+            return 0 if r.ok else 1
+        if a == "remove":
+            r = ops.remove_virtual_point(conn, args.point, by=args.by or "cli", commit=args.commit)
+            verb = "committed" if r.committed else "dry run (add --commit)"
+            _emit(args, r, f"{r.target.name if r.target else ''} removed [{verb}]", r.problems)
+            return 0 if r.ok else 1
+        r = ops.set_virtual_point(
+            conn,
+            args.point,
+            owner=args.owner,
+            brick_class=args.brick_class,
+            name=args.name,
+            unit=args.unit,
+            formula=args.formula,
+            step_s=args.step,
+            by=args.by or "cli",
+            commit=args.commit,
+        )
+        text = ""
+        if r.ok:
+            verb = "committed" if r.committed else "dry run (add --commit)"
+            said = ", ".join(f"{k}: {v}" for k, v in r.after.items())
+            who = r.target.name if r.target else args.name or "new virtual point"
+            text = f"{who}: {said} [{verb}]"
+            for n in r.notes:
+                text += "\n  " + n
+        _emit(args, r, text, r.problems)
+        return 0 if r.ok else 1
+
+
+def _virtual_template(args: argparse.Namespace, conn) -> int:
+    """`plenum virtual template ...`: one virtual point for a kind of equipment."""
+    t = args.template_action
+    if t == "list":
+        r = ops.virtual_templates(conn)
+        lines = []
+        for x in r.templates:
+            step = f"every {x.step_s} s" if x.step_s else "step from its inputs"
+            lines.append(
+                f"{x.name}: for {x.for_label}, makes {x.point_name} [{x.unit or 'no unit'}; "
+                f"{step}] = {x.formula}\n  {x.made} made, {x.could} more can have it, "
+                f"{x.cannot} cannot  {x.id}"
+            )
+        _emit(args, r, "\n".join(lines) or "no templates", r.problems)
+        return 0 if r.ok else 1
+    if t == "apply":
+        r = ops.apply_virtual_template(
+            conn, args.template, args.building, args.only, by=args.by or "cli", commit=args.commit
+        )
+    elif t == "remove":
+        r = ops.remove_virtual_template(
+            conn, args.template, args.points, by=args.by or "cli", commit=args.commit
+        )
+    else:
+        r = ops.set_virtual_template(
+            conn,
+            args.template,
+            name=args.name,
+            for_class=args.for_class,
+            brick_class=args.brick_class,
+            point_name=args.point_name,
+            unit=args.unit,
+            formula=args.formula,
+            step_s=args.step,
+            by=args.by or "cli",
+            commit=args.commit,
+        )
+    lines = []
+    if r.ok:
+        verb = "committed" if r.committed else "dry run (add --commit)"
+        said = ", ".join(f"{n} {k}" for k, n in r.counts.items())
+        lines.append(f"{r.template.name}: {said or t} [{verb}]")
+        words = {
+            "will": "gets the point" if r.committed else "will get the point",
+            "has": "has it already",
+            "cannot": "cannot",
+            "changed": "changed",
+            "same": "as it was",
+            "kept": "kept as it was",
+        }
+        for p in r.places:
+            where = f"{p.building}/{p.equipment}" if p.building else p.equipment
+            lines.append(f"  {where}: {words[p.state]}{': ' + p.why if p.why else ''}")
+        lines.extend("  " + n for n in r.notes)
+    _emit(args, r, "\n".join(lines), r.problems)
+    return 0 if r.ok else 1
+
+
+def cmd_points(args: argparse.Namespace) -> int:
+    """Data integration: every point of a building, and a point's adjustment."""
+    with connect(args.database_url) as conn:
+        if args.action == "list":
+            r = ops.model_points(
+                conn, args.building, args.query, "unit" if args.no_unit else None, limit=args.limit
+            )
+            lines = [
+                f"{p.owner}: {p.name}  [{p.unit or 'no unit'}"
+                + (f"; {p.adjustment}" if p.adjustment else "")
+                + f"; {p.store}]  {p.device or ''} {p.device_name or ''}  {p.id}"
+                for p in r.points
+            ]
+            if r.ok:
+                lines.append(
+                    f"{r.total} point(s)"
+                    + (f", {r.no_unit} with no unit" if r.no_unit else "")
+                    + (f", {r.held} held from the store" if r.held else "")
+                    + (f"; showing {len(r.points)}" if len(r.points) < r.total else "")
+                )
+            _emit(args, r, "\n".join(lines), r.problems)
+            return 0 if r.ok else 1
+        if args.action == "set":
+            r = ops.set_points(
+                conn,
+                args.points,
+                brick_class=args.brick_class,
+                unit=args.unit,
+                by=args.by or "cli",
+                commit=args.commit,
+            )
+            verb = "committed" if r.committed else "dry run (add --commit)"
+            _emit(
+                args,
+                r,
+                f"{len(r.changed)} point(s) changed, {r.unchanged} already so [{verb}]",
+                r.problems,
+            )
+            return 0 if r.ok else 1
+        if args.action == "history":
+            h = ops.point_history(conn, args.point)
+            lines = []
+            for s in h.stretches:
+                start = "the first sample" if s.from_first else f"{s.after:%Y-%m-%d %H:%M} UTC"
+                end = f"to {s.through:%Y-%m-%d %H:%M} UTC" if s.through else "on"
+                lines.append(f"from {start} {end}: {s.words or 'as the device sends it'}")
+            for c in h.corrections:
+                since = f"{c.since:%Y-%m-%d %H:%M} UTC" if c.since else "the first sample"
+                lines.append(
+                    f"corrected {c.at:%Y-%m-%d %H:%M} by {c.by or '?'}: {c.samples:,} samples "
+                    f"from {since} to {c.words or 'as the device sends it'} [{c.state}]  {c.id}"
+                )
+            if h.ok:
+                lines.append(
+                    "earlier samples can be corrected (points correct)"
+                    if h.can_correct
+                    else f"nothing to correct: {h.why_not}"
+                )
+            _emit(args, h, "\n".join(lines), h.problems)
+            return 0 if h.ok else 1
+        if args.action in ("correct", "undo-correction"):
+            if args.action == "correct":
+                since = dt.datetime.fromisoformat(args.since) if args.since else None
+                c = ops.correct_history(
+                    conn, args.point, since=since, by=args.by or "cli", commit=args.commit
+                )
+            else:
+                c = ops.undo_history(conn, args.id, by=args.by or "cli", commit=args.commit)
+            verb = "committed" if c.committed else "dry run (add --commit)"
+            since = f"{c.since:%Y-%m-%d %H:%M} UTC" if c.since else "the first sample"
+            text = f"{c.point}: {c.samples:,} samples from {since} [{verb}]"
+            if c.note:
+                text += "\n  " + c.note
+            _emit(args, c, text if c.ok else "", c.problems)
+            return 0 if c.ok else 1
+        r = ops.adjust_point(
+            conn,
+            args.point,
+            multiply=args.multiply,
+            divide=args.divide,
+            add=args.add,
+            convert_from=args.convert_from,
+            convert_to=args.convert_to,
+            by=args.by or "cli",
+            commit=args.commit,
+        )
+        text = ""
+        if r.ok:
+            verb = "committed" if r.committed else "dry run (add --commit)"
+            text = f"{r.target.name}: {r.after['adjustment'] or 'as the device sends it'}"
+            if "reads" in r.after:
+                text += (
+                    f"; its latest sample ({r.after['device_sent']} from the device) reads "
+                    f"{r.after['reads']:g} {r.after['unit'] or ''}".rstrip()
+                    + f", was {r.before['reads']:g} {r.before['unit'] or ''}".rstrip()
+                )
+            text += f" [{verb}]"
+            for n in r.notes:
+                text += "\n  " + n
+        _emit(args, r, text, r.problems)
+        return 0 if r.ok else 1
+
+
+def cmd_build_mapping(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        r = ops.build_mapping(
+            conn, args.scope, args.name, args.source, args.file, commit=not args.dry_run
+        )
+    head = f"saved as {r.name!r}" if r.saved else "dry run (not saved)"
+    text = f"{head}: hierarchy {' > '.join(r.hierarchy) or '-'}; columns {len(r.columns_used)}"
+    if not args.json:
+        text += "\n" + r.toml
+    _emit(args, r, text, r.problems)
+    return 0 if not r.problems else 1
+
+
+def cmd_mappings(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        r = ops.mappings(conn)
+    lines = [
+        f"  {m.name:<28} {m.origin:<8} {m.source_system:<10} {len(m.columns)} columns"
+        for m in r.mappings
+    ]
+    _emit(args, r, "\n".join(lines) if lines else "(no mappings)")
+    return 0
+
+
+def _write_verb(r) -> str:
+    return "written" if r.committed else "dry run"
+
+
+def cmd_node(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        if args.action == "register":
+            r = ops.register_node(conn, args.code, args.label, args.host, commit=not args.dry_run)
+            _emit(args, r, f"node {args.code}: {r.after} [{_write_verb(r)}]", r.problems)
+            return 0 if r.ok else 1
+        if args.action == "set":
+            r = ops.set_node(conn, args.code, args.label, args.host, commit=not args.dry_run)
+            _emit(
+                args, r, f"node {args.code}: {r.before} -> {r.after} [{_write_verb(r)}]", r.problems
+            )
+            return 0 if r.ok else 1
+        if args.action == "token":
+            return _node_token(args, conn)
+        if args.action == "revoke":
+            r = credential_ops.revoke_tokens(conn, args.code, actor=_cli_actor())
+            _emit(args, r, f"node {args.code}: tokens revoked", r.problems)
+            return 0 if r.ok else 1
+        if args.action == "tokens":
+            r = credential_ops.tokens(conn, args.code)
+            lines = [
+                f"{t.node:<12} {t.prefix}…  issued {t.created_at:%Y-%m-%d %H:%M}"
+                f" by {t.created_by or '-'}"
+                f"  last used {t.last_used_at or 'never'}"
+                f"  {'REVOKED ' + str(t.revoked_at) if t.revoked_at else 'active'}"
+                for t in r.tokens
+            ]
+            _emit(args, r, "\n".join(lines) or "no tokens")
+            return 0
+        r = ops.nodes(conn)
+    lines = [
+        f"{n.code:<12} {n.label:<24} conn {n.connections:>4} ({n.enabled} enabled)  "
+        f"points {n.bound_points:>5}  last {n.last_sample_at or '-'}  24h {n.samples_24h}"
+        for n in r.nodes
+    ]
+    _emit(args, r, "\n".join(lines) or "no nodes")
+    return 0
+
+
+def _cli_actor() -> str:
+    import getpass
+
+    try:
+        return f"cli:{getpass.getuser()}"
+    except Exception:  # noqa: BLE001 - no user name is not an error here
+        return "cli"
+
+
+def _node_token(args: argparse.Namespace, conn) -> int:
+    """Issue a node token. Printed once (or written to --out, mode 600);
+    Plenum keeps only its hash. Issuing revokes the node's earlier tokens."""
+    out = Path(args.out) if args.out else None
+    if out is not None and out.exists() and not args.force:
+        print(f"{out} exists; --force to replace it", file=sys.stderr)
+        return 1
+    r = credential_ops.issue_token(conn, args.code, actor=_cli_actor())
+    if not r.ok:
+        _emit(args, r, f"node {args.code}: no token", r.problems)
+        return 1
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as fh:
+            fh.write(r.token + "\n")
+        os.chmod(out, 0o600)
+        print(f"node {r.node}: token {r.prefix}… written to {out} (mode 600)", file=sys.stderr)
+    else:
+        print(r.token)
+        print(
+            f"node {r.node}: token {r.prefix}… — shown once; install it on the node "
+            "(runbook §8.6). Plenum keeps only its hash.",
+            file=sys.stderr,
+        )
+    if r.revoked:
+        print(f"  {r.revoked} earlier token(s) revoked", file=sys.stderr)
+    return 0
+
+
+def _read_secret(args: argparse.Namespace) -> str:
+    """From stdin when piped (--stdin), else a hidden prompt, asked twice.
+    Never from an argument: that would land in shell history and `ps`."""
+    import getpass
+
+    if args.stdin or not sys.stdin.isatty():
+        return sys.stdin.readline().rstrip("\r\n")
+    first = getpass.getpass(f"secret for {args.name}: ")
+    if getpass.getpass("again: ") != first:
+        raise SystemExit("the two entries differ; nothing was saved")
+    return first
+
+
+def _new_password(prompt: str) -> str:
+    import getpass
+
+    if not sys.stdin.isatty():
+        return sys.stdin.readline().rstrip("\r\n")
+    first = getpass.getpass(prompt)
+    if len(first) < user_ops.MIN_PASSWORD:
+        raise SystemExit(
+            f"the password must be at least {user_ops.MIN_PASSWORD} characters; nothing was saved"
+        )
+    if getpass.getpass("again: ") != first:
+        raise SystemExit("the two entries differ; nothing was saved")
+    return first
+
+
+def cmd_user(args: argparse.Namespace) -> int:
+    """Accounts for the web app. Run on the host: the first admin is made
+    here, and this is the way back in if every admin is locked out."""
+    with connect(args.database_url) as conn:
+        a = args.action
+        if a == "add":
+            r = user_ops.add_user(
+                conn,
+                args.username,
+                _new_password(f"password for {args.username}: "),
+                args.role,
+                args.name,
+                actor=_cli_actor(),
+            )
+            _emit(args, r, f"user {r.username}: added as {args.role}", r.problems)
+            return 0 if r.ok else 1
+        if a == "set":
+            disabled = True if args.disable else (False if args.enable else None)
+            r = user_ops.set_user(
+                conn, args.username, args.role, disabled, args.name, actor=_cli_actor()
+            )
+            _emit(args, r, f"user {r.username}: changed", r.problems)
+            return 0 if r.ok else 1
+        if a == "password":
+            r = user_ops.set_password(
+                conn,
+                args.username,
+                _new_password(f"new password for {args.username}: "),
+                actor=_cli_actor(),
+            )
+            _emit(args, r, f"user {r.username}: password reset; sessions ended", r.problems)
+            return 0 if r.ok else 1
+        if a == "logout":
+            r = user_ops.revoke_sessions(conn, args.username, actor=_cli_actor())
+            _emit(args, r, f"user {r.username}: sessions ended", r.problems)
+            return 0 if r.ok else 1
+        if a == "events":
+            r = user_ops.auth_events(conn, args.username, args.limit)
+            lines = [
+                f"{e.at:%Y-%m-%d %H:%M:%S}  {e.action:<16} {e.username or '-':<14} "
+                f"{e.ip or '-':<15} {e.actor or ''}  {e.detail or ''}"
+                for e in r.events
+            ]
+            _emit(args, r, "\n".join(lines) or "no events")
+            return 0
+        r = user_ops.users(conn)
+    lines = [
+        f"{u.username:<16} {u.role:<9} {'DISABLED' if u.disabled else 'active':<9} "
+        f"last sign-in {u.last_login_at or 'never'}  sessions {u.sessions}"
+        for u in r.users
+    ]
+    _emit(
+        args,
+        r,
+        "\n".join(lines) or "no users — add the first admin: plenum user add NAME --role admin",
+    )
+    return 0
+
+
+def cmd_units(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        if args.map:
+            raw, _, unit = args.map.partition("=")
+            r = ops.map_unit(conn, raw, unit, by=_cli_actor(), commit=not args.dry_run)
+            _emit(
+                args,
+                r,
+                f"{r.raw!r} means {r.unit}: {r.points} learned point(s), {r.model_points} model "
+                f"point(s) [{_write_verb(r)}]",
+                r.problems,
+            )
+            return 0 if r.ok else 1
+        if args.unmapped:
+            r = ops.unmapped_units(conn)
+            lines = [
+                f"{u.raw:<32} {u.points:>6} point(s) on {u.devices} device(s)" for u in r.unmapped
+            ]
+            _emit(args, r, "\n".join(lines) or "every unit a source reports is mapped")
+            return 0
+        r = ops.units(conn, args.query, args.limit)
+    lines = [f"{u.symbol:<10} {u.name:<40} {u.quantity}" for u in r.units]
+    _emit(args, r, "\n".join(lines) or "no unit matches")
+    return 0
+
+
+def _mech_tree(r: ops.MechanicalResult) -> str:
+    """The mechanical model as an indented, top-down tree: `+` a part, `>`
+    something fed, `<` the space that feeds it, `on` the loops it is on. An
+    equipment fed twice shows under both; one already shown on the way down
+    is marked and not opened again."""
+    by_id = {e.id: e for e in r.equipment}
+    lines: list[str] = []
+
+    def show(eid: str, depth: int, mark: str, path: tuple[str, ...]) -> None:
+        e = by_id[eid]
+        again = eid in path
+        where = f"  @ {e.located_in.name}" if e.located_in and depth == 0 else ""
+        spaces = [f.name for f in e.fed_by if f.kind == "location"]
+        if spaces:  # the exhaust side: a room feeds the box
+            where += "  < " + ", ".join(spaces)
+        if e.loops:
+            where += "  on " + ", ".join(x.name for x in e.loops)
+        lines.append(
+            f"{'  ' * depth}{mark}{e.name}  [{e.label}]{where}{'  (loop)' if again else ''}"
+        )
+        if again:
+            return
+        for p in e.parts:
+            if p.id in by_id:
+                show(p.id, depth + 1, "+ ", (*path, eid))
+        for f in e.feeds:
+            if f.kind == "equipment" and f.id in by_id:
+                show(f.id, depth + 1, "> ", (*path, eid))
+            elif f.kind == "location":
+                lines.append(f"{'  ' * (depth + 1)}> {f.name}  [{f.label}]")
+
+    for root in r.roots:
+        show(root, 0, "", ())
+    return "\n".join(lines)
+
+
+def cmd_mech(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        a = args.action
+        if a == "tree":
+            r = ops.mechanical(conn, under=args.under)
+            _emit(args, r, _mech_tree(r) or "no equipment yet: plenum mech add NAME --class …")
+            return 0
+        if a == "fed-by":
+            r = ops.fed_by(conn, args.target)
+            lines = [" <- ".join([r.target.name, *(x.name for x in c)]) for c in r.chains]
+            lines += [" -> ".join([r.target.name, *(x.name for x in c)]) for c in r.feeds]
+            _emit(args, r, "\n".join(lines) or f"nothing feeds {r.target.name}")
+            return 0
+        if a == "loops":
+            r = ops.mechanical(conn, under=args.under)
+            by_id = {c.id: c for c in r.collections}
+            lines: list[str] = []
+
+            def loop(c, depth: int) -> None:
+                names = ", ".join(m.name for m in c.members) or "nothing on it yet"
+                on = f": {names}" if c.is_loop else ""
+                lines.append(f"{'  ' * depth}{c.name}  [{c.label}]{on}")
+                for child in c.loops:
+                    if child.id in by_id:
+                        loop(by_id[child.id], depth + 1)
+
+            for c in r.collections:
+                if c.part_of is None or c.part_of.id not in by_id:
+                    loop(c, 0)
+            _emit(args, r, "\n".join(lines) or "no loops or systems yet: plenum mech add-loop …")
+            return 0
+        if a == "classes":
+            r = ops.brick_classes(conn, args.kind, args.query, args.limit, args.under)
+            lines = [f"{c.curie:<48} {c.label}" for c in r.classes]
+            _emit(
+                args, r, "\n".join(lines) or "no class matches (is Brick loaded? plenum brick-load)"
+            )
+            return 0
+        if a == "import":
+
+            def pairs(items: list[str] | None, flag: str) -> dict[str, str]:
+                out = {}
+                for item in items or []:
+                    key, sep, value = item.partition("=")
+                    if not sep or not key.strip() or not value.strip():
+                        raise SystemExit(f"{flag} takes KEY=VALUE, not {item!r}")
+                    out[key.strip()] = value.strip()
+                return out
+
+            r = ops.import_equipment(
+                conn,
+                args.file,
+                columns=pairs(args.column, "--column"),
+                types=pairs(args.type, "--type"),
+                defaults=pairs(args.default, "--default"),
+                exhaust_prefixes=pairs(args.exhaust_prefix, "--exhaust-prefix"),
+                by=_cli_actor(),
+                commit=args.commit,
+                show=args.show,
+                source=args.source,
+            )
+            done = "built" if r.committed else "dry run" if r.ok else "not built"
+            lines = [
+                f"{done}: {r.ready.have} of {r.ready.population} rows ready — "
+                f"{r.created} new, {r.updated} added to, {r.unchanged} unchanged; "
+                f"{r.exhaust_created} exhaust partners, {r.links} links, "
+                f"{r.historian_ids} Historian IDs, {r.attributes} facts"
+            ]
+            lines += [f"  {n:>5}  {curie}" for curie, n in r.by_type.items()]
+            for u in r.unresolved_types:
+                might = ", ".join(c["curie"] for c in u.candidates) or "no class by that name"
+                lines.append(
+                    f"type {u.value!r} ({u.rows} rows): --type '{u.value}=CLASS' ({might})"
+                )
+            lines += [
+                f"row {x.row} {x.name}: {'; '.join(x.problems)}" for x in r.rows if x.problems
+            ]
+            lines += r.notes
+            if r.ok and not r.committed:
+                lines.append("add --commit to build it")
+            _emit(args, r, "\n".join(lines), r.problems)
+            return 0 if r.ok else 1
+        kw = {"by": _cli_actor(), "commit": not args.dry_run}
+        if a == "add":
+            r = ops.add_equipment(
+                conn,
+                args.name,
+                args.brick_class,
+                args.part_of,
+                args.fed_by,
+                args.located_in,
+                args.on,
+                **kw,
+            )
+            text = f"added {args.name}"
+        elif a == "add-loop":
+            r = ops.add_collection(
+                conn, args.name, args.brick_class, args.system, args.located_in, **kw
+            )
+            text = f"added {args.name}"
+        elif a == "set":
+            r = ops.set_equipment(
+                conn, args.target, args.brick_class, args.located_in, args.no_location, **kw
+            )
+            text = f"changed {args.target}: {r.after}"
+        elif a in ("link", "unlink"):
+            fn = ops.relate if a == "link" else ops.unrelate
+            r = fn(conn, args.subject, "hasPart" if args.part else "feeds", args.object, **kw)
+            verb = "has as a part" if args.part else "feeds"
+            text = f"{args.subject} {'' if a == 'link' else 'no longer '}{verb} {args.object}"
+        else:  # pragma: no cover - argparse refuses anything else
+            raise ValueError(a)
+        _emit(args, r, f"{text} [{'written' if r.committed else 'dry run'}]", r.problems)
+        return 0 if r.ok else 1
+
+
+def cmd_secrets(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        a = args.action
+        if a == "init":
+            r = credential_ops.init_key(conn, actor=_cli_actor())
+            _emit(
+                args,
+                r,
+                f"master key {r.kid} at {r.path}" + "".join("\n  " + n for n in r.notes),
+                r.problems,
+            )
+            return 0 if r.ok else 1
+        if a == "status":
+            st = credential_ops.key_status(conn)
+            if args.json:
+                print(json.dumps(st, indent=2))
+            else:
+                print(
+                    f"master key: {'OK ' + st.get('kid', '') if st['ok'] else 'NOT USABLE'}"
+                    f"  ({'sealed by systemd' if st['sealed'] else st['path']})"
+                )
+                if st.get("problem"):
+                    print("  " + st["problem"])
+            return 0 if st["ok"] else 1
+        if a == "rotate-key":
+            r = credential_ops.rotate_key(
+                conn, actor=_cli_actor(), out=Path(args.out) if args.out else None
+            )
+            _emit(
+                args,
+                r,
+                f"master key now {r.kid}; {r.rewrapped} credential(s) re-wrapped"
+                + "".join("\n  " + n for n in r.notes),
+                r.problems,
+            )
+            return 0 if r.ok else 1
+        if a == "set":
+            r = credential_ops.set_credential(
+                conn,
+                args.name,
+                _read_secret(args),
+                args.kind,
+                args.username,
+                args.description,
+                actor=_cli_actor(),
+                source_kind=args.source,
+            )
+            _emit(args, r, f"credential {r.name}: {r.action} [{_write_verb(r)}]", r.problems)
+            return 0 if r.ok else 1
+        if a == "update":
+            r = credential_ops.update_credential(
+                conn, args.name, args.username, args.description, actor=_cli_actor()
+            )
+            _emit(args, r, f"credential {r.name}: updated", r.problems)
+            return 0 if r.ok else 1
+        if a == "remove":
+            r = credential_ops.remove_credential(conn, args.name, actor=_cli_actor())
+            _emit(args, r, f"credential {r.name}: removed", r.problems)
+            return 0 if r.ok else 1
+        if a == "events":
+            r = credential_ops.credential_events(conn, args.credential, args.node, args.limit)
+            lines = [
+                f"{e.at:%Y-%m-%d %H:%M:%S}  {e.action:<12} {e.credential or '-':<16} "
+                f"{e.node or '-':<8} {e.actor or '-'}  {e.detail or ''}"
+                for e in r.events
+            ]
+            _emit(args, r, "\n".join(lines) or "no events")
+            return 0
+        r = credential_ops.credentials(conn)
+    lines = [
+        f"{c.name:<20} {c.source_kind:<13} {c.kind:<11} {c.username or '-':<16} "
+        f"used by {c.used_by:>4}"
+        f" {'(' + ', '.join(c.nodes) + ')' if c.nodes else '':<12} updated {c.updated_at:%Y-%m-%d}"
+        for c in r.credentials
+    ]
+    _emit(args, r, "\n".join(lines) or "no credentials")
+    return 0
+
+
+def cmd_conn(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        if args.action == "import":
+            routers = {}
+            for item in args.router or []:
+                net, _, ip = item.partition("=")
+                routers[int(net)] = ip
+            columns = {}
+            for item in args.column or []:
+                ours, _, theirs = item.partition("=")
+                columns[ours] = theirs
+            r = ops.import_devices(
+                conn,
+                args.node,
+                args.file,
+                args.prefix,
+                args.tuning,
+                routers,
+                columns or None,
+                commit=not args.dry_run,
+                kind=args.kind,
+                credentials=dict(i.partition("=")[::2] for i in (args.credential or [])) or None,
+            )
+            verb = "written" if r.committed else "dry run"
+            _emit(
+                args,
+                r,
+                f"{r.created} created, {r.updated} updated, {r.route_unknown} without a router "
+                f"[{verb}]; " + "; ".join(r.notes),
+                r.problems,
+            )
+            return 0 if r.ok else 1
+        if args.action == "add":
+            r = ops.add_connection(
+                conn,
+                args.node,
+                args.kind,
+                args.label,
+                args.address,
+                args.device_path,
+                args.instance,
+                args.group,
+                args.tuning,
+                commit=not args.dry_run,
+            )
+            _emit(args, r, f"connection {args.label}: {r.after} [{_write_verb(r)}]", r.problems)
+            return 0 if r.ok else 1
+        if args.action == "set":
+            enabled = True if args.enable else (False if args.disable else None)
+            r = ops.set_connection(
+                conn,
+                args.connection,
+                args.tuning,
+                enabled,
+                args.group,
+                address=args.address,
+                credential=args.credential,
+                commit=not args.dry_run,
+            )
+            _emit(
+                args, r, f"connection {args.connection}: {r.after} [{_write_verb(r)}]", r.problems
+            )
+            return 0 if r.ok else 1
+        if args.action == "remove":
+            r = ops.remove_connection(conn, args.connection, commit=not args.dry_run)
+            _emit(
+                args, r, f"removed {r.before} [{_write_verb(r)}]; " + "; ".join(r.notes), r.problems
+            )
+            return 0 if r.ok else 1
+        if args.action == "ping":
+            r = ops.ping_devices(
+                conn, args.connection, args.local_address or None, timeout_s=args.timeout
+            )
+            lines = [
+                f"  {x['connection']}: "
+                + (f"ok {x['ms']} ms — {x['detail']}" if x["ok"] else f"FAILED {x['detail']}")
+                for x in r.results
+            ]
+            _emit(
+                args,
+                r,
+                f"ping {r.answered} answered, {r.failed} failed of {r.requested}\n"
+                + "\n".join(lines),
+                r.problems,
+            )
+            return 0 if r.ok and not r.failed else 1
+        if args.action == "learn" and (args.node or not args.connection):
+            r = ops.learn_devices(
+                conn,
+                args.connection or None,
+                args.node,
+                args.group,
+                args.unlearned_only,
+                args.local_address,
+                args.timeout,
+                limit=args.limit,
+                commit=not args.dry_run,
+            )
+            lines = [
+                f"  {x['connection']}: "
+                + (
+                    f"{x['created']} new, {x['updated']} refreshed, {x['missing']} missing"
+                    if x["ok"]
+                    else f"FAILED {x['problem']}"
+                )
+                for x in r.results
+            ]
+            tail = f"; {len(r.remaining)} more beyond --limit" if r.remaining else ""
+            _emit(
+                args,
+                r,
+                f"learn {r.learned} ok, {r.failed} failed of {r.requested}{tail} "
+                f"[{_write_verb(r)}]\n" + "\n".join(lines),
+                r.problems,
+            )
+            return 0 if r.ok and not r.failed else 1
+        if args.action == "learn":
+            r = ops.learn_device(
+                conn, args.connection[0], args.local_address, args.timeout, commit=not args.dry_run
+            )
+            _emit(
+                args,
+                r,
+                f"learn {r.connection}: {r.created} new, {r.updated} refreshed, "
+                f"{r.missing} missing "
+                f"[{_write_verb(r)}]",
+                r.problems,
+            )
+            return 0 if r.ok else 1
+        if args.action == "points":
+            r = ops.learned_points(conn, args.connection)
+            lines = [
+                f"{p.id}  {p.name:<28} {p.external_id:<22} {p.kind or '-':<7} {p.unit or '-':<18} "
+                f"{'rw' if p.writable else 'ro'} {'bound' if p.bound_to else ''}"
+                f"{' MISSING' if p.missing else ''}"
+                for p in r.points
+            ]
+            _emit(args, r, f"{r.connection}: {len(r.points)} learned point(s)\n" + "\n".join(lines))
+            return 0
+        if args.action == "export-config":
+            r = ops.export_volttron_config(conn, args.node, args.out, args.timezone)
+            _emit(
+                args,
+                r,
+                f"{len(r.devices)} device config(s), {len(r.deleted)} withdrawn, "
+                f"{len(r.skipped)} skipped (nothing bound) -> {r.script}",
+            )
+            return 0
+        if args.action == "tuning":
+            if args.tuning_action == "add":
+                r = ops.add_tuning(
+                    conn, args.kind, args.name, args.interval, args.cov, commit=not args.dry_run
+                )
+                _emit(args, r, f"tuning {args.name}: {r.after} [{_write_verb(r)}]", r.problems)
+                return 0 if r.ok else 1
+            if args.tuning_action == "assign":
+                r = ops.assign_tuning(conn, args.connections, args.profile, commit=not args.dry_run)
+                _emit(args, r, f"assign {args.profile}: {r.after} [{_write_verb(r)}]", r.problems)
+                return 0 if r.ok else 1
+            r = ops.tuning_profiles(conn, args.kind)
+            lines = [
+                f"{t.kind:<13} {t.name:<16} every {t.interval_s:>5}s "
+                f"{'COV' if t.use_cov else '   '} {t.connections} connection(s)"
+                for t in r.profiles
+            ]
+            _emit(args, r, "\n".join(lines) or "no tuning profiles")
+            return 0
+        if args.action == "maintain":
+            r = ops.maintain(conn, args.days_ahead, args.keep_days)
+            _emit(
+                args,
+                r,
+                f"partitions: {r.partitions_created} created, {r.partitions_dropped} dropped "
+                f"(keeping {r.keep_days} days, from {r.keep_from})"
+                + (
+                    f"; {r.partitions_trimmed} older days still hold samples not in the "
+                    f"analytics store ({r.rows_deleted} sent samples deleted from them)"
+                    if r.partitions_trimmed
+                    else ""
+                )
+                + ("; no analytics store, so by age alone" if r.by_age else ""),
+            )
+            return 0
+        r = ops.connections(conn, args.node, args.group)
+    lines = [
+        f"{c.node:<8} {c.group or '-':<16} {c.label:<24} {c.kind:<7} {c.address:<20} "
+        f"{c.device_instance if c.device_instance is not None else '-':<8} {c.tuning:<10} "
+        f"learned {c.learned_points:>4} bound {c.bound_points:>4} "
+        f"{'' if c.enabled else 'DISABLED '}last {c.last_sample_at or '-'}"
+        for c in r.connections
+    ]
+    _emit(args, r, "\n".join(lines) or "no connections")
+    return 0
+
+
+def cmd_web(args: argparse.Namespace) -> int:
+    from plenum.web import serve
+
+    serve(args.database_url, host=args.host, port=args.port)
+    return 0
+
+
+def cmd_mcp_builds(args: argparse.Namespace) -> int:
+    with connect(args.database_url) as conn:
+        if args.state:
+            ops.set_mcp_builds(conn, args.state == "on")
+        allowed = ops.mcp_builds_allowed(conn)
+    print(
+        "builds over MCP: on — a connected client may change the model"
+        if allowed
+        else "builds over MCP: off — a connected client reads and dry-runs only"
+    )
+    return 0
+
+
+def cmd_demo(args: argparse.Namespace) -> int:
+    """A made-up building in an empty Plenum, to look around (docs/demo.md)."""
+    from plenum.ops import demo as demo_ops
+
+    with connect(args.database_url) as conn:
+        d = demo_ops.demo(conn, commit=args.commit)
+    lines = ["built:" if d.committed else "would build:"]
+    lines += [f"  {m}" for m in d.made] + d.notes
+    if d.ok and not d.committed:
+        lines.append("(dry run; --commit to build it)")
+    elif d.committed:
+        lines.append(
+            "Next: `plenum user add NAME --role admin` if you have no user yet, then "
+            "`plenum web` and open Spatial."
+        )
+    _emit(args, d, "\n".join(lines), d.problems)
+    return 0 if d.ok else 1
+
+
+def cmd_backup(args: argparse.Namespace) -> int:
+    """Write the whole database to one file (docs/backup.md)."""
+    from plenum.ops import backup as backup_ops
+
+    try:
+        with connect(args.database_url) as conn:
+            b = backup_ops.backup(
+                conn, args.database_url, args.to, args.keep, without_samples=args.without_samples
+            )
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    lines = []
+    if b.ok:
+        lines.append(f"wrote {b.file} ({backup_ops._size(b.bytes)}, {b.seconds:.1f} s)")
+        lines += [f"removed {old}" for old in b.removed]
+        lines += b.notes
+    _emit(args, b, "\n".join(lines), b.problems)
+    return 0 if b.ok else 1
+
+
+def cmd_restore(args: argparse.Namespace) -> int:
+    """Put a backup back (docs/backup.md). A dry run unless --commit."""
+    from plenum.ops import backup as backup_ops
+
+    try:
+        r = backup_ops.restore(
+            args.database_url, args.file, replace=args.replace, commit=args.commit
+        )
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    lines = [f"{r.file}: taken {r.taken_at}, migration {r.migration}"]
+    if r.replaces:
+        lines.append(f"the database holds Plenum now ({', '.join(r.replaces)}): it is replaced")
+    else:
+        lines.append("the database holds no Plenum now")
+    if r.committed:
+        lines.append("restored")
+    elif r.ok:
+        lines.append("(dry run; --commit to restore)")
+    lines += r.notes
+    _emit(args, r, "\n".join(lines), r.problems)
+    return 0 if r.ok else 1
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    from plenum.mcp_server import serve
+
+    if args.transport != "stdio":
+        print(
+            "the MCP server over HTTP is served by `plenum web` at /mcp, and needs an "
+            "access token (Settings, or `plenum token add`). `plenum serve` is stdio only.",
+            file=sys.stderr,
+        )
+        return 2
+    serve(args.database_url)
+    return 0
+
+
+def _token_line(t) -> str:
+    state = "active" if t.active else ("revoked" if t.revoked_at else "expired or disabled")
+    used = f"{t.last_used_at:%Y-%m-%d}" if t.last_used_at else "never used"
+    return (
+        f"{t.id}  {t.username:<14} {t.prefix}…  {t.name}  "
+        f"[{state}; expires {t.expires_at:%Y-%m-%d}; {used}]"
+    )
+
+
+def cmd_token(args: argparse.Namespace) -> int:
+    """Access tokens for the MCP endpoint over HTTP (/mcp). Run on the host."""
+    with connect(args.database_url) as conn:
+        if args.action == "add":
+            r = user_ops.create_token(conn, args.username, args.name, args.days, actor=_cli_actor())
+            text = ""
+            if r.ok:
+                text = (
+                    f"token for {args.username} ({args.name}), expires "
+                    f"{r.token.expires_at:%Y-%m-%d}. It is shown once:\n{r.secret}"
+                )
+            _emit(args, r, text, r.problems)
+            return 0 if r.ok else 1
+        if args.action == "revoke":
+            r = user_ops.revoke_token(conn, args.id, actor=_cli_actor())
+            _emit(args, r, "token revoked", r.problems)
+            return 0 if r.ok else 1
+        listed = user_ops.tokens(conn, args.username)
+        _emit(args, listed, "\n".join(_token_line(t) for t in listed.tokens) or "no tokens")
+        return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="plenum", description=__doc__)
+    p.add_argument("--version", action="version", version=f"plenum {__version__}")
+    p.add_argument("--database-url", help="overrides PLENUM_DATABASE_URL")
+    p.add_argument("--json", action="store_true", help="print the result as JSON")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("migrate", help="apply pending migrations").set_defaults(func=cmd_migrate)
+
+    s = sub.add_parser(
+        "brick-load",
+        help="load Brick's classes: the copy packaged with the 'brick' extra, or --file",
+    )
+    s.add_argument(
+        "--file",
+        help="a Brick.ttl from Brick's releases page (github.com/BrickSchema/Brick/releases), "
+        "when the published release is newer than the packaged copy",
+    )
+    s.set_defaults(func=cmd_brick_load)
+
+    s = sub.add_parser(
+        "brick-upgrade",
+        help="the Brick in use; check a newer release against the model (--file), then load "
+        "it (--commit)",
+    )
+    s.add_argument(
+        "--file",
+        help="a Brick.ttl from Brick's releases page: checked against the model, not loaded",
+    )
+    s.add_argument(
+        "--commit",
+        action="store_true",
+        help="load the release that was checked last (with --file: check it, then load it)",
+    )
+    s.add_argument("--discard", action="store_true", help="drop the release checked and not loaded")
+    s.add_argument("--by", help="who is doing this (default: cli:<your login>)")
+    s.set_defaults(func=cmd_brick_upgrade)
+
+    s = sub.add_parser("load-locations", help="load locations from a CSV")
+    s.add_argument("file")
+    s.add_argument("--source", default="csv", help="source_system code (default: csv)")
+    s.add_argument("--mapping", help="TOML mapping for a vendor export (see examples/mappings/)")
+    s.add_argument("--dry-run", action="store_true", help="report the diff; write nothing")
+    s.add_argument("--under", help="load into this one location (id, external id or name)")
+    s.set_defaults(func=cmd_load_locations)
+
+    s = sub.add_parser(
+        "load-attributes", help="add attributes to existing entities from a CSV (enrichment)"
+    )
+    s.add_argument("file")
+    s.add_argument("--mapping", required=True, help="TOML enrichment mapping")
+    s.add_argument("--dry-run", action="store_true", help="report the matches; write nothing")
+    s.set_defaults(func=cmd_load_attributes)
+
+    s = sub.add_parser("export-brick", help="write the model as a Brick Turtle file")
+    s.add_argument("out")
+    s.add_argument("--base", default="urn:plenum:", help="IRI base for entities")
+    s.set_defaults(func=cmd_export_brick)
+
+    s = sub.add_parser("validate-brick", help="SHACL-validate the model, or a Turtle export")
+    s.add_argument("file", nargs="?", help="a Turtle file; omit to validate the database")
+    s.add_argument("--base", default="urn:plenum:", help="IRI base used at export")
+    s.set_defaults(func=cmd_validate_brick)
+
+    s = sub.add_parser(
+        "deviations",
+        help="approved deviations from Brick: list them, approve a finding of validate-brick, "
+        "or revoke one",
+    )
+    s.add_argument("action", nargs="?", choices=["list", "approve", "revoke"], default="list")
+    s.add_argument("subject", nargs="?", help="approve: the entity Brick named; revoke: the id")
+    s.add_argument("path", nargs="?", help="approve: the link, e.g. feeds")
+    s.add_argument("object", nargs="?", help="approve: the entity at the other end")
+    s.add_argument("--reason", help="approve: why the model is right and stays as built")
+    s.add_argument("--by", help="who approves or revokes")
+    s.add_argument("--revoked", action="store_true", help="list: the revoked ones too")
+    s.add_argument("--dry-run", action="store_true", help="say what would be done; write nothing")
+    s.set_defaults(func=cmd_deviations)
+
+    sub.add_parser("status", help="entity counts by Brick class").set_defaults(func=cmd_status)
+
+    s = sub.add_parser(
+        "diagnostics",
+        help="how the install is keeping up: machines, stores, jobs, warnings",
+        description="The Diagnostics page's figures and warnings. Exits 1 when there "
+        "is a warning, so a script can watch it.",
+    )
+    s.add_argument("--long", action="store_true", help="the long-term view's page times (30 days)")
+    s.set_defaults(func=cmd_diagnostics, action="show")
+    ds = s.add_subparsers(dest="action")
+    ds.add_parser("show", help="the figures and the warnings (the default)")
+    ds.add_parser("collect", help="take this minute's figures now (plenum-web does this itself)")
+    x = ds.add_parser("line", help="move a warning line: plenum diagnostics line disk 85")
+    x.add_argument("key", help="disk | mem | cpu | stale_min | fresh_min | connections")
+    x.add_argument("value", help="the number, or `default` for Plenum's own")
+    x = ds.add_parser("alerts", help="where warnings are sent, and the last ones sent")
+    x.add_argument("--test", action="store_true", help="send a test to each place now")
+
+    s = sub.add_parser(
+        "activity",
+        help="who changed what, and when, newest first",
+        description="The Activity page from a shell: each change with who made it and how "
+        "(the web app, the agent, an AI assistant, the command line).",
+    )
+    s.add_argument("--who", help="one person's changes")
+    s.add_argument(
+        "--area", help='one kind of thing: "Equipment", "Points", "Devices", "Users" ...'
+    )
+    s.add_argument("--find", help="part of a name")
+    s.add_argument("--limit", type=int, default=activity_ops.PAGE)
+    s.add_argument("--before", help="the `Older:` value printed at the foot of the page before")
+    s.set_defaults(func=cmd_activity)
+
+    s = sub.add_parser("wiki", help="a building's wiki page: conventions, history, quirks")
+    ws = s.add_subparsers(dest="action", required=True)
+    x = ws.add_parser("list", help="the buildings that have a page")
+    x.add_argument("--all", action="store_true", help="every building, with or without a page")
+    x = ws.add_parser("show", help="print a building's page (Markdown)")
+    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("--revision", type=int, help="the page as it was saved then")
+    x = ws.add_parser("set", help="make a file the building's page; an empty file takes it down")
+    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("file", help="a Markdown file, or - for standard input")
+    x.add_argument("--note", help="why, kept with the revision")
+    x.add_argument("--commit", action="store_true", help="save; the default is a dry run")
+    s.set_defaults(func=cmd_wiki)
+
+    s = sub.add_parser(
+        "publish",
+        help="publish the model to the analytics store, a person's act; and point data, "
+        "which a person starts and a timer keeps flowing",
+    )
+    ps = s.add_subparsers(dest="action", required=True)
+    x = ps.add_parser("status", help="what is published, and what changed since")
+    x.add_argument("--all", action="store_true", help="list never-published buildings too")
+    x = ps.add_parser(
+        "buildings",
+        help="publish every building's own record at once (one building's goes with its spatial)",
+    )
+    x.add_argument("--commit", action="store_true", help="publish; the default is a dry run")
+    x = ps.add_parser("changed", help="publish again every area published before and changed since")
+    x.add_argument(
+        "--first",
+        action="store_true",
+        help="also every area that holds something and has never been published",
+    )
+    x.add_argument("--commit", action="store_true", help="publish; the default is a dry run")
+    x = ps.add_parser("spatial", help="publish one building's floors and rooms")
+    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("--commit", action="store_true", help="publish; the default is a dry run")
+    x = ps.add_parser("mechanical", help="publish one building's equipment, zones and loops")
+    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("--commit", action="store_true", help="publish; the default is a dry run")
+    x = ps.add_parser("utilities", help="publish one building's meters and what they measure")
+    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("--commit", action="store_true", help="publish; the default is a dry run")
+    x = ps.add_parser("wiki", help="publish one building's wiki page")
+    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("--commit", action="store_true", help="publish; the default is a dry run")
+    x = ps.add_parser(
+        "start",
+        help="start a building's point data: publish its points and keep its samples flowing",
+    )
+    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("--commit", action="store_true", help="start; the default is a dry run")
+    x = ps.add_parser("stop", help="stop a building's point data; what is in the store stays")
+    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("--commit", action="store_true", help="stop; the default is a dry run")
+    x = ps.add_parser(
+        "points",
+        help="publish a change to the points of a building whose point data was started",
+    )
+    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("--commit", action="store_true", help="publish; the default is a dry run")
+    x = ps.add_parser(
+        "stream",
+        help="send the waiting samples of every streaming building (run by a timer, "
+        "every few minutes)",
+    )
+    x.add_argument(
+        "--seconds", type=float, default=240.0, help="about how long one run works (default 240)"
+    )
+    x.add_argument(
+        "--quality-seconds",
+        type=float,
+        default=60.0,
+        help="about how long the data quality checks work afterwards (default 60)",
+    )
+    x.add_argument(
+        "--no-quality", action="store_true", help="send only; do not run the checks afterwards"
+    )
+    x = ps.add_parser("store", help="where to publish (the password is asked, not typed)")
+    x.add_argument("--host", required=True)
+    x.add_argument("--username", required=True)
+    x.add_argument("--port", type=int, default=publish_ops.DEFAULT_PORT)
+    x.add_argument("--database", default=publish_ops.DEFAULT_DATABASE)
+    x.add_argument("--secure", action="store_true", help="connect over https")
+    ps.add_parser("test", help="can Plenum publish with the saved settings")
+    s.set_defaults(func=cmd_publish)
+
+    s = sub.add_parser(
+        "sampling",
+        help="sampling rules: which of a point's samples are kept in the analytics store",
+    )
+    ss = s.add_subparsers(dest="action", required=True)
+    ss.add_parser("list", help="the rules in force, and how many points each decides for")
+    x = ss.add_parser(
+        "set", help="set a group's rule; neither --every nor --on-change is every sample"
+    )
+    x.add_argument(
+        "group",
+        help="a kind of value (number, bool, enum, string), a Brick class, or all for any "
+        "other point",
+    )
+    x.add_argument("--every", type=int, metavar="MINUTES", help="one sample every so many minutes")
+    x.add_argument("--on-change", action="store_true", help="one when the value changes")
+    x.add_argument(
+        "--heartbeat",
+        type=int,
+        metavar="MINUTES",
+        help="with --on-change: at least this often (60)",
+    )
+    x.add_argument("--commit", action="store_true", help="set it; the default is a dry run")
+    x = ss.add_parser("remove", help="take a group's rule away (not the one for all)")
+    x.add_argument("group")
+    x.add_argument("--commit", action="store_true", help="remove it; the default is a dry run")
+    s.set_defaults(func=cmd_sampling)
+
+    s = sub.add_parser(
+        "quality",
+        help="data quality: what the checks found in the samples, and device health",
+    )
+    qs = s.add_subparsers(dest="action", required=True)
+    x = qs.add_parser("list", help="a building's findings, by device (the last 7 days)")
+    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("--kind", choices=quality_ops.KINDS, help="one check only")
+    x.add_argument("--state", choices=["now", "over"], help="still going on, or over")
+    x.add_argument("--since", help="from this time on (UTC), such as 2026-03-01")
+    x.add_argument(
+        "--area", choices=quality_ops.AREAS, help="a meter's points (utility) or the rest"
+    )
+    x.add_argument("--limit", type=int, default=500, help="list at most this many (500)")
+    x.add_argument(
+        "--outcome",
+        choices=quality_ops._SHOWN,
+        help="which findings: todo (the default: undecided, and to be fixed at the source "
+        "and still going on), open (undecided), source, exclude, dismiss, or all",
+    )
+    x.add_argument("--ids", action="store_true", help="give each finding's id, for decide")
+    x = qs.add_parser(
+        "decide",
+        help="say what happens to findings: fix at the source, exclude, or not a problem",
+    )
+    x.add_argument("outcome", choices=[*quality_ops.DECIDABLE, "open"], help="open: take it back")
+    x.add_argument("ids", nargs="+", help="the findings' ids (quality list --ids)")
+    x.add_argument("--note", help="why, for whoever reads it later")
+    x.add_argument(
+        "--again",
+        action="store_true",
+        help="with dismiss: turn this check off for the point, so it is not raised again",
+    )
+    x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+    x = qs.add_parser("preview", help="what each way to fill would put in a finding's range")
+    x.add_argument("id", help="the finding's id (quality list --ids)")
+    x.add_argument("--value", type=float, help="the manual method's value")
+    x = qs.add_parser(
+        "fill", help="fill a finding's range in the store with estimated samples; can be undone"
+    )
+    x.add_argument("id", help="the finding's id (quality list --ids)")
+    x.add_argument("method", choices=quality_fix_ops.METHODS, help="see them with quality preview")
+    x.add_argument("--value", type=float, help="the manual method's value")
+    x.add_argument("--note", help="why, for whoever reads it later")
+    x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+    x = qs.add_parser("undo", help="undo a fill or an exclusion: the measured samples go back")
+    x.add_argument("id", help="the correction's id (quality history), or a finding's")
+    x.add_argument("--finding", action="store_true", help="the id is a finding's")
+    x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+    x = qs.add_parser("history", help="every fill and exclusion made in a building")
+    x.add_argument("building", help="the building: name, code or id")
+    x = qs.add_parser("checks", help="the saved custom checks")
+    x = qs.add_parser(
+        "custom",
+        help="save a custom check: a condition, true of a bad sample, for a group of points",
+    )
+    x.add_argument("name", help="the check's name; an existing name changes that check")
+    x.add_argument(
+        "group", nargs="?", help="a kind of value (number, bool), a Brick point class, point:<id>"
+    )
+    x.add_argument(
+        "condition", nargs="?", help="a formula, such as 'value > 85' (plenum help quality)"
+    )
+    x.add_argument("--minutes", type=float, help="the condition must hold this long")
+    x.add_argument("--unit", help="only the group's points in this unit")
+    x.add_argument("--off", action="store_true", help="keep the check and stop it finding")
+    x.add_argument("--remove", action="store_true", help="take the check away")
+    x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+    x = qs.add_parser("look", help="where a condition held over a range, once: nothing is saved")
+    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("group", help="a kind of value (number, bool), a Brick point class, point:<id>")
+    x.add_argument("condition", help="a formula, such as 'value > 85'")
+    x.add_argument("start", help="from this time (UTC), such as 2026-03-01")
+    x.add_argument("end", help="to this time (UTC); at most 31 days")
+    x.add_argument("--minutes", type=float, help="the condition must hold this long")
+    x.add_argument("--unit", help="only the group's points in this unit")
+    x = qs.add_parser("rules", help="the sensitivity rules in force, and the defaults")
+    x = qs.add_parser("rule", help="set what a check takes for a finding, for a group of points")
+    x.add_argument("check", choices=quality_rules_ops.CHECKS)
+    x.add_argument(
+        "group", help="a kind of value (number, bool), a Brick point class, or a point's id"
+    )
+    x.add_argument("--off", action="store_true", help="turn the check off for the group")
+    x.add_argument("--low", type=float, help="range: a value below this is a finding")
+    x.add_argument("--high", type=float, help="range: a value above this is a finding")
+    x.add_argument("--size", type=float, help="spike: a jump of more than this, there and back")
+    x.add_argument("--hours", type=float, help="flatline: the same value for this long")
+    x.add_argument(
+        "--zero-ok",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="flatline: a flat zero is equipment that is off, not a finding",
+    )
+    x.add_argument("--intervals", type=int, help="missing: this many missed in a row")
+    x.add_argument("--unit", help="only the group's points in this unit")
+    x.add_argument("--remove", action="store_true", help="take the group's rule away")
+    x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+    x = qs.add_parser("health", help="each device's delivery and data over the last 7 days")
+    x.add_argument("building", nargs="?", help="one building; all when left out")
+    x = qs.add_parser(
+        "check",
+        help="put an older range through the checks (by itself Plenum looks back 30 days)",
+    )
+    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("start", help="from this time (UTC), such as 2026-03-01")
+    x.add_argument("end", help="to this time (UTC)")
+    x.add_argument("--point", help="one point only: its id")
+    x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+    x = qs.add_parser(
+        "run", help="put the new samples through the checks (plenum publish stream does this)"
+    )
+    x.add_argument("--seconds", type=float, default=120.0)
+    s.set_defaults(func=cmd_quality)
+
+    s = sub.add_parser("completeness", help="gap / population per check, blocking first")
+    s.add_argument("site", nargs="?", help="site name or external id; omit for every site")
+    s.add_argument("--stage", help="only this stage's checks")
+    s.add_argument("--blocking", action="store_true", help="only blocking checks")
+    s.set_defaults(func=cmd_completeness)
+
+    s = sub.add_parser("tree", help="the location tree with provenance")
+    s.add_argument("root", nargs="?", help="a location name or external id; omit for all roots")
+    s.add_argument("--depth", type=int, default=2)
+    s.add_argument("--no-attributes", action="store_true")
+    s.set_defaults(func=cmd_tree)
+
+    s = sub.add_parser("inspect", help="sniff a CSV export: header, columns, presets that fit")
+    s.add_argument("file")
+    s.set_defaults(func=cmd_inspect)
+
+    s = sub.add_parser("propose-mapping", help="propose column roles and room-type meanings")
+    s.add_argument("file")
+    s.add_argument("--scope", required=True, help="a draft name the proposals live under")
+    s.add_argument("--source", default="csv", help="source_system code for the mapping")
+    s.set_defaults(func=cmd_propose_mapping)
+
+    s = sub.add_parser("proposals", help="review groups in a scope")
+    s.add_argument("scope")
+    s.add_argument("--status", default="pending")
+    s.add_argument("--kind")
+    s.set_defaults(func=cmd_proposals)
+
+    s = sub.add_parser("decide", help="accept | correct | reject a group or ids")
+    s.add_argument("decision", choices=["accept", "correct", "reject"])
+    s.add_argument("--group", help="group_key from `proposals`")
+    s.add_argument("--ids", type=int, nargs="*", help="proposal ids instead of a group")
+    s.add_argument("--value", help='JSON for correct, e.g. \'{"role": "room_name"}\'')
+    s.add_argument("--scope")
+    s.add_argument("--by")
+    s.add_argument("--note")
+    s.set_defaults(func=cmd_decide)
+
+    s = sub.add_parser("edit", help="rename | move | create | remove | restore | link a location")
+    es = s.add_subparsers(dest="action", required=True)
+    e = es.add_parser("rename", help="change the display name (the source id is untouched)")
+    e.add_argument("target", help="an id, a source external id or an exact name")
+    e.add_argument("name")
+    e = es.add_parser("move", help="reparent a location and its subtree")
+    e.add_argument("target")
+    e.add_argument("parent", nargs="?", help="the new parent; omit with --root")
+    e.add_argument("--root", action="store_true", help="make it a root (site level)")
+    e = es.add_parser("create", help="a location no source has")
+    e.add_argument("name")
+    e.add_argument("--class", dest="brick_class", default="rec:Site")
+    e.add_argument("--parent")
+    e.add_argument("--space-type")
+    e = es.add_parser("remove", help="take a location and its subtree out of the tree")
+    e.add_argument("target")
+    e = es.add_parser("restore", help="bring a removed location back")
+    e.add_argument("target")
+    e = es.add_parser("link", help="attach a source identifier: this building is archibus 1001")
+    e.add_argument("target")
+    e.add_argument("source")
+    e.add_argument("external_id")
+    e = es.add_parser("unlink", help="detach a source identifier")
+    e.add_argument("target")
+    e.add_argument("source")
+    e = es.add_parser("set", help="record a fact: set TARGET area 163005 --unit ft²")
+    e.add_argument("target")
+    e.add_argument("key")
+    e.add_argument("value")
+    e.add_argument("--unit")
+    e = es.add_parser("clear", help="drop the operator's value for a key")
+    e.add_argument("target")
+    e.add_argument("key")
+    e = es.add_parser("define", help="add a key to the owner's standard set")
+    e.add_argument("key")
+    e.add_argument("label")
+    e.add_argument("--applies-to", nargs="+", required=True, help="class CURIEs, e.g. rec:Building")
+    e.add_argument("--datatype", default="text", choices=["text", "number", "integer", "boolean"])
+    e.add_argument("--unit")
+    e = es.add_parser("create-equipment", help="an equipment entity, placed in a location")
+    e.add_argument("name")
+    e.add_argument("--class", dest="brick_class", default="brick:Equipment")
+    e.add_argument("--location", help="where it is (id, external id or exact name)")
+    e.add_argument("--connection", help="the device that IS this equipment (links the connection)")
+    e = es.add_parser("bind", help="drag one learned point onto an equipment or a location")
+    e.add_argument("point", help="the learned point id (see: conn points)")
+    e.add_argument("target", help="an equipment or a location")
+    e.add_argument("--name", help="the model point's name; default: the device's name for it")
+    e.add_argument("--class", dest="brick_class", default="brick:Point")
+    e = es.add_parser("bind-connection", help="bind every unbound learned point of a device")
+    e.add_argument("connection")
+    e.add_argument("target", help="an equipment or a location")
+    e.add_argument("--class", dest="brick_class", default="brick:Point")
+    e = es.add_parser("unbind", help="take a point out of the model (the learned point stays)")
+    e.add_argument("point", help="the model point's id or exact name")
+    for e in es.choices.values():
+        e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
+        e.add_argument("--by")
+        e.add_argument("--note")
+    s.set_defaults(func=cmd_edit)
+
+    s = sub.add_parser("build-mapping", help="assemble the mapping TOML from a scope's decisions")
+    s.add_argument("scope")
+    s.add_argument("--name", help="save under this name (omit for a dry run)")
+    s.add_argument("--source", default="csv")
+    s.add_argument("--file", help="the export, so skip_rows and encoding are detected")
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(func=cmd_build_mapping)
+
+    s = sub.add_parser("trend", help="points over time, read from the analytics store")
+    s.add_argument("points", nargs="+", help="model point ids (at most 24)")
+    s.add_argument("--start", help="a time (ISO, UTC); 24 hours before the end when not given")
+    s.add_argument("--end", help="a time (ISO, UTC); now when not given")
+    s.add_argument(
+        "--interval",
+        default="auto",
+        help="auto, samples (every sample), or seconds: 60, 300, 900, 3600, 86400",
+    )
+    s.add_argument("--time-zone", help="where a day starts (an IANA name); UTC when not given")
+    s.set_defaults(func=cmd_trend)
+
+    s = sub.add_parser(
+        "virtual", help="virtual points: points worked out from other points by a formula"
+    )
+    vs = s.add_subparsers(dest="action", required=True)
+    e = vs.add_parser("list", help="the virtual points of a building (or of every building)")
+    e.add_argument("building", nargs="?", help="a building's id or name")
+    e = vs.add_parser("check", help="check a formula without saving it")
+    e.add_argument("owner", help="what the point would belong to: an equipment, meter or space")
+    e.add_argument("formula", help='e.g. "[Meter A: Electric Power Sensor] + [Meter B: ...]"')
+    e.add_argument("--step", type=int, help="seconds between values")
+    e = vs.add_parser("set", help="make a virtual point, or change one (--point)")
+    e.add_argument("--point", help="the virtual point to change; omit to make one")
+    e.add_argument("--owner", help="what a new one belongs to")
+    e.add_argument("--class", dest="brick_class", help="what it is: a Brick point class")
+    e.add_argument("--name")
+    e.add_argument("--unit", help='the unit of the result; "" for none')
+    e.add_argument("--formula")
+    e.add_argument("--step", type=int, help="seconds between values")
+    e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
+    e.add_argument("--by")
+    e = vs.add_parser("remove", help="take a virtual point out of the model")
+    e.add_argument("point")
+    e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
+    e.add_argument("--by")
+    e = vs.add_parser("detach", help="make a template's point an ordinary virtual point")
+    e.add_argument("point")
+    e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
+    e.add_argument("--by")
+    e = vs.add_parser("template", help="templates: one virtual point for every equipment of a kind")
+    ts = e.add_subparsers(dest="template_action", required=True)
+    ts.add_parser("list", help="every template, and how many points each has made")
+    e = ts.add_parser("set", help="make a template, or change one (--template)")
+    e.add_argument("--template", help="the template to change, by name or id; omit to make one")
+    e.add_argument("--name", help="the template's own name")
+    e.add_argument("--for", dest="for_class", help="the Brick equipment class it is for")
+    e.add_argument("--class", dest="brick_class", help="the point it makes: a Brick point class")
+    e.add_argument("--point-name", help="the made point's name; the class's when not given")
+    e.add_argument("--unit", help='the unit of the result; "" for none')
+    e.add_argument(
+        "--formula", help='e.g. "[Return Air Temperature Sensor] - [Supply Air Temperature Sensor]"'
+    )
+    e.add_argument("--step", type=int, help="seconds between values; 0: from each point's inputs")
+    e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
+    e.add_argument("--by")
+    e = ts.add_parser("apply", help="make a template's point on the equipment it is for")
+    e.add_argument("template", help="its name or id")
+    e.add_argument("building", nargs="?", help="one building; every building when not given")
+    e.add_argument("--only", nargs="+", help="ids of the equipment to make it on, when not all")
+    e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
+    e.add_argument("--by")
+    e = ts.add_parser("remove", help="remove a template; its points stay unless --points")
+    e.add_argument("template", help="its name or id")
+    e.add_argument("--points", action="store_true", help="remove the points it made too")
+    e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
+    e.add_argument("--by")
+    e = vs.add_parser("proposals", help="sums Plenum would make for meters marked virtual")
+    e.add_argument("building", nargs="?")
+    e = vs.add_parser("run", help="work the virtual points out now (the stream timer does this)")
+    e.add_argument("--seconds", type=float, default=60.0)
+    s.set_defaults(func=cmd_virtual)
+
+    s = sub.add_parser(
+        "points", help="data integration: every point of a building; a point's adjustment"
+    )
+    ps = s.add_subparsers(dest="action", required=True)
+    e = ps.add_parser("list", help="the model points of a building (or of every building)")
+    e.add_argument("building", nargs="?", help="a building's id or name")
+    e.add_argument("--query", help="only points whose name, owner or device holds this")
+    e.add_argument("--no-unit", action="store_true", help="only points with no unit")
+    e.add_argument("--limit", type=int, default=500)
+    e = ps.add_parser("set", help="the same class or unit for several points")
+    e.add_argument("points", nargs="+", help="model point ids")
+    e.add_argument("--class", dest="brick_class")
+    e.add_argument("--unit", help="a label: it converts nothing (see: points adjust)")
+    e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
+    e.add_argument("--by")
+    e = ps.add_parser(
+        "adjust", help="multiply, divide, add to or convert the number a point's device sends"
+    )
+    e.add_argument("point", help="the model point's id or exact name")
+    e.add_argument("--multiply", type=float, help="1 takes it away")
+    e.add_argument("--divide", type=float, help="1 takes it away")
+    e.add_argument("--add", type=float, help="0 takes it away")
+    e.add_argument(
+        "--from", dest="convert_from", help='the unit the device sends; "" stops converting'
+    )
+    e.add_argument("--to", dest="convert_to", help="the unit to keep it in")
+    e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
+    e.add_argument("--by")
+    e = ps.add_parser(
+        "history", help="which adjustment a point's samples in the store were sent under"
+    )
+    e.add_argument("point", help="the model point's id or exact name")
+    e = ps.add_parser(
+        "correct", help="rewrite a point's earlier samples in the store to its present adjustment"
+    )
+    e.add_argument("point", help="the model point's id or exact name")
+    e.add_argument("--since", help="a UTC time, e.g. 2026-11-01; the default is the first sample")
+    e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
+    e.add_argument("--by")
+    e = ps.add_parser("undo-correction", help="take a points correct back")
+    e.add_argument("id", help="the correction's id (points history)")
+    e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
+    e.add_argument("--by")
+    s.set_defaults(func=cmd_points)
+
+    sub.add_parser("mappings", help="saved mappings and package presets").set_defaults(
+        func=cmd_mappings
+    )
+
+    s = sub.add_parser("node", help="register | set | list acquisition nodes (VOLTTRON instances)")
+    ns = s.add_subparsers(dest="action", required=True)
+    n = ns.add_parser("register", help="one VOLTTRON instance whose historian writes here")
+    n.add_argument("code", help="short lowercase name, e.g. node-1")
+    n.add_argument("--label")
+    n.add_argument("--host")
+    n.add_argument("--dry-run", action="store_true")
+    n = ns.add_parser("set", help="change a node's label or host")
+    n.add_argument("code")
+    n.add_argument("--label")
+    n.add_argument("--host", help="ip/prefix the node's BACnet proxy binds, e.g. 10.0.0.5/24")
+    n.add_argument("--dry-run", action="store_true")
+    ns.add_parser("list", help="nodes with health")
+    n = ns.add_parser("token", help="issue the node's token (shown once; revokes earlier ones)")
+    n.add_argument("code")
+    n.add_argument("--out", help="write it to this file (mode 600) instead of printing it")
+    n.add_argument("--force", action="store_true", help="replace --out if it exists")
+    n = ns.add_parser("revoke", help="revoke every token of a node")
+    n.add_argument("code")
+    n = ns.add_parser("tokens", help="tokens: prefix, issued, last used, revoked")
+    n.add_argument("code", nargs="?")
+    s.set_defaults(func=cmd_node)
+
+    s = sub.add_parser("user", help="web sign-in accounts: add | list | set | password | logout")
+    us = s.add_subparsers(dest="action", required=True)
+    u = us.add_parser("add", help="a new account (the password is asked for)")
+    u.add_argument("username")
+    u.add_argument("--role", required=True, choices=["admin", "operator", "viewer"])
+    u.add_argument("--name", help="display name")
+    us.add_parser("list", help="accounts, roles, last sign-in")
+    u = us.add_parser("set", help="change role, disable or enable (ends their sessions)")
+    u.add_argument("username")
+    u.add_argument("--role", choices=["admin", "operator", "viewer"])
+    u.add_argument("--disable", action="store_true")
+    u.add_argument("--enable", action="store_true")
+    u.add_argument("--name", help="display name")
+    u = us.add_parser("password", help="reset someone's password (ends their sessions)")
+    u.add_argument("username")
+    u = us.add_parser("logout", help="end every session of a user")
+    u.add_argument("username")
+    u = us.add_parser("events", help="sign-ins, failures, account changes")
+    u.add_argument("username", nargs="?")
+    u.add_argument("--limit", type=int, default=50)
+    s.set_defaults(func=cmd_user)
+
+    s = sub.add_parser(
+        "secrets",
+        help="the credential store: init | status | list | set | update | remove | events "
+        "| rotate-key",
+    )
+    xs = s.add_subparsers(dest="action", required=True)
+    xs.add_parser("init", help="create the master key file and register it (once per install)")
+    xs.add_parser("status", help="is the master key present and the one the store uses")
+    xs.add_parser("list", help="credentials, by name (never the secret)")
+    x = xs.add_parser("set", help="create a credential or replace its secret (asked, not typed)")
+    x.add_argument(
+        "--source",
+        default="distech-rest",
+        help="the kind of data source it logs in to (default distech-rest); set once, on create",
+    )
+    x.add_argument("name", help="lowercase name, e.g. lakeside; referenced as secret://plenum/NAME")
+    x.add_argument("--kind", default="login", choices=["login", "token", "certificate"])
+    x.add_argument("--username")
+    x.add_argument("--description")
+    x.add_argument("--stdin", action="store_true", help="read the secret from stdin")
+    x = xs.add_parser("update", help="change the username or description (not the secret)")
+    x.add_argument("name")
+    x.add_argument("--username")
+    x.add_argument("--description")
+    x = xs.add_parser("remove", help="delete a credential no connection uses")
+    x.add_argument("name")
+    x = xs.add_parser("events", help="the audit trail: sets, uses, fetches, denials")
+    x.add_argument("--credential")
+    x.add_argument("--node")
+    x.add_argument("--limit", type=int, default=50)
+    x = xs.add_parser("rotate-key", help="new master key; re-wraps every data key")
+    x.add_argument("--out", help="with a systemd-sealed key: where to write the new key")
+    s.set_defaults(func=cmd_secrets)
+
+    s = sub.add_parser(
+        "units",
+        help="the units list: units [QUERY] | --unmapped | --map 'RAW=SYMBOL'",
+    )
+    s.add_argument("query", nargs="?", help="a few characters of a symbol, name or quantity")
+    s.add_argument("--limit", type=int, default=50)
+    s.add_argument(
+        "--unmapped", action="store_true", help="spellings sources use that have no unit"
+    )
+    s.add_argument(
+        "--map", metavar="RAW=SYMBOL", help="teach Plenum a spelling, e.g. 'KW-total=kW'"
+    )
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(func=cmd_units)
+
+    s = sub.add_parser(
+        "conn",
+        help="connections: import | add | set | list | learn | points | tuning "
+        "| export-config | maintain",
+    )
+    cs = s.add_subparsers(dest="action", required=True)
+    c = cs.add_parser(
+        "import",
+        help="create connections from a device list CSV (Plenum format; a BACnet device table or "
+        "a Haystack connector export is mapped automatically; --column for anything else)",
+    )
+    c.add_argument("node")
+    c.add_argument("file")
+    c.add_argument("--kind", default="bacnet", choices=["bacnet", "distech-rest"])
+    c.add_argument(
+        "--credential",
+        action="append",
+        metavar="GROUP=NAME",
+        help="distech-rest: the credential a group's controllers use ('*=NAME' for the rest)",
+    )
+    c.add_argument("--prefix", required=True, help="device-path prefix, e.g. campus/building")
+    c.add_argument("--tuning", help="tuning profile name; default: the kind's '1 min'")
+    c.add_argument(
+        "--router",
+        action="append",
+        metavar="NET=IP",
+        help="the router that reaches a network, e.g. 1010=10.0.0.201 (repeatable)",
+    )
+    c.add_argument(
+        "--column",
+        action="append",
+        metavar="FIELD=COLUMN",
+        help="map a file column to name|address|instance|group|vendor|model|notes (repeatable)",
+    )
+    c.add_argument("--dry-run", action="store_true")
+    c = cs.add_parser("add", help="one device")
+    c.add_argument("node")
+    c.add_argument("kind", choices=["bacnet", "distech-rest", "modbus", "jasper"])
+    c.add_argument("label")
+    c.add_argument(
+        "address",
+        help="bacnet://10.0.0.11/202201, bacnet://10.0.0.201/101004?dnet=1010&dadr=04, or a URL",
+    )
+    c.add_argument("device_path", help="VOLTTRON device topic below devices/: campus/building/dev")
+    c.add_argument("--instance", type=int, help="BACnet device instance (read from the URI)")
+    c.add_argument("--group")
+    c.add_argument("--tuning", help="tuning profile name; default: the kind's '1 min'")
+    c.add_argument("--dry-run", action="store_true")
+    c = cs.add_parser("set", help="change: --tuning, --enable/--disable, --group, --address")
+    c.add_argument("connection", help="id, device path or label")
+    c.add_argument("--tuning", help="a tuning profile of the connection's kind")
+    c.add_argument("--enable", action="store_true")
+    c.add_argument("--disable", action="store_true")
+    c.add_argument("--group")
+    c.add_argument("--address", help="a new address, e.g. the router filled in")
+    c.add_argument(
+        "--credential",
+        help="the login it uses: a credential name or secret://plenum/NAME; '' detaches",
+    )
+    c.add_argument("--dry-run", action="store_true")
+    c = cs.add_parser("remove", help="delete a device and its learned points")
+    c.add_argument("connection", help="id, device path or label")
+    c.add_argument("--dry-run", action="store_true")
+    c = cs.add_parser("tuning", help="tuning profiles: list | add | assign")
+    ts = c.add_subparsers(dest="tuning_action", required=True)
+    t = ts.add_parser("list")
+    t.add_argument("--kind")
+    t = ts.add_parser("add")
+    t.add_argument("kind", choices=["bacnet", "distech-rest", "modbus", "jasper"])
+    t.add_argument("name", help="e.g. '30 s', '5 min'")
+    t.add_argument("--interval", type=int, required=True, help="seconds")
+    t.add_argument("--cov", action="store_true")
+    t.add_argument("--dry-run", action="store_true")
+    t = ts.add_parser("assign", help="put connections on a profile")
+    t.add_argument("profile")
+    t.add_argument("connections", nargs="+")
+    t.add_argument("--dry-run", action="store_true")
+    c = cs.add_parser("list")
+    c.add_argument("--node")
+    c.add_argument("--group")
+    c = cs.add_parser(
+        "ping",
+        help="does each device answer on its protocol from this host? sets its status",
+    )
+    c.add_argument("connection", nargs="+", help="ids, device paths or labels")
+    c.add_argument("--local-address", help="this host's address (default: the node's host)")
+    c.add_argument("--timeout", type=float, default=3.0)
+    c = cs.add_parser(
+        "learn",
+        help="read devices' object lists (BACnet; needs plenum[bacnet]): one or more connections, "
+        "or --node NODE for every device on it",
+    )
+    c.add_argument("connection", nargs="*", help="ids, device paths or labels")
+    c.add_argument("--node", help="learn every enabled device on this node")
+    c.add_argument("--group", help="with --node: only this group")
+    c.add_argument(
+        "--unlearned-only", action="store_true", help="with --node: skip devices already learned"
+    )
+    c.add_argument("--limit", type=int, default=50, help="at most this many per run (default 50)")
+    c.add_argument("--local-address", default="host", help="this host's address, e.g. 10.0.0.5/24")
+    c.add_argument("--timeout", type=float, default=5.0)
+    c.add_argument("--dry-run", action="store_true")
+    c = cs.add_parser("points", help="what a learn found on a device")
+    c.add_argument("connection")
+    c = cs.add_parser("export-config", help="write the node's platform-driver configs + push.sh")
+    c.add_argument("node")
+    c.add_argument("out", help="directory to write into")
+    c.add_argument("--timezone", help="default: the 'timezone' setting, else UTC")
+    c = cs.add_parser(
+        "maintain",
+        help="historian partitions: create ahead; delete samples past retention that are "
+        "in the analytics store",
+    )
+    c.add_argument("--days-ahead", type=int, default=7)
+    c.add_argument(
+        "--keep-days",
+        type=int,
+        help="default: the admin's setting (Settings, Analytics store; 90 days)",
+    )
+    s.set_defaults(func=cmd_conn)
+
+    s = sub.add_parser(
+        "mech",
+        help="Mechanical: equipment, its parts, and what feeds what (down to the rooms)",
+    )
+    ms = s.add_subparsers(dest="action", required=True)
+    c = ms.add_parser("tree", help="the equipment, top-down from the plants")
+    c.add_argument("--under", help="only what is in, or feeds, this location (a building)")
+    c = ms.add_parser("add", help="a new equipment; --part-of or --fed-by places it")
+    c.add_argument("name")
+    c.add_argument("--class", dest="brick_class", default="brick:Equipment", help="a Brick class")
+    c.add_argument("--part-of", help="the equipment it is a part of (a chiller of a plant)")
+    c.add_argument("--fed-by", help="the equipment that feeds it (an AHU of a plant)")
+    c.add_argument("--located-in", help="where it physically is (not what it serves)")
+    c.add_argument("--on", action="append", help="a loop it is on (repeat for several)")
+    c.add_argument("--dry-run", action="store_true")
+    c = ms.add_parser("add-loop", help="a new loop or system (a Brick Collection class)")
+    c.add_argument("name")
+    c.add_argument("--class", dest="brick_class", required=True, help="brick:Hot_Water_Loop …")
+    c.add_argument("--system", help="the system this loop belongs to")
+    c.add_argument("--located-in", help="the building it belongs to")
+    c.add_argument("--dry-run", action="store_true")
+    c = ms.add_parser("loops", help="systems, their loops, and the equipment on each")
+    c.add_argument("--under", help="only this building's")
+    c = ms.add_parser("set", help="change an equipment's class or where it physically is")
+    c.add_argument("target")
+    c.add_argument("--class", dest="brick_class")
+    c.add_argument("--located-in")
+    c.add_argument("--no-location", action="store_true")
+    c.add_argument("--dry-run", action="store_true")
+    for name, text in (("link", "SUBJECT feeds OBJECT"), ("unlink", "take that link away")):
+        c = ms.add_parser(name, help=f"{text} (equipment or a space); --part for hasPart")
+        c.add_argument("subject", help="what feeds: an equipment, or a room (its exhaust box)")
+        c.add_argument("object", help="what is fed: an equipment or a space")
+        c.add_argument(
+            "--part",
+            action="store_true",
+            help="OBJECT is a part of SUBJECT, or is on the loop SUBJECT, or is a loop of it",
+        )
+        c.add_argument("--dry-run", action="store_true")
+    c = ms.add_parser(
+        "import",
+        help="build equipment from a table (CSV or .xlsx): a dry run unless --commit",
+    )
+    c.add_argument("file")
+    c.add_argument("--column", action="append", metavar="COLUMN=HEADER", help="name=Tag")
+    c.add_argument(
+        "--type",
+        action="append",
+        metavar="VALUE=CLASS",
+        help="what a type value means: VAV=brick:…",
+    )
+    c.add_argument(
+        "--default", action="append", metavar="COLUMN=VALUE", help="for blank cells: located_in=…"
+    )
+    c.add_argument(
+        "--exhaust-prefix", action="append", metavar="OLD=NEW", help="VAV-=EAV- names the partner"
+    )
+    c.add_argument(
+        "--source", metavar="CODE", help="where the table's facts come from (cmms, tab-report-2015)"
+    )
+    c.add_argument("--show", type=int, default=50, help="problem rows to list")
+    c.add_argument("--commit", action="store_true")
+    c = ms.add_parser("fed-by", help="everything upstream of a room or an equipment")
+    c.add_argument("target")
+    c = ms.add_parser("classes", help="Brick's classes to pick from")
+    c.add_argument("query", nargs="?")
+    c.add_argument(
+        "--kind", default="Equipment", choices=["Equipment", "Point", "Location", "Collection"]
+    )
+    c.add_argument("--under", help="only this class and below: brick:Loop, brick:System")
+    c.add_argument("--limit", type=int, default=40)
+    s.set_defaults(func=cmd_mech)
+
+    s = sub.add_parser("serve", help="run the MCP server (the agent surface)")
+    s.add_argument(
+        "--transport",
+        default="stdio",
+        choices=["stdio", "streamable-http"],
+        help="stdio only; over HTTP it is `plenum web`'s /mcp",
+    )
+    s.set_defaults(func=cmd_serve)
+
+    s = sub.add_parser(
+        "token", help="access tokens for the MCP endpoint over HTTP: add | list | revoke"
+    )
+    ts = s.add_subparsers(dest="action", required=True)
+    t = ts.add_parser("add", help="make a token for a user (shown once)")
+    t.add_argument("username")
+    t.add_argument("name", help='what it is for: "Claude Desktop on my Mac"')
+    t.add_argument("--days", type=int, default=90, choices=[30, 90, 365])
+    t = ts.add_parser("list", help="tokens, whose they are, when they expire")
+    t.add_argument("username", nargs="?")
+    t = ts.add_parser("revoke", help="revoke a token by its id")
+    t.add_argument("id")
+    s.set_defaults(func=cmd_token)
+
+    s = sub.add_parser(
+        "mcp-builds",
+        help="show or set whether a client connected over MCP may change the model (off "
+        "unless turned on; also in Settings)",
+    )
+    s.add_argument("state", nargs="?", choices=["on", "off"])
+    s.set_defaults(func=cmd_mcp_builds)
+
+    s = sub.add_parser(
+        "demo",
+        help="build a made-up building in an empty Plenum, to look around (docs/demo.md)",
+    )
+    s.add_argument("--commit", action="store_true")
+    s.set_defaults(func=cmd_demo)
+
+    s = sub.add_parser(
+        "backup",
+        help="write the whole database to one file with pg_dump, checked (docs/backup.md)",
+    )
+    s.add_argument("--to", help="the folder backups are kept in (default: PLENUM_BACKUP_DIR)")
+    s.add_argument(
+        "--keep", type=int, help="delete this folder's older backups beyond the newest KEEP"
+    )
+    s.add_argument(
+        "--without-samples",
+        action="store_true",
+        help="leave out the samples still held in Postgres (smaller; those already sent are "
+        "in the analytics store)",
+    )
+    s.set_defaults(func=cmd_backup)
+
+    s = sub.add_parser(
+        "restore", help="put a backup back into the database; a dry run unless --commit"
+    )
+    s.add_argument("file")
+    s.add_argument(
+        "--replace", action="store_true", help="the database already holds Plenum: replace it"
+    )
+    s.add_argument("--commit", action="store_true")
+    s.set_defaults(func=cmd_restore)
+
+    s = sub.add_parser("web", help="run the HTTP API and the web app")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8420)
+    s.set_defaults(func=cmd_web)
+
+    args = p.parse_args(argv)
+    try:
+        # What a command changes is kept under the login that ran it (0.26.0,
+        # docs/activity.md). `web` serves other people, each under their own
+        # name; `serve` is an assistant on this host.
+        if args.func is cmd_web:
+            return args.func(args)
+        with acting(_cli_actor(), "assistant" if args.func is cmd_serve else "cli"):
+            return args.func(args)
+    except ModuleNotFoundError as e:
+        extra = _EXTRA_FOR_MODULE.get((e.name or "").split(".")[0])
+        if extra is None:
+            raise
+        print(
+            f"this command needs the '{extra}' extra, which is not installed. Install it "
+            f'beside Plenum:\n  pip install "plenum-X.Y.Z-py3-none-any.whl[{extra}]"   '
+            f'(from source: pip install ".[{extra}]")\nThen run the command again '
+            "(docs/runbook.md, section 2).",
+            file=sys.stderr,
+        )
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

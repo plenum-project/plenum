@@ -1,0 +1,47 @@
+# Mapping for an Archibus building export (the "sp-vw-bl" view, exported to
+# CSV): one row per building with its site code and address. Load this
+# BEFORE the room export so buildings exist with their site as parent; the
+# room export then attaches levels and rooms to them.
+
+[source]
+system    = "archibus"
+skip_rows = 2
+encoding  = "utf-8-sig"
+exclude   = { "Site Code" = ["LOC REQ", "VARIES"] }   # Archibus placeholder rows
+
+# rec:Site: a piece of land with buildings on it — a campus or a single-
+# building site. The export carries only the code; enrich with a name later.
+#
+# One site code here is not a place: "OLA" is the leasehold category, 229
+# buildings across many cities. Each leasehold building gets a site of its
+# own (its address), and OLA becomes a Leaseholds portfolio below.
+[[level]]
+class = "rec:Site"
+attributes.site_code = "{Site Code}"
+[level.id]
+column  = "Site Code"
+default = "{Site Code}"
+map     = { "OLA" = "SITE-{Building Code}" }
+[level.name]
+column  = "Site Code"
+default = "{Site Code}"
+map     = { "OLA" = "{Building Name}" }
+
+# Groupings that are not spaces: a rec:Portfolio of the leased buildings.
+[[collection]]
+id     = "LEASEHOLDS"
+name   = "Leaseholds"
+class  = "rec:Portfolio"
+member = "{Building Code}"
+when   = { column = "Site Code", equals = "OLA" }
+
+[[level]]
+id    = "{Building Code}"
+name  = "{Building Name}"
+class = "rec:Building"
+attributes.building_code = "{Building Code}"
+attributes.address       = "{Address 1}"
+attributes.city          = "{City Code}"
+attributes.state         = "{State Code}"
+attributes.postal_code   = "{Postal Code}"
+attributes.total_room_area = { column = "Total Room Area ft²", unit = "ft2", type = "number" }

@@ -1,0 +1,17 @@
+# Enrichment: ceiling heights taken off construction documents (or extracted
+# from a document corpus) for rooms already loaded from a space-management
+# export. Matches on the Archibus identifier; records height with the
+# drawing and page as provenance.
+
+[source]
+system     = "drawings"
+kind       = "document"
+confidence = 0.8
+ref        = "{Document} p.{Page}"
+
+[match]
+source = "archibus"
+id     = "{Building Code}-{Floor Code}-{Room Code}"
+
+[attributes]
+height = { column = "Ceiling Height", unit = "ft", type = "number" }

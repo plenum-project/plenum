@@ -1,0 +1,211 @@
+diff --git a/src/protocol_proxy/protocol/bacnet/bacnet.py b/src/protocol_proxy/protocol/bacnet/bacnet.py
+index 1b5c151..d753eae 100644
+--- a/src/protocol_proxy/protocol/bacnet/bacnet.py
++++ b/src/protocol_proxy/protocol/bacnet/bacnet.py
+@@ -13,9 +13,10 @@ from bacpypes3.app import Application, ExecutionError
+ from bacpypes3.basetypes import DateTime, PropertyReference
+ from bacpypes3.constructeddata import AnyAtomic
+ from bacpypes3.lib.batchread import BatchRead, DeviceAddressObjectPropertyReference
++from bacpypes3.netservice import RouterEntryStatus
+ from bacpypes3.pdu import Address
+ from bacpypes3.apdu import (ConfirmedPrivateTransferACK, ConfirmedPrivateTransferError, ConfirmedPrivateTransferRequest,
+-                            ErrorRejectAbortNack, TimeSynchronizationRequest)
++                            ErrorRejectAbortNack, IAmRequest, TimeSynchronizationRequest)
+ from bacpypes3.primitivedata import Date, Null, ObjectIdentifier, ObjectType, TagList, Time, PropertyIdentifier
+ from bacpypes3.vendor import get_vendor_info
+ 
+@@ -27,11 +28,14 @@ _log = logging.getLogger(__name__)
+ class BACnet:
+     def __init__(self, local_interface, bacnet_port=0, vendor_id=999, object_name='VOLTTRON BACnet Proxy',
+                  device_info_cache=None, router_info_cache=None, ase_id=None,
+-                 apdu_timeout: float = 3.0, apdu_retries: int = 3, **_):
++                 apdu_timeout: float = 3.0, apdu_retries: int = 3, static_routes: dict | None = None, **_):
+         """
+         :param apdu_timeout: seconds to wait for a device to answer one request before retrying.
+         :param apdu_retries: number of retries after the first attempt. A silent device therefore costs
+             apdu_timeout * (apdu_retries + 1) seconds per request.
++        :param static_routes: {network number: router address} entered into bacpypes3's router table at
++            start, for routers that a local Who-Is-Router-To-Network broadcast cannot reach (another
++            subnet). See load_static_routes() for where they come from when not passed in.
+         """
+         vendor_info = get_vendor_info(vendor_id)
+         device_object_class = vendor_info.get_object_class(ObjectType.device)
+@@ -58,6 +62,44 @@ class BACnet:
+             router_info_cache=router_info_cache,
+             aseID=ase_id
+         )
++        # device address -> device instance, from the driver's directed Who-Is (it names the instance it
++        # is configured with); and address -> when a device that answered nothing may be asked again
++        self.known_instances: dict[str, int] = {}
++        self.silent_until: dict[str, float] = {}
++        self.static_routes = {int(k): str(v) for k, v in (static_routes or {}).items()}
++        if self.static_routes:
++            asyncio.get_event_loop().create_task(self.install_static_routes())
++
++    @staticmethod
++    def load_static_routes(path: str | None = None) -> dict[int, str]:
++        """Read {network: router address} from a JSON file: `path`, else the file named by
++        BACNET_PROXY_STATIC_ROUTES, else $VOLTTRON_HOME/bacnet-routes.json. Missing file: no routes."""
++        import os
++        candidates = [path, os.environ.get('BACNET_PROXY_STATIC_ROUTES'),
++                      os.path.join(os.environ['VOLTTRON_HOME'], 'bacnet-routes.json') if os.environ.get('VOLTTRON_HOME')
++                      else None]
++        for candidate in candidates:
++            if candidate and os.path.exists(candidate):
++                with open(candidate) as fh:
++                    routes = json.load(fh)
++                _log.info(f'Static BACnet routes from {candidate}: {routes}')
++                return {int(k): str(v) for k, v in routes.items()}
++        return {}
++
++    async def install_static_routes(self):
++        """Tell the network layer which router reaches each configured network, for the local
++        network (None: the only one this proxy has) so that requests to <dnet>:<mac> go to the
++        router's IP without a broadcast discovery that would not cross subnets."""
++        cache = self.app.nsap.router_info_cache
++        for dnet, router in self.static_routes.items():
++            address = Address(router)
++            for snet in (None, 0):
++                await cache.set_path_info(snet, dnet, address, RouterEntryStatus.available)
++                # the reply from <dnet> is checked against the router's own set of networks:
++                # without it bacpypes3 raises on the reply and drops it, and the read times out
++                dnets = await cache.get_router_dnets(snet, address) or set()
++                await cache.set_router_dnets(snet, address, dnets | {dnet})
++            _log.info(f'Static route: network {dnet} via router {router}')
+ 
+     BACNET_STANDARD_PORT = 47808
+ 
+@@ -78,9 +120,70 @@ class BACnet:
+         return await self.read_property(device_address=address, object_identifier='device:4194303',
+                                         property_identifier=property_name)
+ 
++    WILDCARD_DEVICE_INSTANCE = 4194303
++    SILENT_RETRY_SECONDS = 300.0
++
++    def remember_instance(self, device_address, device_instance) -> None:
++        """Keep the device instance the driver named for an address (its directed Who-Is carries it)."""
++        try:
++            self.known_instances[str(Address(device_address))] = int(device_instance)
++        except (TypeError, ValueError):
++            pass
++
++    async def ensure_device_info(self, device_address: str) -> bool:
++        """Make sure bacpypes3 knows the device at `device_address` before a batch read, with or without
++        an I-Am. -> True when it does.
++
++        BatchRead will not read a device it has no device info for: it sends a Who-Is and, when no I-Am
++        comes back, reports "no response" for every point without sending a read. A device behind a
++        router on another subnet often answers a Who-Is with a *broadcast* I-Am, which its router puts
++        on its own subnet and which never reaches this host, although the same device answers every
++        unicast request. So when the Who-Is goes unanswered, ask the device object directly for what
++        the I-Am would have said and enter that."""
++        address = Address(device_address)
++        key = str(address)
++        cache = self.app.device_info_cache
++        if await cache.get_device_info(address):
++            return True
++        if time.monotonic() < self.silent_until.get(key, 0.0):
++            return False
++        try:
++            i_ams = await self.app.who_is(address=address)
++        except Exception as e:  # a Who-Is that cannot be sent is not the end: the read may still go
++            _log.debug(f'Who-Is to {key} failed: {e}')
++            i_ams = []
++        if len(i_ams) == 1:
++            await cache.set_device_info(i_ams[0])
++            return True
++        if len(i_ams) > 1:
++            _log.warning(f'{len(i_ams)} devices answered a Who-Is to {key}: not reading it')
++            return False
++        instance = self.known_instances.get(key, self.WILDCARD_DEVICE_INSTANCE)
++        try:
++            device = ObjectIdentifier(('device', instance))
++            identifier = await self.app.read_property(address, device, 'object-identifier')
++            max_apdu = await self.app.read_property(address, identifier, 'max-apdu-length-accepted')
++            segmentation = await self.app.read_property(address, identifier, 'segmentation-supported')
++            vendor = await self.app.read_property(address, identifier, 'vendor-identifier')
++        except Exception as e:
++            self.silent_until[key] = time.monotonic() + self.SILENT_RETRY_SECONDS
++            _log.warning(f'No I-Am from {key} and its device object did not answer ({e}): '
++                         f'not asked again for {int(self.SILENT_RETRY_SECONDS)} s')
++            return False
++        i_am = IAmRequest(iAmDeviceIdentifier=identifier, maxAPDULengthAccepted=max_apdu,
++                          segmentationSupported=segmentation, vendorID=vendor)
++        i_am.pduSource = address
++        await cache.set_device_info(i_am)
++        self.silent_until.pop(key, None)
++        _log.info(f'No I-Am from {key}: device info read from its device object ({identifier[1]})')
++        return True
++
+     async def batch_read(self, device_address: str, read_specifications: dict[str, dict]):
+         results = {}
+         try:
++            if not await self.ensure_device_info(device_address):
++                # as BatchRead would report it, without its second Who-Is
++                return {key: RuntimeError('no response') for key in read_specifications}
+             daopr_list = [
+                 DeviceAddressObjectPropertyReference(
+                     key=key,
+diff --git a/src/protocol_proxy/protocol/bacnet/bacnet_proxy.py b/src/protocol_proxy/protocol/bacnet/bacnet_proxy.py
+index f2bad76..234d10e 100644
+--- a/src/protocol_proxy/protocol/bacnet/bacnet_proxy.py
++++ b/src/protocol_proxy/protocol/bacnet/bacnet_proxy.py
+@@ -15,6 +15,7 @@ from protocol_proxy.ipc import callback, ProtocolProxyMessage
+ from protocol_proxy.proxy.asyncio import AsyncioProtocolProxy
+ from protocol_proxy.proxy.launch import launch, redact
+ 
++from . import bacnet as _bacnet
+ from .bacnet import BACnet
+ from .bacnet_utils import make_jsonable
+ from .cache_handler import (_clear_cache_for_device, _get_cache_stats)
+@@ -40,20 +41,24 @@ class BACnetProxy(AsyncioProtocolProxy):
+     LAUNCHER = 'launch_bacnet'
+ 
+     # BatchRead works through one device's references sequentially, in ReadPropertyMultiple chunks of ten. A silent
+-    # device costs a full APDU timeout-and-retry cycle per chunk, plus a Who-Is and a protocol-services read when it is
+-    # first seen. The IPC limit on BATCH_READ must outlast that, or the proxy abandons the batch at the same moment
++    # device costs a full APDU timeout-and-retry cycle per chunk, plus a Who-Is, a read of its device object when no
++    # I-Am comes back, and a protocol-services read when it is first seen. The IPC limit on BATCH_READ must outlast that, or the proxy abandons the batch at the same moment
+     # the driver stops waiting.
+     RPM_CHUNK_SIZE = 10
+     DEFAULT_BATCH_CHUNKS = 3          # 24 points at the driver's default max_per_request
+-    SETUP_CYCLES = 2                  # Who-Is + protocol-services-supported
++    SETUP_CYCLES = 3                  # Who-Is, device info read when no I-Am came, protocol-services-supported
+     MIN_CALLBACK_TIMEOUT = 30.0
+ 
+     def __init__(self, local_interface, bacnet_port=0, vendor_id=999, object_name='VOLTTRON BACnet Proxy',
+                  apdu_timeout: float = 3.0, apdu_retries: int = 3, batch_read_timeout: float | None = None,
+-                 **kwargs):
++                 static_routes_file: str | None = None, **kwargs):
+         super(BACnetProxy, self).__init__(**kwargs)
++        # through the module, not the name above: the routes file is read the same way whatever stands in
++        # for the BACnet class (the tests put a stand-in there)
++        static_routes = _bacnet.BACnet.load_static_routes(static_routes_file)
+         self.bacnet = BACnet(local_interface, bacnet_port, vendor_id, object_name,
+-                             apdu_timeout=apdu_timeout, apdu_retries=apdu_retries, **kwargs)
++                             apdu_timeout=apdu_timeout, apdu_retries=apdu_retries, static_routes=static_routes,
++                             **kwargs)
+         self.loop = asyncio.get_event_loop()
+         self.request_timeout, self.batch_read_timeout = self.callback_timeouts(apdu_timeout, apdu_retries,
+                                                                                batch_read_timeout)
+@@ -267,6 +272,10 @@ class BACnetProxy(AsyncioProtocolProxy):
+         device_instance_low = message.get('device_instance_low', 0)
+         device_instance_high = message.get('device_instance_high', 4194303)
+         dest = message.get('dest', '255.255.255.255:47808')
++        if device_instance_low == device_instance_high:
++            # a driver's ping of the one device it is configured with: keep which instance is at that
++            # address, for a device whose I-Am never reaches this host (BACnet.ensure_device_info)
++            self.bacnet.remember_instance(dest, device_instance_low)
+         result = await self.bacnet.who_is(device_instance_low, device_instance_high, dest)
+         return serialize(result)
+ 
+@@ -471,5 +480,9 @@ def launch_bacnet(parser: ArgumentParser) -> tuple[ArgumentParser, Callable]:
+     parser.add_argument('--batch-read-timeout', type=float, default=None,
+                         help='Seconds the proxy allows a BATCH_READ before abandoning it. Defaults from the APDU'
+                              ' settings; see BACnetProxy.callback_timeouts.')
++    parser.add_argument('--static-routes-file', type=str, default=None,
++                        help='JSON file of {network number: router address} for routers a local broadcast'
++                             ' cannot find. Default: $BACNET_PROXY_STATIC_ROUTES, else'
++                             ' $VOLTTRON_HOME/bacnet-routes.json.')
+     return parser, run_proxy
+ 

@@ -1,0 +1,400 @@
+# Changelog
+
+What changed in each release of Plenum, newest first. The upgrade steps for
+every release, with its migration, are in the table at the end of
+[`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
+there and in [`docs/decisions.md`](docs/decisions.md).
+
+## 0.28.3
+
+### 0.28.2's speed-up now holds on a running install
+
+0.28.2 kept what Home and Publish work out until the model changes. On
+the first real install it was thrown away within minutes, every time:
+Home took 4 seconds instead of well under one, and Publish was no faster.
+
+- **The cause.** The count that says "the model changed" also went up
+  when a node or an assistant used its token (the time it was last used
+  is saved), when someone signed in, every five minutes when the send to
+  the store recorded its run, and when the virtual points job recorded
+  how far it had worked. None of that is the model. The test install that
+  0.28.2 was measured on had no node, no assistant and no send running.
+- **Those writes no longer count** (migration 0067). Checked this time
+  against a running web service with a node checking in, an assistant's
+  token in use, a sign-in and page loads: the count stayed where it was.
+- **Diagnostics says when the model last changed, and which table the
+  change was to** (System, **Model last changed**). On an install nobody
+  is editing it should be hours old. If it is always a few minutes, a
+  table is being written all the time, and the page now names it.
+- **Settings, Nodes opens at once.** Its count of a day's samples took
+  almost four seconds on an install taking four million samples a day.
+  The block is shown first and the count is filled in when it arrives.
+  Data sources, which reads the node list and never showed the count, no
+  longer waits for it. `GET /api/nodes?count=false` leaves it out; the
+  `nodes` tool and the command line are unchanged.
+
+### Upgrading
+
+One migration (0067). Install the wheel, run `plenum migrate`, restart
+`plenum-web`. The node packages are unchanged but for the version number.
+
+## 0.28.2
+
+### Home opens in well under a second, and so does Publish
+
+0.28.1 took the largest part out of Home's wait on the first real install
+(17 seconds to about 8). This takes out the rest. Measured on a test
+model the size of that install (512 buildings, 13,000 floors and rooms,
+2,500 points): Home 2.4 seconds to about 0.3, Publish 1.3 seconds to
+0.1, the node list 0.5 seconds to under 0.1.
+
+- **What is published is worked out once, not on every load.** To say
+  whether a building has changed since it was published, Plenum rebuilds
+  each published area and compares. It now keeps that answer until the
+  model changes. A count in the database goes up with every saved change
+  to the model, whoever made it (a page, an assistant, the command line),
+  and Home and Publish work the answer out again only when the count has
+  moved. The first load after a change takes as long as before; the ones
+  after it do not. How the send of each building's samples stands is
+  still read fresh on every load.
+- **Postgres no longer compiles Plenum's lists before running them.**
+  Postgres can turn a statement into machine code when it expects the
+  statement to be costly. It expected that of the node list, the device
+  list and Home's count of points, which then ran in a few milliseconds:
+  the compiling took half a second each, more on a slower machine.
+  Plenum's connections now turn it off (`jit = off`, for Plenum's own
+  connections only; the server's setting is untouched).
+- **Home no longer counts a day of samples to learn whether a node is
+  sampling.** It reads that from the node's newest sample. The count is
+  still shown on Settings, **Nodes**, and by `plenum acquisition`.
+  In `overview` (the assistant's Home), each node's `samples_24h` is
+  replaced by `sampling`, true or false.
+
+Not changed: the count of a day's samples on the node list. The earlier
+note here said it was the next thing to move; measuring showed the wait
+was the compiling, not the count.
+
+Also: [`docs/demo.md`](docs/demo.md) now says how to publish the sample
+building (it needs an analytics store first).
+
+### Upgrading
+
+One migration (0066): a small table and a trigger on each table of the
+model. Install the wheel, run `plenum migrate`, restart `plenum-web`. The
+node packages are unchanged but for the version number.
+
+## 0.28.1
+
+### Home, Data sources and the node list no longer slow down as samples pile up
+
+On an install holding a few days of samples, Home took many seconds to
+open, and the device list and the node list several each. Diagnostics'
+own Pages table showed it.
+
+- The cause: to show when a device last sent a sample, Plenum read every
+  stored sample of every point of that device, on each load. The time grew
+  with the samples held in Postgres, not with the size of the model.
+- Now it reads one index entry a point. On a test database with 6.5
+  million samples, the device list went from 4.9 seconds to 5
+  milliseconds and the node list from 5.4 seconds to 0.15. The values
+  shown are the same.
+- Home reads both lists, so it gains both.
+
+Still to do: the Publish page (and the part of Home that asks what is
+published) works out every building's state on each load, which takes a
+few seconds with many buildings. That is its own change (done in 0.28.2).
+
+### Upgrading
+
+One migration (0065): it replaces a view, and takes a moment. Install the
+wheel, run `plenum migrate`, restart `plenum-web`. The node packages are
+unchanged but for the version number.
+
+## 0.28.0
+
+### A sample building for a first look
+
+A new install is empty, and an empty Plenum shows nothing. `plenum demo`
+builds one made-up building so there is something on every page of the
+model before you have an export, a node or a store.
+
+- `plenum demo` says what it would build; `plenum demo --commit` builds
+  it, in a few seconds: a campus, a building, two levels and nine rooms;
+  an air handler feeding four VAV boxes on one air loop, each with its
+  zone; an electric meter; a node with five devices and thirty points
+  bound to the equipment; a Wiki page.
+- **It goes only into an empty Plenum.** Where a model already is, the
+  command is refused and nothing changes, so a sample is never mixed with
+  real buildings.
+- It is built through the same operations the pages and tools use, and it
+  is plainly made up: the names say Demo, the addresses are from the range
+  reserved for documentation, and no device is contacted.
+- **There are no values.** Nothing is polled, so Trends, Data quality and
+  point data stay empty until a real node and an analytics store are set
+  up.
+- The README's quick start now begins with it: four commands to a
+  building you can click through.
+
+To take it out, start again with an empty database
+([`docs/demo.md`](docs/demo.md)).
+
+### Upgrading
+
+No migration. Install the wheel and restart `plenum-web`. Nothing changes
+for a running install. The node packages are unchanged but for the version
+number.
+
+## 0.27.0
+
+### Backup and restore
+
+Everything built in Plenum is in its Postgres database. Until now the
+documents said to back it up with `pg_dump` and left the rest to you.
+
+- **`plenum backup --to FOLDER`** writes the whole database to one file,
+  reads the file back to check it, and only then gives it a backup's
+  name. A run that fails leaves no file. `--keep N` deletes the folder's
+  older backups beyond the newest N.
+- **`plenum restore FILE`** puts a backup back. It is a dry run until
+  `--commit`, it replaces a database that already holds Plenum only with
+  `--replace`, it refuses while anything else is connected, and if it
+  cannot finish it leaves the database as it was.
+- A backup from an older Plenum restores into a newer one (`plenum
+  migrate` afterwards), which is the way back from an upgrade that went
+  wrong.
+- **Diagnostics** shows **Backup** under Jobs: when the last one ran, how
+  long it took, the file and its size. A backup that fails, or stops
+  coming once it was on a schedule, is a warning there and on Home, and is
+  sent to you if Alerts is set up.
+- The file is a plain `pg_dump` archive: `pg_restore` reads it with no
+  Plenum installed.
+- The runbook has a new section 11 with the nightly timer and the restore
+  steps, on the same host and on a new one.
+
+Not in the file, on purpose: the credential store's master key,
+`plenum.env` and the secrets file. Keep copies of them somewhere else. The
+point data in the analytics store is not in it either; back the store up
+with its own tools. The design and its limits are in
+[`docs/backup.md`](docs/backup.md).
+
+### Upgrading
+
+No migration. Install the wheel and restart `plenum-web`. `plenum backup`
+and `plenum restore` use `pg_dump`, `pg_restore` and `psql`, which are on
+the host when Postgres is. **Then set up
+the nightly backup** (runbook, section 11): nothing is backed up until
+you do. The node packages are unchanged but for the version number.
+
+## 0.26.0
+
+### Activity: who changed what
+
+Several people and their AI assistants edit one model. Until now there was
+no one place that said who changed something, and for devices, bindings,
+settings and most equipment changes there was no record at all.
+
+- **Activity**, a new page above Settings in the menu, lists every change
+  to the model and the setup, newest first: the time, who made it, how
+  (the web app, the agent in Plenum, an AI assistant, the command line),
+  and for each kind of thing how many were added, changed or removed, with
+  the names of up to five.
+- A load of a thousand rows is one entry. What an assistant does is listed
+  under the person whose access token it used.
+- Narrow it by **Who**, by **What** (Equipment, Points, Devices ...) or by
+  part of a name.
+- Everyone who signs in can read it. Changes to users, access tokens,
+  credentials, node tokens and settings are shown to admins only, and so
+  are sign-ins (choose **Sign-in** under What).
+- `plenum activity` prints the same list in a shell, and an assistant has
+  a new `activity` tool: "who changed AHU-3?", "what did I change today?".
+- The database keeps it itself, so no screen, tool or command can change
+  the model and forget to say so, and a table added in a later release
+  cannot be left out. Plenum's own scheduled work is not listed.
+
+What it does not do: it says that something changed, not the value before
+and after; it begins at this upgrade, with nothing earlier; it is kept for
+400 days. The design and its limits are in
+[`docs/activity.md`](docs/activity.md).
+
+### Fixed
+
+- `plenum load-attributes` said "refused — nothing was changed" when some
+  rows of the file matched nothing, although the rows that matched had
+  been written. It now says what it loaded and names the rows that matched
+  nothing.
+
+### Upgrading
+
+One migration (0064). Install the wheel, run `plenum migrate`, restart
+`plenum-web`. Reconnect an AI client to see the `activity` tool. The node
+packages are unchanged but for the version number.
+## 0.25.1
+
+### Virtual points: what it belongs to and the points it reads are found, not scrolled
+
+Making a virtual point meant scrolling one long list to say what it
+belongs to, and another to add a point to its formula. Both are now a box
+you type in.
+
+- **Belongs to**: type a few letters of a name or a kind ("ahu 3",
+  "chiller", "main elec"). Narrow the list to **Equipment**, **Meters**,
+  **Loops and systems** or **Spaces** with the buttons above it.
+- **Every meter is in the list.** Before, a meter could be chosen only when
+  it was marked virtual on Utilities and Plenum had a total to suggest.
+- **Add a point** (under the formula): opens on the points of what you
+  chose in Belongs to, since those are most often the ones meant. **Whole
+  building** widens it. Type a name, an owner, what the point is or its
+  unit ("supply air temp", "kW", "AHU-3"). Each row shows its owner, its
+  unit and whether it is going to the store. The list stays open, so
+  several points can be added one after another; each goes into the formula
+  where the cursor was.
+- **Templates** have the same box: it lists what the equipment of the
+  chosen kind have, by Brick class and by name, with how many of them have
+  it ("on 12 of 14"), so a formula is written from what is there.
+
+Formulas, saved virtual points and templates are unchanged. The web app
+only: no migration, and the node packages are unchanged apart from their
+version.
+
+## 0.25.0
+
+### Alerts: a Diagnostics warning is sent to you
+
+Until now a warning waited on the Diagnostics page and on Home for someone
+to look. Plenum can now send it.
+
+- A warning that has stood for five minutes is sent, and sent once more
+  when it has been gone for five minutes. Nothing is repeated in between,
+  and a warning that comes and goes within five minutes is not sent.
+- It goes to a **webhook** (Plenum posts JSON to an address: a chat
+  channel, a paging service, your own program), by **email** through your
+  mail server, or both.
+- An admin sets where on the Diagnostics page, under **Alerts** at the
+  foot. **Send a test** tries each place and says what happened.
+- **The last alerts**, on the same page, lists what stood and what was
+  sent. A send that fails is tried again each minute, five times, and the
+  reason is shown.
+- The webhook's address and the mail password are kept on the Plenum
+  host, outside the database, and are never shown again.
+- `plenum diagnostics alerts` lists the same in a shell;
+  `plenum diagnostics alerts --test` sends a test.
+
+What is sent is the Diagnostics warnings: a disk, memory or the processor
+past its line, a node or the analytics store that stopped answering, data
+that stopped arriving, a job that failed or stopped. Data quality findings
+are not sent. Plenum cannot tell you that Plenum itself is down. The
+design and its limits are in [`docs/alerts.md`](docs/alerts.md).
+
+### Upgrading
+
+One migration (0063).
+
+    pip install plenum-0.25.0-py3-none-any.whl
+    plenum migrate
+    sudo systemctl restart plenum-web
+
+Nothing is sent until an admin sets where: open Diagnostics, scroll to
+**Alerts**, fill in a webhook or email, **Save**, then **Send a test**.
+The Plenum host must be able to reach the webhook's address or the mail
+server.
+
+The node packages are unchanged but for the version number.
+
+## 0.24.2
+
+### The documents, followed on a clean machine
+
+The README and the runbook (sections 1 to 6) were followed exactly as
+written on a machine that had never had Plenum. What failed or was behind
+is fixed.
+
+- **The install now brings Brick with it.** The runbook installed the
+  wheel without the `brick` extra, and `plenum brick-load` two steps later
+  ended in a Python error. The install line names the extras, and a table
+  says what each is for (runbook, section 2).
+- **A command whose extra is missing says so**, with the line to install
+  it, instead of a Python error.
+- **Do not `pip install plenum`.** That name on PyPI belongs to an
+  unrelated project. The README and the runbook now say so and point to
+  the wheel on the releases page.
+- **The README is current**: what Plenum does today, every page
+  (Data integration, Data quality and Ontology check were missing), the
+  list of pages down the left side, and a quick start that runs as
+  written with the files in `examples/`.
+- **`AGENTS.md`**, new: for an AI assistant reading the repository. It
+  says which document to read for which task and the facts that are easy
+  to get wrong.
+- Two Help pages still sent you to "the menu at the top".
+
+### Upgrading
+
+No migration.
+
+    pip install plenum-0.24.2-py3-none-any.whl
+    sudo systemctl restart plenum-web
+
+Nothing changes for an install that is already running. The node packages
+are unchanged but for the version number.
+
+## 0.24.1
+
+### Diagnostics
+
+- When the analytics store will not show Plenum's account its system
+  tables, the page now gives the store's own answer and the grant that
+  settles it, instead of "not known" alone. The same is in
+  `plenum diagnostics` and the AI tool.
+- A chart with too little history to draw says that it is collecting, and
+  since when.
+- The runbook (section 10) gives the grant and the command to run it.
+
+### Upgrading
+
+No migration.
+
+    pip install plenum-0.24.1-py3-none-any.whl
+    sudo systemctl restart plenum-web
+
+If the store sections of Diagnostics are empty after upgrading to 0.24.0 or
+later, run this on the store as an account that may grant (`plenum` is
+Plenum's store account):
+
+    GRANT SELECT ON system.asynchronous_metrics, SELECT ON system.disks, SELECT ON system.parts TO plenum
+
+The node packages are unchanged but for the version number.
+
+## 0.24.0
+
+### Diagnostics
+
+A new Diagnostics page shows how the install is keeping up as buildings are
+added. It is for admins only and sits in the Settings group of the sidebar.
+
+- The running Plenum version, and each node's package version with a
+  mismatch marked.
+- A section per machine: the Plenum host, each node, and the analytics
+  store's host (processor, memory, disk).
+- Stores, size of the model, freshness, job times and page times.
+- Every chart switches between recent hours and weekly long term, with its
+  warning line drawn.
+- Warning lines have defaults and can be edited on the page. When one is
+  crossed, admins see a line on Home and a count beside Diagnostics in the
+  sidebar. No emails.
+- Also `plenum diagnostics` on the command line and an AI tool, with a
+  Help page.
+
+Nothing new to install or run: the web service measures once a minute, jobs
+time themselves, and nodes send their figures with their existing check-in.
+`PLENUM_DIAGNOSTICS=off` turns it off.
+
+### Upgrading
+
+This release has a migration (five new tables, nothing existing changed).
+
+    pip install plenum-0.24.0-py3-none-any.whl
+    plenum migrate
+    sudo systemctl restart plenum-web
+
+Node figures appear once each node has the 0.24.0
+`plenum_node_credentials` wheel and `plenum-node-sync` is restarted. Older
+nodes keep working until then.

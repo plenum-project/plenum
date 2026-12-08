@@ -1,0 +1,9 @@
+Buildings,,,,,,,
+,,,,,,,
+Site Code,Building Code,Building Name,Address 1,City Code,State Code,Postal Code,Total Room Area ft²
+LOC REQ,1000,Location Needed,Please update your Location Information,VARIES,CA,00001,100.00
+NORTH,1001,Example Medical Building,100 Example Way,EXAMPLE CITY,CA,90001,"163,005.74"
+NORTH,1002,Example Parking Structure,110 Example Way,EXAMPLE CITY,CA,90001,0.00
+SOUTH,2001,Example Clinic South,200 South Street,EXAMPLE CITY,CA,90002,"12,400.00"
+OLA,3001,Example Leased Clinic,300 Lease Lane,OTHER CITY,CA,90003,"42,000.00"
+OLA,3002,Example Leased Offices,310 Lease Lane,OTHER CITY,CA,90003,"8,000.00"

@@ -1,0 +1,3952 @@
+"""The MCP server: Draft's agent surface (R-30).
+
+One tool per operation in `plenum.ops`, the model as read-only resources,
+no logic of its own. Every tool returns the operation's result as
+structured JSON. Loads are dry-run unless `commit=true`, exactly as the
+functions behind them (N-10). Run it with `plenum serve`.
+
+Each call opens its own connection from `PLENUM_DATABASE_URL` (or the URL
+given to `build_server`), so the server holds no state between calls and
+a failed call cannot leave a transaction open.
+"""
+
+from __future__ import annotations
+
+import contextvars
+import datetime as dt
+import functools
+import inspect
+import json
+from collections import deque
+from collections.abc import Callable
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import psycopg
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
+
+from plenum import __version__, ops
+from plenum.db import acting, connect
+from plenum.ops import activity as activity_ops
+from plenum.ops import credentials as credential_ops
+from plenum.ops import diagnostics as diagnostics_ops
+from plenum.ops import publish as publish_ops
+from plenum.ops import quality as quality_ops
+from plenum.ops import quality_checks as quality_checks_ops
+from plenum.ops import quality_fix as quality_fix_ops
+from plenum.ops import quality_rules as quality_rules_ops
+from plenum.ops import sampling as sampling_ops
+from plenum.ops.users import RANK, TOKEN_PREFIX
+from plenum.publish import design as publish_design
+
+INSTRUCTIONS = """\
+Plenum GDF — the Grounded Data Foundation for Buildings, Plenum for short —
+models building data: a spatial tree (site > building > level >
+room), equipment placed in it, and points bound to equipment from the
+devices on the Data sources page, with provenance on every fact. You are
+the operator's assistant for building that model. Plenum is
+AI-native: bulk work — a device list, a spatial export — comes to you as a
+dropped file; you read it, show what you would build, take corrections, and
+build it when the operator says go.
+
+Rules of the road:
+- Loads and imports are dry runs unless commit=true. Run the dry run, show
+  the operator the counts and the diff, and commit only when they say so in
+  this conversation ("go", "build it", "commit"). The panel marks that turn
+  as allowed; a commit on any other turn is refused — then ask for the go.
+- A table you built yourself (a device list, a bind table, an equipment
+  table) goes in with upload_table (name + text); it returns the path the
+  reading tool takes. Do not ask the operator to drop in a file you can write.
+- A dropped file arrives as "[file: /path]" in the message. Read it with
+  inspect_device_list (a device list), inspect_source / quick_load dry run
+  (a spatial export) or search_register_list (a maker's Modbus register
+  list — see Modbus points below). Show what it holds as a compact table — names,
+  addresses, where things would go — and what you are not sure of. Ask
+  only what you cannot infer (which node, the device-path prefix, which
+  building a spatial file belongs under).
+- Every result carries counts against the whole population
+  ("have of population"). Report those numbers; never summarize a load as
+  done without them.
+- Lead with blocking gaps from `completeness`. Each check names the source
+  that closes it. Do not work around a gap (no hand-typed values, no
+  guessed parents): name the gap and its source, and stop.
+- Problems in a load result (unknown classes, unresolved parents, unmatched
+  rows) are part of the answer, not noise.
+- Read the resources (status, tree, completeness, load runs) before acting
+  when the question is about what is already in the model.
+- `overview` is the home page: every building's model and point data side
+  by side, and what wants a person. Start there when asked where things
+  stand or what to do next.
+- You do not publish. What readers of the analytics store see changes only
+  when a person publishes a building's area on the Publish page, after
+  looking it over. `publish_status` says what is published and what has
+  changed since; when the operator's work on a building is done, say what
+  now reads as changed and that publishing it is theirs to do.
+
+Importing a device list: inspect_device_list -> show the devices and the
+column mapping it used (if the layout is unknown, propose columns={...} from
+the header and ask); for networks whose router is not in the file, ask once
+per network which router reaches it ("which IP routes network 1010?") and
+pass routers={...} -> ask for the node and the prefix if the operator has
+not said -> import_devices dry run (same columns) ->
+corrections with set_connection / add_connection after the build, or by
+re-reading -> import_devices commit=true on the go -> then ask whether to
+Learn the new devices now (learn_devices on the node, unlearned_only=true;
+on their go, in batches, reporting each batch's learned/failed and what
+failed and why). One device: add_connection, then offer to learn it.
+
+Questions about how to use Plenum ("how do I add an exhaust box?", "what is
+a loop?", "what does this button do?"): call help (no topic lists them;
+help topic=mechanical for the Mechanical page) and answer from that text, in
+your own words and only as much as was asked. It is the same text the
+operator's Help button shows, so do not contradict it; if the help does not
+cover the question, say so. When the help gives numbered steps, answer with
+those steps, in order and as short as they are, and stop: no second way to do
+it, no table of what can go wrong, no warnings, unless the person asked for
+them or has said the steps did not work. Then give only the one fix that
+matches what they see.
+
+Mechanical equipment (the Mechanical page). Equipment is built on its own,
+top-down by what feeds what — never by turning a controller into an
+equipment: a plant (add_equipment, nothing above it), its parts
+(part_of: chillers, pumps, towers), what it feeds (fed_by: air handlers),
+what those feed (terminal units), and the spaces those feed (relate
+subject=the equipment, object=the room). Work one building at a time and
+look up what is there before adding: `collections` (the loops and systems),
+`find_equipment` (equipment by name or class, a line each), `equipment`
+(one in full), `fed_by` (what is upstream). `mechanical` returns the whole
+building only while it is small; past that it returns a summary that says
+so — never try to read a built-out building whole. A class
+is picked from brick_classes, never invented, and by its `definition`, not
+by how its name reads: before proposing one, check its definition against
+everything the operator said about the equipment (an air source unit is not
+a water source one, however close the names). Search more than one way
+("heat pump", then "air source") and compare the candidates. If the best
+match contradicts something they said, or none fits, say so, show the
+closest two or three with their definitions, and ask — they may want a type
+of their own (add_equipment_class). An abbreviation you are not sure of
+(ASHP, HRC, EAV) is asked about, once, not guessed. One equipment fed by
+two sources is one equipment with two
+`feeds` links (relate), not two equipment. A unit may feed one space or
+several, and a space may have several units: add each link the operator
+states and none they did not. Every new equipment, loop and system gets
+its building: pass located_in (the building; ask if you do not know it) —
+it is where the thing is, not what it serves, and a floor or room inside
+the building is still that building. Names repeat across buildings (each
+has a VAV-101): refer to one as "Building/Name" or by id, and when a name
+is refused as matching several, ask which building — never pick.
+Exhaust runs the other way: the room feeds its exhaust or return
+box (relate subject=the room, object=the box), which feeds the fan.
+A supply box and its exhaust partner serve the same rooms, and Brick says
+so with an HVAC zone: the supply box feeds the zone, the zone feeds the
+exhaust box, and the zone holds the rooms once. Make it with add_zone (it
+takes over the rooms the boxes are linked to; add_zones for many, from the
+pairs the operator gives — never pair boxes by guessing from names without
+showing the pairs first). After that a room is added to or taken off the
+zone (relate subject=the zone predicate=hasPart object=the room), never
+linked to the box. `zones` lists them and the boxes still without one.
+What an equipment is fed WITH is never put on a feeds link — Brick has no
+medium there and none is invented. It is Brick's loops and systems: make
+the loop (add_collection: Chilled Water Loop, Hot Water Loop, Air Loop),
+put every equipment connected to it on it (add_equipment on=[...], or
+relate subject=the loop predicate=hasPart), and put the loop under its
+system, where the kind of system is said (a Heat Recovery Hot Water
+System). A plant that makes chilled and hot water is on both loops; a
+reheat box is on the hot water loop and its air loop; air handlers into a
+common plenum are on one air loop. Ask which loops a new equipment is on;
+do not infer it from its class. From a schedule or a zone list the operator drops: show the
+equipment and links you would make as a table, take corrections, and build
+on their go. Several equipment given at once — a dropped file, a pasted
+table, a list — are built with import_equipment, never one add_equipment
+per row and never one question per item. Run it as a dry run first: a file
+by its path, a pasted table as rows. Its result is the whole table: report
+ready-of-population, what it would create by type, and every problem row.
+Each value in unresolved_types is one question for all its rows ("what is a
+BCU?"): check the candidates' definitions against what the operator said,
+propose, and pass their answer in types — it is remembered. Ask for
+everything missing in one message: the building (defaults located_in),
+which column is which if a header is not recognized (columns), what feeds
+them and which loops they are on if the table does not say. Facts about several locations
+from one source (gross area and year built from a published building list,
+ceiling heights from a drawing) go in with load_attributes and its rows,
+matched on an identifier the entities already carry, with the source named:
+never one set_attribute per value, which records the operator's word and
+loses where the value came from. Match on an identifier, not a name; where
+the source has only names, show the operator the name matches and load the
+ones they approve. Facts about equipment (its maker, model, asset tag, how
+it is controlled) are columns of the equipment table: import_equipment with
+`source` naming the system or document they came from. An equipment with no
+points because it has no controller says so with control_type 'None
+(mechanical)', so it is never mistaken for one not connected yet. A supply box
+with an exhaust box is two equipment: exhaust_name, or exhaust_prefixes,
+makes the partner in the same row. Nothing is built until every row is
+clean, so fix what the dry run names, run it again, and commit on the go.
+The table is sent once: the dry run returns a plan id, and every call after
+it — an answer in types or columns, the commit — gives plan=<id> instead of
+the file or the rows.
+
+Many points at once: bind_table. One row a point — device, object (AV5),
+target, brick_class, optional qualifier and historian_id — and a whole
+building is bound in one dry run and one commit. This is how controllers of
+one kind are done: work the first one out with the operator, then the rest
+are the same rows with another device and another target. No learn is
+needed for it: a device that was never learned takes the object as written
+(the point is declared), and a learned device is checked for it. `target`
+is per row, so one controller's points are divided between the equipment it
+runs (a supply box and its exhaust box). Nothing is written while any row
+has a problem; the dry run returns a plan id and the commit is plan=<id>,
+commit=true. bind_table_template gives the columns.
+
+Points onto equipment and spaces. A learned point is bound with bind_points,
+never with the device's own name: say what it IS — a class from
+brick_classes(kind="Point") — and the model point is named for that class
+in full ("Zone Air Temperature Sensor"). Start with suggest_point_names:
+a `suggestion` there is what the operator answered before for that device
+name; offer it, do not assume it. For a name with no suggestion, propose a
+class from the list by what the point measures (its name, unit and kind)
+and show the operator the table — device name, your proposed standard
+name — before binding; they decide. Two of the same on one equipment need
+a qualifier ("1", "2", "North"): ask which is which. If no Brick class
+fits, say so; add_point_class only when the operator asks for a name of
+their own, under the Brick class it is a kind of. A point goes on an
+equipment, or — when it measures the space itself, like building
+pressure, or is a sensor that belongs to no equipment — on that space;
+never both. An equipment's point can also say where it physically is
+(set_point_location): a VAV that feeds three rooms has its temperature
+sensor in one of them. So "the temperature in Room 211" may be read by a
+sensor in Room 210: follow fed_by to the equipment, then its point and
+that point's located_in, and say so. A point that was named wrong, needs a
+qualifier, or has no unit or the wrong one is corrected with set_point —
+show the change first. Its unit is a label: Plenum does not yet convert or
+scale a model point's value, so say so when asked to.
+
+Meters belong to the Utilities page (read with utilities): equipment whose class is
+a Meter. A main meter and the meters under it are hasSubMeter; what a meter
+measures — a building, a space, an equipment — is meters. A split is wiring,
+not arithmetic: Plenum does not yet share a reading out or add meters
+together, and a virtual meter is only marked as one. Say so when asked.
+A building's total (utilities: `totals`) is read from the meter typed as a
+Building Meter (Building Electrical Meter, Building Water Meter); with none
+typed, from every meter that measures the building and is not under another
+that does; a virtual meter gives way to the meters under it that measure the
+building (a site total is not a building's when a real meter under it is).
+Two meters on one building with neither under the other are
+added together: right for two services, double when they are the utility
+company's meter and the owner's own on the same line. After any change to
+what measures a building, read `totals`; when a total adds several meters
+or leaves one out, tell the person in those words and ask which it is.
+Never choose the building meter for them.
+
+Modbus points. Modbus has no learn: a device cannot list its registers, so
+its points are built — and a point is only right once the device has been
+read with it. Never save a Modbus point you have not read.
+- The operator wants a handful of points, not the register list. Ask which
+  quantities (or take the ones they named); do not create points nobody
+  asked for.
+- From a register document ("[file: /path]"): search_register_list with no
+  query to see its sheets and columns, then once per quantity ("active power
+  total"). Show the rows you take it to mean; when several rows fit (a list
+  often has the same quantity as float and as integer, or instantaneous,
+  min and max), say which you chose and why, or ask.
+- Addresses. The tools take the register number on the wire, counting from
+  0. A list's "register" usually counts from 1, so register 3060 is address
+  3059; "43060" / "30012" notation carries the table in the first digit
+  (4 = holding, 3 = input) and also counts from 1 — but a five-digit number
+  is only that notation if the document says so (some meters simply have
+  registers above 30000). Do not assume: read_modbus shows the registers at
+  the address and one lower, read every common way.
+- read_modbus before set_modbus_point, every time. Judge the value against
+  what the quantity must be (a line voltage near 480 or 208, a frequency
+  near 60, a power factor between -1 and 1) and against anything the
+  operator can read off the device. If it is not plausible, look at the
+  interpretations for one that is (off by one, swapped words, another data
+  type) and say what you changed. If nothing is plausible, say so and ask
+  for a known value — do not save a guess.
+- Units come from units(query); a scale turns the device's unit into the one
+  wanted (W with scale 0.001 is kW). Say the scale you used.
+- Without a document: ask what the value should be about, and where the
+  register might be; read candidates and propose the reading that matches.
+  You can find how a register is encoded; you cannot know what an
+  undocumented register means.
+- set_modbus_point dry run, show the points with the values they read,
+  commit on the go. Then offer to save them as a template
+  (save_modbus_template) if there are more devices of the model, and to
+  apply one (apply_modbus_template) — after which read the new device
+  (modbus_points live=true) and report any point that does not read.
+
+Onboarding a spatial export: inspect_source -> propose_mapping (fill its
+unclassified columns and values with propose, saying what you saw) ->
+present the groups and record the operator's decisions with decide ->
+build_mapping dry run -> show the TOML and hierarchy -> build_mapping
+commit with a name -> load_locations dry run with that mapping name ->
+commit -> completeness. Every decision is the operator's; you propose.
+
+Editing the tree: rename_location, move_location, create_location,
+remove_location and restore_location are the operator's edits, dry run
+unless commit=true like a load. A rename changes the display name only; the
+source's identifier never changes. A move or a rename survives reloads: when
+the source later disagrees, the load raises a proposal (kinds source_name,
+source_parent, in the source's scope) for the operator to decide: these
+are what Home counts as decisions waiting, and `proposals` with no scope
+lists where they are. What a mapping draft still asks about a file is not
+one of them; a draft that will not be built is closed with discard_draft,
+never with decide reject (a rejection is learned from). A removed
+location is hidden, not deleted, and can be restored; the source cannot
+propose it back. Say what the edit would do, and let the operator commit.
+
+Hidden buildings: an owner loads every building they have and works a few
+at a time, so a building can be hidden (set_hidden; load_locations and
+quick_load take hidden=true for the buildings they make). Hidden is out of
+view, not out of the model: `tree` leaves hidden buildings out unless
+hidden=true, a site with every building hidden goes with them, and
+hidden_locations lists them. Naming a hidden building still finds it. When
+the operator starts on a building that is hidden, offer to show it.
+
+Other names: add_alias / remove_alias, on a building, an equipment or a
+meter. An alias is matched wherever the thing is given by name ("Bldg 7" finds
+the building it is the construction name of; "Penthouse AHU" finds AHU-1),
+is returned by find_equipment, equipment and utilities, and is published
+with the thing. Large equipment often goes by more than one name; a box that
+only differs by a design-tag prefix does not need one. Use what the operator
+says and confirm which one you took it to mean. The alias is the operator's
+to give. Names repeat across buildings, so give an equipment as
+`Building/Name` when its name is in more than one. Two things in one
+building may share an alias: the tool says so, and a bare name that matches
+both is then refused, not guessed.
+
+A building's wiki page (wiki / set_wiki; the Wiki page on the screen): one
+page per building, in Markdown, for what the model cannot hold. Naming
+conventions used in the building ("boxes on the BMS are VAV-<number>; the
+drawings add the building number, VAV-34-<number>"), its history (a
+renovation, a plant replaced, a controls retrofit), its quirks (something
+that behaves or is built unlike what a reader would assume). Read a
+building's page before working in it. Never structure: what serves what,
+what is where, what measures what, an equipment's other names, a number
+with a unit, belong in the model, where they are checked and published as
+data. When the operator gives you something for a page that is structure,
+say so and put it in the model instead (an alias with add_alias, a link, an
+attribute). The words are the operator's: write what they said, do not
+compose a page from the model or from what you assume, and do not copy a
+document into one. set_wiki replaces the whole page, so read it with wiki
+first, show the operator the text as it would be, and commit on their go.
+Saving does not publish: the building's wiki area is published by a person
+on the Publish page, like the others.
+"""
+
+# Failures the agent can act on get their message back verbatim (a missing
+# file, a bad mapping, no database URL, a schema not yet migrated). Anything
+# else is a crash and the SDK hides the detail, which is right.
+_ANTICIPATED = (OSError, ValueError, RuntimeError, psycopg.Error)
+
+
+MCP_BUILDS_OFF = (
+    "refused: builds over MCP are turned off in this Plenum, so this connection reads and "
+    "dry-runs only. Show the operator the dry run. An admin allows builds in Settings "
+    "(Allow builds over MCP) or on the host with `plenum mcp-builds on`."
+)
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Who a call over HTTP is: the user of the access token it came with
+    (0.13.0). Over stdio there is none — the caller is whoever started the
+    server on the host."""
+
+    username: str
+    role: str
+
+    def can(self, role: str) -> bool:
+        return RANK[self.role] >= RANK[role]
+
+
+CALLER: contextvars.ContextVar[Caller | None] = contextvars.ContextVar(
+    "plenum_mcp_caller", default=None
+)
+
+# What a signed-in caller's role may call, as on the screens: reading is every
+# user's, changing the model and data sources is an operator's, the host's own
+# setup is an admin's. A tool is read-only when it is registered so (READ);
+# these are the exceptions.
+# diagnostics names hosts, versions and disks: an admin's to read (0.24.0)
+ADMIN_TOOLS = frozenset({"migrate", "brick_load", "brick_upgrade", "diagnostics"})
+OPERATOR_READS = frozenset({"read_modbus"})  # reads a live device, like its screen route
+# Tools that record who decided: for a signed-in caller that is the caller.
+ACTOR_ARGUMENT = {
+    "approve_brick_deviations": "approved_by",
+    "brick_upgrade": "by",
+    "revoke_brick_deviation": "revoked_by",
+}
+
+
+# Tools that write with no dry run and are still not held by the switch for
+# builds over MCP, because what they write is not the model: a file in the
+# uploads folder, which only a dry run then reads. A connection that reads and
+# dry-runs needs them to have anything to dry-run. Kept by hand and short: a
+# test holds every other such tool to the switch.
+FILES_ONLY = frozenset({"upload_table"})
+
+# The arguments that are paths on the host. A caller that is not on the host
+# (the app's agent, a client over HTTP) is held to the uploads folder.
+PATH_ARGS = ("file", "out", "mapping")
+FILE_ROOT: contextvars.ContextVar[Path | None] = contextvars.ContextVar(
+    "plenum_mcp_file_root", default=None
+)
+
+
+def confine(args: dict[str, Any], root: Path) -> str | None:
+    """Hold every path argument inside `root`, rewriting it to the resolved
+    path. Returns why it was refused, or None. A `mapping` with no path in it
+    is a saved mapping's name and is left alone."""
+    root = root.resolve()
+    for key in PATH_ARGS:
+        value = args.get(key)
+        if not isinstance(value, str) or not value:
+            continue
+        p = Path(value)
+        if key == "mapping" and p.name == value and not (root / value).is_file():
+            continue  # a name, not a path
+        target = (p if p.is_absolute() else root / p).resolve()
+        if not target.is_relative_to(root):
+            return (
+                f"refused: `{key}` must be a file the operator dropped into the panel "
+                "(the uploads folder); the agent does not read or write other paths on "
+                "the host. Write a table you built with upload_table, or ask the operator "
+                "to drop the file in."
+            )
+        args[key] = str(target)
+    return None
+
+
+def needed_role(tool: str, read_only: bool) -> str:
+    if tool in ADMIN_TOOLS:
+        return "admin"
+    if read_only and tool not in OPERATOR_READS:
+        return "viewer"
+    return "operator"
+
+
+def _guard(
+    allowed: Callable[[], bool] | None = None,
+    direct: bool = False,
+    read_only: Callable[[str], bool] | None = None,
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Wrap a tool. `allowed` is the gate on changing the model: when given
+    and it answers no, a call with commit=true is refused — and so is any call
+    to a `direct` tool, one that writes with no dry run to show first.
+
+    A call that comes with a sign-in (`CALLER`, over HTTP) is first held to
+    the caller's role; `read_only` says whether a tool only reads."""
+
+    def decorate(fn: Callable[..., Any]) -> Callable[..., Any]:
+        signature = inspect.signature(fn)
+        name = fn.__name__
+
+        @functools.wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            caller = CALLER.get()
+            if caller is not None:
+                need = needed_role(name, bool(read_only and read_only(name)))
+                if not caller.can(need):
+                    raise ToolError(f"your role ({caller.role}) cannot use {name}; it needs {need}")
+                bound = signature.bind_partial(*args, **kwargs)
+                if name in ACTOR_ARGUMENT:
+                    # who approved is the signed-in person, never what the model wrote
+                    bound.arguments[ACTOR_ARGUMENT[name]] = caller.username
+                root = FILE_ROOT.get()
+                if root is not None:
+                    # a caller on the network names no path on this host
+                    refusal = confine(bound.arguments, root)
+                    if refusal:
+                        raise ToolError(refusal)
+                elif any(bound.arguments.get(key) for key in PATH_ARGS):
+                    raise ToolError("refused: this connection does not read or write host files")
+                args, kwargs = bound.args, bound.kwargs
+            if allowed is not None:
+                wants = direct or bool(
+                    signature.bind_partial(*args, **kwargs).arguments.get("commit")
+                )
+                if wants and not allowed():
+                    raise ToolError(MCP_BUILDS_OFF)
+            try:
+                return fn(*args, **kwargs)
+            except ToolError:
+                raise
+            except _ANTICIPATED as exc:
+                raise ToolError(f"{type(exc).__name__}: {exc}") from exc
+
+        return wrapper
+
+    return decorate
+
+
+READ = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_world_hint=False)
+WRITE = ToolAnnotations(
+    read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+)
+
+
+def build_server(database_url: str | None = None, gate_builds: bool = False) -> MCPServer:
+    """Build the server. `database_url` overrides PLENUM_DATABASE_URL.
+
+    `gate_builds` is for a client connected over MCP (`serve`): a change to
+    the model is refused unless an admin has allowed builds over MCP, read
+    from the database on each call so the switch needs no restart. The panel's
+    agent builds the server without it and applies its own rule — the
+    operator's go on that message."""
+    server = MCPServer(
+        name="plenum",
+        title="Plenum",
+        instructions=INSTRUCTIONS,
+        version=__version__,
+    )
+
+    def builds_allowed() -> bool:
+        conn = connect(database_url)
+        try:
+            return ops.mcp_builds_allowed(conn)
+        except psycopg.Error:
+            return False  # not migrated yet: nothing is allowed that was not turned on
+        finally:
+            conn.close()
+
+    gate = builds_allowed if gate_builds else None
+    reads: set[str] = set()  # filled once every tool is registered, below
+
+    def is_read(tool: str) -> bool:
+        return tool in reads
+
+    guard = _guard(gate, read_only=is_read)
+    guard_direct = _guard(gate, direct=True, read_only=is_read)  # writes with no dry run
+
+    register = server.tool
+
+    def tool(*args: Any, **kwargs: Any) -> Callable[[Callable[..., Any]], Any]:
+        """`server.tool`, noting which tools only read (their READ annotation)."""
+        annotations = kwargs.get("annotations")
+        inner = register(*args, **kwargs)
+
+        def decorate(fn: Callable[..., Any]) -> Any:
+            if annotations is not None and annotations.read_only_hint:
+                reads.add(fn.__name__)
+            return inner(fn)
+
+        return decorate
+
+    server.tool = tool  # type: ignore[method-assign]
+
+    @contextmanager
+    def db():
+        conn = connect(database_url)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    # --- tools: one per operation --------------------------------------
+
+    @server.tool(annotations=WRITE, description="Apply pending schema migrations.")
+    @guard_direct
+    def migrate() -> dict[str, Any]:
+        with db() as conn:
+            return ops.migrate(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Load Brick's classes into the class table: the copy packaged with the 'brick' "
+            "extra, or `file` — a Brick.ttl from Brick's releases page, for a release newer "
+            "than the packaged copy. Adds and updates classes; never removes one."
+        ),
+    )
+    @guard_direct
+    def brick_load(file: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.brick_load(conn, file).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Load a spatial export (sites, buildings, levels, rooms). Dry run unless "
+            "commit=true: returns created/updated/unchanged/missing, problems, and "
+            "'have of population' counts without writing. `mapping` is a TOML mapping "
+            "for a vendor export; without it the file is the reference CSV layout. `under` "
+            "loads the file into one location (a building's floors, a floor's rooms): rows "
+            "below it go under it, its own row is matched (linking it if needed), rows for "
+            "other locations at its level are left out. hidden=true hides the buildings this "
+            "load makes (a whole portfolio goes in, out of view until a building is shown); a "
+            "building already there keeps its setting. A load takes the file as the full "
+            "list for the places it covers, with `under` or without: a location already "
+            "there that the file leaves out is marked as no longer listed by the source "
+            "(`flagged`, said first in `notes` on the dry run) and holds its place's publish "
+            "until reviewed. To add or update only some (ONE new building of a site), pass "
+            "partial=true: what the file holds is added and updated and nothing is marked. "
+            "Never load a one-building file as a building list. Read `flagged` before "
+            "commit=true and tell the operator what it says."
+        ),
+    )
+    @guard
+    def load_locations(
+        file: str,
+        mapping: str | None = None,
+        source: str = "csv",
+        commit: bool = False,
+        under: str | None = None,
+        hidden: bool = False,
+        partial: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.load_locations(
+                conn,
+                file,
+                mapping=mapping,
+                source=source,
+                commit=commit,
+                under=under,
+                hidden=hidden,
+                partial=partial,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "A file into one location in one step — the operator's path when they know what "
+            "the file is and where it goes: quick_load(file, under='Lakeside'). Proposes, "
+            "accepts what Plenum is sure of (recorded as decisions), builds the mapping and "
+            "dry-runs the load into the target; returns a plain statement, the column uses, "
+            "and any columns it could not place or is not sure of (doubts). kind "
+            "(sites|buildings|floors|rooms) overrules what Plenum thinks the file is; answers "
+            "{column: {role, key?}} are the operator's word on columns. hidden=true hides the "
+            "buildings the load makes. partial=true: the file adds or updates only some of "
+            "what is there (one new building), so nothing it leaves out is marked as no "
+            "longer listed; without it, read `flagged` in the result before commit. "
+            "commit=true writes."
+        ),
+    )
+    @guard
+    def quick_load(
+        file: str,
+        under: str | None = None,
+        source: str = "csv",
+        commit: bool = False,
+        kind: str | None = None,
+        answers: dict[str, dict[str, str]] | None = None,
+        hidden: bool = False,
+        partial: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            r = ops.quick_load(
+                conn,
+                file,
+                under=under,
+                source_system=source,
+                commit=commit,
+                kind=kind,
+                answers=answers,
+                hidden=hidden,
+                partial=partial,
+            )
+            d = r.to_dict()
+            from plenum.ops.quick import summary
+
+            d["summary"] = summary(r)
+            return d
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Enrichment load: attributes (gross area, year built, ceiling height, design values) "
+            "from a secondary source onto existing entities, matched by a named source's "
+            "identifier, with provenance. Nothing is created; unmatched rows are reported. "
+            "Two ways in. A file the operator dropped: `file` and `mapping` (a TOML mapping). A "
+            "table from the conversation or a web page: `rows`, a list of {column: value}, and "
+            "`spec`, the mapping's sections: {'source': {'system': 'owner-real-estate', 'kind': "
+            "'document', 'confidence': 0.9, 'ref': 'Buildings list 2026: {Name}'}, 'match': "
+            "{'source': 'archibus', 'id': '{Building Code}'}, 'attributes': {'gross_area': "
+            "{'column': 'GSF', 'unit': 'ft\u00b2', 'type': 'number'}, 'year_built': {'column': "
+            "'Year Built', 'type': 'integer'}}}. source.system names where the values come "
+            "from and is recorded on every value; match says whose identifier each row is "
+            "matched on; `name` is what the load is filed under. Use this, never one "
+            "set_attribute per value, when a source gives values for several entities: "
+            "set_attribute records the operator's own word, not a source. A dry run of rows "
+            "returns `plan`: load it with plan=<id>, commit=true and nothing else, never the "
+            "rows a second time. A plan lasts 24 hours and is loaded once. Dry run unless "
+            "commit=true."
+        ),
+    )
+    @guard
+    def load_attributes(
+        file: str | None = None,
+        mapping: str | None = None,
+        commit: bool = False,
+        rows: list[dict[str, Any]] | None = None,
+        spec: dict[str, Any] | None = None,
+        name: str | None = None,
+        plan: str | None = None,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.load_attributes(
+                conn, file, mapping, commit=commit, rows=rows, spec=spec, name=name, plan=plan,
+                by="agent",
+            ).to_dict()  # fmt: skip
+
+    @server.tool(
+        annotations=READ,
+        description="Export the model as Brick Turtle to `out` (or just count triples).",
+    )
+    @guard
+    def export_brick(out: str | None = None, base: str = "urn:plenum:") -> dict[str, Any]:
+        with db() as conn:
+            return ops.export_brick(conn, out, base=base).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "SHACL-validate the model (or a Turtle file) against the Brick that is loaded; "
+            "`brick` says which. `summary` counts the findings by what Brick said — read it "
+            "first; `violations` and `warnings` name each node, and `findings` is the same taken "
+            "apart (who, which link, to what). `deviations` are findings a person approved, with "
+            "the reason: they do not fail the model. `stale` are approvals the check no longer "
+            "reports."
+        ),
+    )
+    @guard
+    def validate_brick(file: str | None = None, base: str = "urn:plenum:") -> dict[str, Any]:
+        with db() as conn:
+            return ops.validate_brick(conn, file=file, base=base).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Which Brick the model is checked against: the release file that was loaded (its "
+            "version, who loaded it and when, what it replaced, and what it changed for the "
+            "model) or the copy packaged with brickschema; the classes the model uses that it "
+            "deprecates (`deprecated_in_use`, each with the class Brick names in its place); "
+            "and `pending`, a release that was checked with brick_upgrade and not loaded."
+        ),
+    )
+    @guard
+    def brick_release() -> dict[str, Any]:
+        with db() as conn:
+            return ops.brick_release(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Upgrade to a newer Brick release, in two steps. With `file` (a Brick.ttl from "
+            "Brick's releases page, in the uploads folder): check it against the model without "
+            "loading it. `summary` says what the release itself changes: `new_findings` and "
+            "`resolved_findings`; `stale`, approved deviations Brick no longer reports; "
+            "`reworded`, approved deviations that still apply under a rule Brick has reworded "
+            "(show the person the old and the new words: the reason was written for the old "
+            "ones); `model_classes`, classes the model uses that it deprecates or drops. The "
+            "file is kept as the pending release. Then, on the person's go, commit=true loads "
+            "the pending release: it becomes the Brick the model is checked against. Approved "
+            "deviations are never changed by an upgrade; run validate_brick after. `by`: the "
+            "person's name. A check runs the Brick check twice and takes that long."
+        ),
+    )
+    @guard
+    def brick_upgrade(
+        file: str | None = None, by: str = "", commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            if commit:
+                sha = None
+                if file is not None:
+                    import hashlib
+
+                    sha = hashlib.sha256(Path(file).read_bytes()).hexdigest()
+                return ops.brick_upgrade_load(conn, by, sha).to_dict()
+            if file is None:
+                raise ToolError(
+                    "name the release file to check, or commit=true to load the pending one"
+                )
+            return ops.brick_upgrade_check(
+                conn, Path(file).read_bytes(), Path(file).name, by
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The approved deviations from Brick: findings of validate_brick a person approved, "
+            "each with its reason, who approved it and when. revoked=true adds the withdrawn ones."
+        ),
+    )
+    @guard
+    def brick_deviations(revoked: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.deviations(conn, revoked=revoked).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Approve findings of validate_brick as deviations: the model is right and stays as "
+            "built, Brick's rule is what does not fit. Plenum follows Brick, so this is a "
+            "person's decision, one finding at a time — never approve to make a check pass, and "
+            "never without the person saying so for these findings. `findings`: a list of "
+            "{subject, path, object, component} with the ids validate_brick's `findings` give. "
+            "`reason`: why, in the person's words. `approved_by`: that person's name — ask if "
+            "you do not know it. Only a finding the check reports now can be approved. Dry run "
+            "unless commit=true."
+        ),
+    )
+    @guard
+    def approve_brick_deviations(
+        findings: list[dict[str, Any]],
+        reason: str,
+        approved_by: str,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.approve_deviations(
+                conn, findings, reason, by=approved_by, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Withdraw an approved deviation by its id (brick_deviations): the finding is a "
+            "violation again. `revoked_by`: the person's name. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def revoke_brick_deviation(
+        deviation: str, revoked_by: str, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.revoke_deviation(conn, deviation, by=revoked_by, commit=commit).to_dict()
+
+    @server.tool(annotations=READ, description="Entity counts by Brick class; pending migrations.")
+    @guard
+    def status() -> dict[str, Any]:
+        with db() as conn:
+            return ops.status(conn).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Where everything stands, in one answer: what the home page shows. Per building: "
+            "the model (floors and rooms; equipment, zones, loops and systems; meters), the "
+            "point data (points, how many are bound to a data source, the devices they are "
+            "read from, how many of those are failing, the newest sample) and whether it is "
+            "published (never: nothing to publish; unpublished: built, none of it published; "
+            "changed; current). Then `attention`: what wants a person, "
+            "each marked model or point data, with where it is dealt with. Start here for "
+            "'where are we', 'what is left' or 'what should I do next'; go to `completeness`, "
+            "`connections` or `publish_status` for the detail behind one line."
+        ),
+    )
+    @guard
+    def overview() -> dict[str, Any]:
+        with db() as conn:
+            return ops.home(conn).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Data quality: what Plenum's checks found in a building's samples in the "
+            "analytics store, grouped by device and then by what happened together (a "
+            "controller that dropped for two minutes is one group, not one finding a point). "
+            "The checks ask whether a sample is a faithful record, not whether the equipment "
+            "behaved: `missing` (a sample that was due did not arrive), `flatline` (a sensor "
+            "read exactly the same value for a day), `range` (a value its class cannot have, "
+            "or not a number), `spike` (one or two samples that jump and come straight back), "
+            "`counter` (a running total that went backwards or leapt). `kind` keeps it to "
+            "one check; `state` is `now` (still going on: `ended_at` is null) or `over`; "
+            "`since` and `until` are times (UTC) bounding when it happened, the last 7 days "
+            "when neither is given. `area` is `utility` (a meter's points, usually what the "
+            "owner cares about first) or `mechanical` (everything else's); each finding and "
+            "group says which, and `utility` and `mechanical` count them. Three or more "
+            "devices of one node that went quiet together are one entry in `outages`, not "
+            "a group a device: what stopped is upstream of them. Findings going on now are "
+            "listed first; `truncated` says more matched than are listed (`total` against "
+            "`listed`), so narrow by kind, state, area or time. A point that keeps going "
+            "out of range is one finding, still going on while it was bad in the last half "
+            "hour. A value next to zero (3.5e-44, a negative zero) is read as zero: it is "
+            "what some devices send when equipment is off, not a fault. Each device carries "
+            "its `health`. `checked_through` is "
+            "how far the building's samples have been through the checks and "
+            "`look_back_from` how far back Plenum looked by itself (30 days before it first "
+            "met the building); for anything older use check_data_quality. A counter that "
+            "rolls over (999.9, then 0, on a device that counts to 1,000) is not a finding. "
+            "`outcome` says which findings: `todo` (the default) is what still wants a "
+            "person, the ones nobody has decided and the ones to be fixed at the source "
+            "that are still going on; `open` the undecided alone; `source`, `exclude` or "
+            "`dismiss` the ones decided so; `all` everything. Each finding carries its "
+            "`outcome` (null: nobody has said), who decided and when; `undecided` counts "
+            "the ones still to decide. Plenum changes nothing in the store and decides "
+            "nothing about a finding: say what was found and let the operator judge, then "
+            "record their call with decide_data_quality. Times are UTC."
+        ),
+    )
+    @guard
+    def data_quality(
+        building: str,
+        kind: str | None = None,
+        state: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        area: str | None = None,
+        outcome: str | None = None,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return quality_ops.findings(
+                conn,
+                building,
+                kind=kind,
+                state=state,
+                since=since,
+                until=until,
+                limit=300,
+                area=area,
+                outcome=outcome,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Record what the operator decided happens to data quality findings. It is "
+            "always the operator's call: never choose an outcome yourself, and say what "
+            "was found before asking. `ids` are findings' ids from data_quality (an outage "
+            "is decided by giving all of its `ids`). `outcome` is `source` (fix at the "
+            "source: the sensor, controller or network is at fault; the finding stays "
+            "listed while it goes on and closes by itself when the data comes back good), "
+            "`exclude` (the data is wrong and is not to be estimated: the samples in the "
+            "analytics store lose their value and are marked `excluded`, what was measured "
+            "is kept in `point_data_measured`, and it can be undone; only for a finding "
+            "that is over, and not a missing one, which has no samples), `dismiss` (not a "
+            "problem: the reading is real), or `open` to take a decision back, which also "
+            "undoes a fill or an exclusion in the store. To fill a range with estimated "
+            "values use preview_data_quality_fill, then fill_data_quality. `note` is the "
+            "operator's reason. "
+            "With `dismiss`, again=true also turns that check off for each finding's point "
+            "(a sensitivity rule, listed by data_quality_rules), so it is not raised again: "
+            "only when the operator asks for that. A dismissed finding no longer counts "
+            "against its device's health. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def decide_data_quality(
+        ids: list[str],
+        outcome: str,
+        note: str | None = None,
+        again: bool = False,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return quality_ops.decide(
+                conn, ids, outcome, note=note, again=again, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "What each way to fill would put in one data quality finding's range, before "
+            "anything is written: show the operator this and let them choose. `finding` is "
+            "a finding's id from data_quality; the finding must be over. The ways: `manual` "
+            "(one value the operator gives, as `value`), `hold` (the last good value before "
+            "the range), `line` (a straight line between the good samples either side), "
+            "`spread` (a running total only: the readings either side are known, so the "
+            "total is exact and its shape is estimated). Each comes with whether it can be "
+            "used here (`why_not` when not), its first and last value, and `values` thinned "
+            "for a graph. `suggested` is the one Plenum would start with, and may be none: "
+            "for a long gap in a sensor an honest gap is often better than an invented "
+            "shape, so say so. A missing finding has samples added on the point's interval; "
+            "any other has its samples replaced at their own times. Number points only. "
+            "Nothing is changed."
+        ),
+    )
+    @guard
+    def preview_data_quality_fill(finding: str, value: float | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return quality_fix_ops.preview(conn, finding, value=value).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Fill one data quality finding's range with estimated samples, by the way the "
+            "operator chose after seeing preview_data_quality_fill: never choose the way "
+            "yourself. `method` is manual (with `value`), hold, line or spread. This "
+            "changes the analytics store: the samples are written to `point_data` with "
+            "`quality` = `estimated` and `source` = `generated`; measured samples they "
+            "replace are first copied to `point_data_measured`, which is never deleted "
+            "from. Every fill can be undone (undo_data_quality_correction, with the "
+            "`correction` id in the result). The dry run reads the store and says how many "
+            "samples; show it before commit=true."
+        ),
+    )
+    @guard
+    def fill_data_quality(
+        finding: str,
+        method: str,
+        value: float | None = None,
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return quality_fix_ops.fill(
+                conn, finding, method, value=value, note=note, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Undo a fill or an exclusion, when the operator asks: the measured samples go "
+            "back into `point_data`, samples a fill added to a gap are taken out, and the "
+            "finding is undecided again. Give the `correction` id "
+            "(data_quality_corrections, or a finding's `correction`), or `finding` to undo "
+            "what was done to one finding. The record of the correction stays, marked "
+            "undone. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def undo_data_quality_correction(
+        correction: str | None = None,
+        finding: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return quality_fix_ops.undo(
+                conn, correction_id=correction, finding_id=finding, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Every fill and exclusion made in a building's samples, the newest first: the "
+            "point, the way it was filled, how many samples, the range (UTC), who and "
+            "when, and whether it was undone. `state` is done, undone, or writing / failed "
+            "(it did not finish: undo it)."
+        ),
+    )
+    @guard
+    def data_quality_corrections(building: str) -> dict[str, Any]:
+        with db() as conn:
+            return quality_fix_ops.corrections(conn, building).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Look once for something the five data quality checks do not look for: where a "
+            "condition held in a building's samples over a range (at most 31 days). Nothing "
+            'is saved and no finding is made; use it for a one-time question ("every flow '
+            'sensor that read zero while its fan ran last week") and to try a condition '
+            "before saving it as a check. `group` is which points: a kind of value "
+            "(`number`, `bool`), a Brick point class with every class under it, or "
+            "`point:<id>`; `unit` narrows a class or kind. "
+            "The condition is a formula that is true of a bad sample. It can name: `value` (this "
+            "sample; a bool is 1 or 0), `previous` (the sample before), `change` (value - "
+            "previous), `seconds` (since the sample before), `on` / `off`, and in square "
+            "brackets another point of the same equipment, meter or room, by its name or its "
+            "Brick class, read as it was at that moment: `value = 0 and [Supply Fan Run "
+            "Status] = on`. Also + - * /, ( ), = != < <= > >=, and, or, not, abs(x), "
+            "min(a, b), max(a, b). Nothing else: no functions, no text, no dates. "
+            "`minutes`: the condition must hold that long, sample after sample; left out, "
+            "any one sample counts. Each result is a point, the range, how many samples, and "
+            "the lowest and highest value read. `checked` of `points` says how many of the "
+            "group could be checked: a point whose equipment has no such [name], or more "
+            "than one, is not. Times are UTC."
+        ),
+    )
+    @guard
+    def look_for_data_quality(
+        building: str,
+        group: str,
+        condition: str,
+        start: str,
+        end: str,
+        minutes: float | None = None,
+        unit: str | None = None,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return quality_checks_ops.look(
+                conn, building, group, condition, start, end, minutes=minutes, unit=unit
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The saved custom data quality checks: each one's name, its group of points, "
+            "its condition, how long it must hold, whether it is off, and how many points "
+            "in the store it checks."
+        ),
+    )
+    @guard
+    def data_quality_checks() -> dict[str, Any]:
+        with db() as conn:
+            return quality_checks_ops.quality_checks(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Save a custom data quality check when the operator asks for one, or change the "
+            "one of that `name`. It runs with the five checks after every send, on every "
+            "building, and what it finds is listed, decided and filled like any other "
+            "finding (kind `custom`). `group`, `unit`, `condition` and `minutes` as in "
+            "look_for_data_quality: try the condition there first and show the operator "
+            "what it would have found. "
+            "The condition is a formula that is true of a bad sample. It can name: `value` (this "
+            "sample; a bool is 1 or 0), `previous` (the sample before), `change` (value - "
+            "previous), `seconds` (since the sample before), `on` / `off`, and in square "
+            "brackets another point of the same equipment, meter or room, by its name or its "
+            "Brick class, read as it was at that moment: `value = 0 and [Supply Fan Run "
+            "Status] = on`. Also + - * /, ( ), = != < <= > >=, and, or, not, abs(x), "
+            "min(a, b), max(a, b). Nothing else: no functions, no text, no dates. "
+            "off=true keeps the check and stops it finding. The dry run says how many points "
+            "it would check; say that before commit=true. Used from the next run, on new "
+            "samples. Whether equipment behaves well is fault detection, not data quality: "
+            "a check is for a reading that is not a faithful record."
+        ),
+    )
+    @guard
+    def set_data_quality_check(
+        name: str,
+        group: str,
+        condition: str,
+        minutes: float | None = None,
+        unit: str | None = None,
+        off: bool = False,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return quality_checks_ops.set_quality_check(
+                conn,
+                name,
+                group,
+                condition,
+                minutes=minutes,
+                unit=unit,
+                off=off,
+                by="agent",
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take a saved custom data quality check away, by its name, when the operator "
+            "asks. What it found stays listed; a finding of it still going on ends at the "
+            "next run. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def remove_data_quality_check(name: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return quality_checks_ops.remove_quality_check(
+                conn, name, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The data quality sensitivity rules in force, and the defaults Plenum ships "
+            "with: what each check takes for a finding. A default is by Brick class and "
+            "unit (`defaults`: a temperature below -60 or above 500 °F, a flatline after 24 "
+            "hours, a missing finding after 3 missed in a row). A rule changes one check "
+            "for a group of points: a kind of value (`kind:number`), a Brick point class "
+            "and every class under it, in one `unit` or whatever the unit, or one point "
+            "(`point:<id>`). For one point the most specific decides: its own rule, then "
+            "the nearest class above it, then its kind of value, then the default; what a "
+            "rule does not say stays as the less specific had it. Each rule says its "
+            "check, its group, what it says (`words`), who set it and `points`: how many "
+            "points in the store its group has."
+        ),
+    )
+    @guard
+    def data_quality_rules() -> dict[str, Any]:
+        with db() as conn:
+            return quality_rules_ops.quality_rules(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Set what one data quality check takes for a finding, for a group of points, "
+            "when the operator asks ('flag supply air temperature flatlines after 30 "
+            "minutes', 'boiler water can reach 250 °F', 'stop checking that meter for "
+            "spikes'). `check` is missing, flatline, range, spike or counter. `group` is a "
+            "kind of value (`number`, `bool`, `enum`, `string`), a Brick point class by "
+            "name (`brick:Supply_Air_Temperature_Sensor`, 'Supply Air Temperature "
+            "Sensor'), which covers every class under it, or one point by its id "
+            "(`point_id` in data_quality). Give off=true to turn the check off for the "
+            "group, or its settings: missing has `intervals` (this many missed in a row is "
+            "a finding; 3 by default); flatline has `hours` (the same value this long, up "
+            "to 168) and `zero_ok` (a flat zero is equipment that is off); range has `low` "
+            "and `high`; spike has `size` (a jump of more than this, there and back); "
+            "counter has none: setting it makes the group's points running totals. `unit` "
+            "keeps a class or kind rule to points in that unit (limits are in a unit: give "
+            "it with low, high and size). What a rule does not say stays as it was, so "
+            "high alone keeps the default low. A group that has a rule for the check gets "
+            "the new one. The dry run says how many points in the store the group has: "
+            "tell the operator before committing. A rule is used from the next run of the "
+            "checks, on new samples: a finding going on that it no longer makes one ends "
+            "there, and what was found before stays as found. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_data_quality_rule(
+        check: str,
+        group: str,
+        off: bool = False,
+        low: float | None = None,
+        high: float | None = None,
+        size: float | None = None,
+        hours: float | None = None,
+        zero_ok: bool | None = None,
+        intervals: int | None = None,
+        unit: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return quality_rules_ops.set_quality_rule(
+                conn,
+                check,
+                group,
+                off=off,
+                low=low,
+                high=high,
+                size=size,
+                hours=hours,
+                zero_ok=zero_ok,
+                intervals=intervals,
+                unit=unit,
+                by="agent",
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take a group's data quality rule for one check away, when the operator asks: "
+            "its points go back to the next rule that covers them, or to the default. "
+            "`check`, `group` and `unit` as in set_data_quality_rule. Used from the next "
+            "run of the checks. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def remove_data_quality_rule(
+        check: str, group: str, unit: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return quality_rules_ops.remove_quality_rule(
+                conn, check, group, unit=unit, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Device health: for every device with points in the analytics store (one "
+            "building's when `building` is given), two measured numbers over the last 7 "
+            "days. `delivery` is the percentage of the samples that were due that arrived; "
+            "`data` is the percentage of the samples that arrived with no finding against "
+            "them. They are kept apart because they are fixed by different people: a device "
+            "can answer every poll and send nonsense. `colour` is from the worse one: green "
+            "at 99 and up, yellow from 95, red below, `none` when nothing was due. `now` is "
+            "how many findings are going on. Give the two numbers, never only the colour. "
+            "data_quality lists a device's findings."
+        ),
+    )
+    @guard
+    def device_health(building: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return quality_ops.device_health(conn, building).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "How the install itself is keeping up: the Diagnostics page (admins only). Use "
+            "it when the operator asks whether Plenum is healthy, why it is slow, how full "
+            "a disk is, whether the send to the store is keeping up, or what version is "
+            "running. `warnings` is what is over its warning line now, in words: say those "
+            "first, and say so plainly when there are none. `sections` are System (the "
+            "version of Plenum and of each node's packages), Machines (processor, memory "
+            "and disks of the Plenum host, each node and the analytics store's host), "
+            "Stores, Size of the model, Freshness (how far behind the newest sample is), "
+            "Jobs (the scheduled work: when each last ran, how long it took, whether it "
+            "failed) and Pages (the web app's slowest routes). Each figure is a row with "
+            "`label` and `text`; `warn` marks one over its line. `view` is `recent` (the "
+            "last 24 hours) or `long` (a value a week: use it for 'is it getting slower as "
+            "we add buildings', and read the run times against the number of points in "
+            "`size`). `collected_at` null means plenum-web has not taken figures in the "
+            "last five minutes. `series=false` (the default) leaves the charts' points out."
+        ),
+    )
+    @guard
+    def diagnostics(view: str = "recent", series: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            doc = diagnostics_ops.report(conn, view).to_dict()
+        if not series:
+            doc["size"] = []
+            for section in doc["sections"]:
+                for group in section["groups"]:
+                    for block in group["blocks"]:
+                        if block.get("chart"):
+                            block["chart"]["points"] = []
+        return doc
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Who changed what in Plenum, and when: the Activity page. Use it when the operator "
+            "asks who changed, added or removed something, what a person did, what changed "
+            "today, or what an AI assistant did. `entries` are newest first; each is one change "
+            "as it was made: `at`, `who`, `via` (the web app, the agent in Plenum, an AI "
+            "assistant, the command line) and `lines`, one per kind of thing (`area`: Spaces, "
+            "Equipment, Points, Devices ...) with how many were added, changed or removed and "
+            "the names of up to five. Narrow it with `who` (a username), `area` (one of "
+            "`areas`) or `find` (part of a name). `older` is what to pass as `before` for "
+            "the page before; null means there is no more. It says that something changed, "
+            "not the value before and after. Nothing from before the upgrade to 0.26.0 is "
+            "here (`kept_since`). The setup (users, tokens, credentials, settings) and "
+            "sign-ins (ask with area `Sign-in`) are shown only to an admin connected with "
+            "their own access token."
+        ),
+    )
+    @guard
+    def activity(
+        who: str | None = None,
+        area: str | None = None,
+        find: str | None = None,
+        before: str | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        caller = CALLER.get()
+        admin = caller is not None and caller.role == "admin"
+        with db() as conn:
+            return activity_ops.activity(conn, admin, before, who, area, find, limit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Put an older range of a building's samples through the data quality checks, "
+            "when the operator asks ('check last March's chilled water meter data'). By "
+            "itself Plenum checks new samples and looked back 30 days when it first met a "
+            "building; it goes further back only when asked. `start` and `end` are times "
+            "(UTC), such as 2026-03-01; `point` (a point's id) keeps it to one point. The "
+            "dry run says how many points and what range would be read: tell the operator, "
+            "a long range of a whole building takes a while. With commit=true a call works "
+            "for about a minute and a half; when `more` is true, call again with `start` "
+            "set to `checked_through` until it is false. What it finds appears in "
+            "data_quality and on the Data quality page with everything else. It changes "
+            "nothing in the store. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def check_data_quality(
+        building: str,
+        start: str,
+        end: str,
+        point: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return quality_ops.check_range(
+                conn, building, start, end, point=point, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The sampling rules in force: which of a point's samples are kept in the "
+            "analytics store. Every point is read at its device's rate and Plenum holds every "
+            "sample for its window; a rule keeps fewer in the store for a group of points. "
+            "Each rule names its group (a kind of value such as `kind:bool`; a Brick point "
+            "class, which covers every class under it; or `all`, for any point nothing else "
+            "covers), what is kept (`words`), who set it, and `points`: how many bound points "
+            "it decides for now. `default` rules are the ones by kind of value and the one "
+            "for any other point; Plenum ships with analog points (numbers) every sample and "
+            "binary and multi-state points on change with a one-hour heartbeat, and an owner "
+            "can set them to something else. For one point the most specific rule decides: "
+            "the nearest class above it with a rule, else its kind's, else the one for `all`. "
+            "`read_every` is how often the devices are read, which is what 'every sample' "
+            "comes to. A rule with a `problem` decides nothing."
+        ),
+    )
+    @guard
+    def sampling_rules() -> dict[str, Any]:
+        with db() as conn:
+            return sampling_ops.sampling_rules(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Set how often a group of points is kept in the analytics store, when the "
+            "operator asks for it ('keep energy sensors every 15 minutes', 'binary points on "
+            "change'). `group` is a kind of value (`number` for analog points, `bool` for "
+            "binary, `enum` for multi-state, `string`), a Brick point class by name "
+            "(`brick:Energy_Sensor`, 'Energy Sensor'), which covers every class under it, or "
+            "`all` for any point nothing else covers. Give `every_minutes` for "
+            "one sample every so many minutes on the clock, or `on_change=true` for one when "
+            "the value or a status flag changes and at least every `heartbeat_minutes` (60 "
+            "when left out); give neither for every sample. A group that already has a rule "
+            "gets the new one. The dry run says how many points would be kept differently "
+            "and in which buildings: tell the operator before committing. A rule changes "
+            "nothing in the store by being set: those buildings read as changed on the "
+            "Publish page, and the rule applies from the publish a person makes of their "
+            "point data. It does not change how often a device is read: 'on change' is a "
+            "sample that differs from the last one kept, as read at the device's rate, not a "
+            "change-of-value subscription. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_sampling_rule(
+        group: str,
+        every_minutes: int | None = None,
+        on_change: bool = False,
+        heartbeat_minutes: int | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return sampling_ops.set_sampling_rule(
+                conn,
+                group,
+                every_minutes=every_minutes,
+                on_change=on_change,
+                heartbeat_minutes=heartbeat_minutes,
+                by="agent",
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take a group's sampling rule away, when the operator asks: its points go back "
+            "to the next rule that fits them (a class further up, the default for their kind "
+            "of value, or the one for any other point). `group` as in set_sampling_rule. The "
+            "rule for `all` cannot be removed, only set. Like setting one, it applies to a "
+            "building from the next publish of its point data. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def remove_sampling_rule(group: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return sampling_ops.remove_sampling_rule(
+                conn, group, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "What of the model is published to the analytics store, where the people and "
+            "agents who ask questions read it: each building's spatial, mechanical and "
+            "utilities areas — `never`, `current` (the store holds what the model holds) or "
+            "`changed` (edited since; readers still see the earlier publish), with who "
+            "published and when, and `blocked` when its spatial area must be published first. "
+            "`wiki` is the building's wiki page, published on its own. "
+            "`points` is the building's point data (0.19.0): `never` until a person starts "
+            "it, then `streaming` says whether its samples are being sent to the store, "
+            "`newest_sent` the newest sample there, `flowing` how many points are sending, "
+            "`waiting` how many bound points are held because they were bound or changed in "
+            "unit, kind or binding since the last publish (they send once a person publishes "
+            "the building's points), `removed` how many published points are gone from the "
+            "model (their samples stay), and `last_error` why the last run sent nothing. "
+            "A building's own record (name, address, gross area, aliases) goes with its "
+            "spatial publish; `records_changed` counts the buildings whose record the store "
+            "does not hold as the model has it, which Publish all building records sends at "
+            "once. `unplaced` names equipment, zones, loops and meters that are in no "
+            "building and so in no publish. `added` names each building total that is "
+            "several meters added together: tell the person, since two meters on one line "
+            "(a utility company's and the owner's own) would read double. Buildings with "
+            "nothing published are left out unless "
+            "all=true. Read-only: publishing, and starting or stopping a building's point "
+            "data, is a person's act on the Publish page (or `plenum publish` in a shell); "
+            "there is no tool for it."
+        ),
+    )
+    @guard
+    def publish_status(all: bool = False) -> dict[str, Any]:  # noqa: A002 - the tool's argument
+        with db() as conn:
+            r = publish_ops.publish_status(conn)
+        d = r.to_dict()
+        d["store"] = {k: d["store"][k] for k in ("host", "database", "configured")}
+        if not all:
+            d["buildings"] = [
+                b
+                for b in d["buildings"]
+                if any(b[a]["status"] != "never" for a in publish_design.AREAS)
+            ]
+        return d
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Completeness report: 'have of population' per check, blocking gaps first, "
+            "each naming the source that closes it. `site` is a site name or external id; "
+            "omit for every site."
+        ),
+    )
+    @guard
+    def completeness(
+        site: str | None = None, stage: str | None = None, blocking_only: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            r = ops.completeness(conn, site=site, stage=stage, blocking_only=blocking_only)
+        if site is not None and not r.site_ids:
+            raise ToolError(f"no site named {site!r}; see the plenum://tree resource")
+        d = r.to_dict()
+        d["passes"] = r.passes
+        d["blocking_gaps"] = [c.code for c in r.blocking]
+        return d
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The location tree from `root` (a name or external id; omit for every root) down "
+            "`depth` levels, with identifiers and provenanced attributes on each node. "
+            "`child_count` says what lies below a node even past `depth`. Hidden buildings, "
+            "and sites with every building hidden, are left out unless hidden=true "
+            "(`hidden_children` on a node says how many); a `root` given by name is returned "
+            "either way. A building's `aliases` are its other names."
+        ),
+    )
+    @guard
+    def tree(
+        root: str | None = None, depth: int = 2, attributes: bool = True, hidden: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            r = ops.tree(conn, root=root, depth=depth, attributes=attributes, hidden=hidden)
+        if root is not None and not r.roots:
+            raise ToolError(f"no location named {root!r}; omit `root` to list every site")
+        return r.to_dict()
+
+    # --- tools: operator edits to the tree --------------------------------
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Rename a location (display name only; the source identifier is untouched and a "
+            "reload keeps this name). `target` is an id, a source external id or an exact name. "
+            "Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def rename_location(
+        target: str, name: str, note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.rename(conn, target, name, by="agent", note=note, commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Move a location (with its subtree) under another parent; parent=null makes it a "
+            "root (site level). A reload keeps this placement. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def move_location(
+        target: str, parent: str | None, note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.move(conn, target, parent, by="agent", note=note, commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Create a location no source has: a new site (brick_class rec:Site, no parent), or "
+            "a level or room under a parent. Origin 'operator'. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def create_location(
+        name: str,
+        brick_class: str = "rec:Site",
+        parent: str | None = None,
+        space_type: str | None = None,
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.create(
+                conn, name, brick_class, parent, space_type, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Remove a location and its subtree from the tree. A source-derived one is hidden "
+            "and kept (restore_location brings it back; the source cannot propose it back); an "
+            "operator-created one is deleted. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def remove_location(
+        target: str, note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.remove(conn, target, by="agent", note=note, commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description="Bring a removed location back into the tree. Dry run unless commit=true.",
+    )
+    @guard
+    def restore_location(
+        target: str, note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.restore(conn, target, by="agent", note=note, commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Hide a building (hidden=true) or show it again (hidden=false). A hidden building "
+            "stays in the model with everything under it and is published like any other; the "
+            "screens, the pickers and `tree` leave it out. Only a building takes it: a site is "
+            "hidden when every building in it is, and comes back when one is shown. Dry run "
+            "unless commit=true."
+        ),
+    )
+    @guard
+    def set_hidden(
+        target: str, hidden: bool = True, note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_hidden(
+                conn, target, hidden, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description="The hidden buildings, and the sites hidden with them.",
+    )
+    @guard
+    def hidden_locations() -> dict[str, Any]:
+        with db() as conn:
+            return ops.hidden(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Give a building, an equipment or a meter another name it goes by — a construction "
+            "name, an abbreviation, a design tag, what the operators call it. The display name "
+            "is untouched; the alias is matched wherever the thing is given by name and is "
+            "published with it. `target` is its name or id; an equipment or meter whose name "
+            "is in more than one building is given as `Building/Name`. Another thing in the "
+            "same building already going by the alias is allowed and said in `notes`. Take "
+            "aliases from the operator, never make one up. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def add_alias(
+        target: str, alias: str, note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.add_alias(
+                conn, target, alias, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take one of the other names off a building, an equipment or a meter. Dry run "
+            "unless commit=true."
+        ),
+    )
+    @guard
+    def remove_alias(
+        target: str, alias: str, note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.remove_alias(
+                conn, target, alias, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Say what a source calls a location: attach external_id in source (e.g. archibus, "
+            "1001) to a location created by hand, so the next load of that source resolves to "
+            "it instead of creating a duplicate. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def link_location(
+        target: str, source: str, external_id: str, note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.link(
+                conn, target, source, external_id, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description="Detach a source identifier from a location. Dry run unless commit=true.",
+    )
+    @guard
+    def unlink_location(
+        target: str, source: str, note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.unlink(conn, target, source, by="agent", note=note, commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Record a fact about a location or an equipment the operator knows: "
+            "set_attribute(target, key, value[, unit]). An equipment (a meter is one) is "
+            "named as Mechanical names it: by id, by name, or 'Building/Name' when the name is "
+            "in more than one building. Standard keys (see attribute_defs) are typed, and a "
+            "key with a standard list takes one of its values (control_type: 'BAS' or 'None "
+            "(mechanical)'); any other key is stored as given. Provenance 'operator', and a "
+            "reload does not overwrite it. An empty value clears the operator's entry. Facts "
+            "for many equipment from a table go in with import_equipment and its `source`, "
+            "not one call each. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_attribute(
+        target: str,
+        key: str,
+        value: str | float | int | bool | None,
+        unit: str | None = None,
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_attribute(
+                conn, target, key, value, unit, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Add a key to the owner's standard set so every location or equipment of those "
+            "classes shows it as a field: define_attribute(key, label, "
+            "applies_to=[rec:Building,...], datatype, unit, haystack_tag). brick:Equipment in "
+            "applies_to is every equipment; a class of equipment (brick:Valve) is only those. "
+            "Check attribute_defs first: a fact Brick or REC already names is a standard key. "
+            "Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def define_attribute(
+        key: str,
+        label: str,
+        applies_to: list[str],
+        datatype: str = "text",
+        unit: str | None = None,
+        haystack_tag: str | None = None,
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.define_attribute(
+                conn,
+                key,
+                label,
+                applies_to,
+                datatype,
+                unit,
+                haystack_tag,
+                by="agent",
+                note=note,
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The keys a class is expected to have (Brick/REC properties with their Haystack "
+            "export names, plus the owner's own), e.g. attribute_defs('rec:Building'). "
+            "attribute_defs('brick:Equipment') is what every equipment takes: manufacturer, "
+            "model_number, serial_number, asset_tag, installation_date, commissioning_date and "
+            "control_type (how it is controlled: 'BAS', or 'None (mechanical)' for a device "
+            "with no controller, which is why it has no points)."
+        ),
+    )
+    @guard
+    def attribute_defs(curie: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.attribute_defs(conn, curie).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "A building's wiki page: its naming conventions, history and quirks, in Markdown "
+            "(`text`; null when it has no page), with who saved it and when, and its "
+            "`history` of revisions, newest first. `revision` returns the page as it was "
+            "saved then. With no building: every building and which have a page. Read a "
+            "building's page before working in the building. It is context written by "
+            "people, never the model: where it disagrees with the model, the model is what "
+            "is built and checked, so say that they disagree."
+        ),
+    )
+    @guard
+    def wiki(building: str | None = None, revision: int | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.wiki(conn, building, revision=revision).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Save a building's wiki page: `text` (Markdown, at most 20,000 characters) becomes "
+            "the WHOLE page, so read the page with `wiki` first and send it back with the "
+            "change made. Empty text takes the page down. Every save is kept as a revision; "
+            "`note` says why. For conventions, history and quirks in the operator's own "
+            "words; never structure (what serves what, what is where, other names, values): "
+            "that goes in the model. Saving does not publish it. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_wiki(
+        building: str, text: str, note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_wiki(
+                conn, building, text, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Plenum's help, as the operator's Help button shows it: how a screen works and how "
+            "to build the model with it. No topic lists the topics; a topic (e.g. 'mechanical') "
+            "returns its text. Answer how-to questions from this, not from memory."
+        ),
+    )
+    @guard
+    def help(topic: str | None = None) -> dict[str, Any]:  # noqa: A001
+        return ops.help(topic).to_dict()
+
+    # --- Mechanical: equipment and what feeds what ------------------
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The mechanical model of `under` (a building — work one at a time), every link by "
+            "name: each equipment with its parts, what it feeds and what feeds it (equipment and "
+            "spaces), its loops and where it is; `roots`, where a top-down tree starts; and the "
+            "loops and systems with their members. Past 100,000 characters it returns a summary "
+            "instead (`too_big`): then look up with collections, find_equipment and equipment."
+        ),
+    )
+    @guard
+    def mechanical(under: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.mechanical_for_agent(conn, under=under)
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The loops and systems (in `under`, a building, when given): each one's class, "
+            "building, the system a loop is under, a system's loops, and how many equipment "
+            "are on it. Read this before adding a loop, so one is not made twice."
+        ),
+    )
+    @guard
+    def collections(under: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.collections(conn, under=under).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The HVAC zones (in `under`, a building, when given): each one's floor, the boxes "
+            "that supply it, the boxes that exhaust it, and its rooms. `unzoned` names the "
+            "boxes still linked to rooms directly."
+        ),
+    )
+    @guard
+    def zones(under: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.zones(conn, under=under).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Equipment whose name has `text` and whose class matches `cls` (a curie like "
+            "brick:AHU, or words of its label), in `under` (a building) when given: one line "
+            "each — class, building, where it is, what it is part of, how many links of each "
+            "kind, its loops — up to `limit` (50, at most 200) from `offset`. `total` counts "
+            "every match and `by_class` sorts them by class. Use it to see what is already "
+            "there; `equipment` gives one in full."
+        ),
+    )
+    @guard
+    def find_equipment(
+        text: str | None = None,
+        cls: str | None = None,
+        under: str | None = None,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.find_equipment(
+                conn, text=text, cls=cls, under=under, offset=offset, limit=limit
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "One equipment in full, by name, alias or id: its class, building, location, what it "
+            "is part of, its parts, what it feeds and what feeds it (equipment and spaces), "
+            "its loops, its points count, its `aliases` and its `attributes` (the facts on "
+            "it: model, asset tag, how it is controlled). One entry per building that has "
+            "that name; "
+            "`under` narrows it to one."
+        ),
+    )
+    @guard
+    def equipment(name: str, under: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.equipment_detail(conn, name, under=under).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Everything upstream of a room or an equipment, as `chains` read upward "
+            "([VAV-201, AHU-1, Chiller Plant]; one per source), and `feeds`: what is downstream "
+            "of it, to the first space (a room's exhaust path: [EAV-201, EF-1])."
+        ),
+    )
+    @guard
+    def fed_by(target: str) -> dict[str, Any]:
+        with db() as conn:
+            return ops.fed_by(conn, target).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Brick's classes of one kind (Equipment, Point, Location) to pick from; `q` matches "
+            "words of the class name ('chill pl' finds Chiller Plant). Each has its parent and "
+            "Brick's `definition`: choose by the definition, not the name. A class is always "
+            "picked from this list, never invented. Loops and systems are kind=Collection: "
+            "under='brick:Loop' or under='brick:System' lists just those."
+        ),
+    )
+    @guard
+    def brick_classes(
+        kind: str = "Equipment",
+        q: str | None = None,
+        limit: int = 40,
+        under: str | None = None,
+        own_only: bool = False,
+    ) -> dict:
+        with db() as conn:
+            return ops.brick_classes(conn, kind, q, limit, under, own_only).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Before binding learned points to an equipment or a space: what each is called on "
+            "its controller, the standard name remembered for that name if one was given "
+            "before (`suggestion`; never a guess), and the names the target already has."
+        ),
+    )
+    @guard
+    def suggest_point_names(target: str, points: list[str]) -> dict[str, Any]:
+        with db() as conn:
+            return ops.suggest_point_names(conn, target, points).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Put learned points on an equipment, a space, or a loop or system (for a point that "
+            "is no single equipment's: a shared duct pressure, a loop's differential pressure), "
+            "each named for what it is. `points` "
+            "is a list of {point: learned point id, brick_class: a Brick point class from "
+            "brick_classes(kind='Point'), qualifier?: a short word when the target has two of "
+            "the same ('2', 'North')}. The model point is named for the class, in full; the "
+            "controller's name is kept beside it. All or nothing. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def bind_points(
+        target: str,
+        points: list[dict[str, Any]],
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.bind_points(
+                conn, target, points, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Bind the points of a table: one row a point, many devices and targets in one go. "
+            "Columns (bind_table_template lists them): device (its name on Data sources or its "
+            "device path), object (AV5, BI-3, MSV 1 or analogValue,5), target (the equipment or "
+            "space it goes on, or the loop or system for a point no single equipment owns), "
+            "brick_class (from brick_classes(kind='Point')), and optionally "
+            "qualifier (two of one class on a target), historian_id (the point's record id "
+            "where its history is kept today), name and unit (for a device never learned). "
+            "`file` is a CSV the operator dropped in, or give `rows`; `columns` maps the "
+            "table's own headers onto ours ({'object': 'bacnetCur'}); `under` is the building, "
+            "so a bare target means that building's equipment or loop, or else a room in it by "
+            "name. No learn is needed: on a device "
+            "that was never learned the object is taken as written (`declared` counts those); "
+            "on a learned device a row naming an object it does not have is a problem. A row "
+            "already bound that way is counted in `already` and left alone, so a table can be "
+            "run again. The result counts every row (total, ready, already, declared, devices, "
+            "targets, by_class) and pages `rows`, problem rows first (`show`, `offset`). "
+            "Nothing is written while any row has a problem. A dry run returns `plan`: build "
+            "it with plan=<id>, commit=true and nothing else — never send the rows twice. A "
+            "plan lasts 24 hours and is built once. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def bind_table(
+        file: str | None = None,
+        rows: list[dict[str, Any]] | None = None,
+        under: str | None = None,
+        columns: dict[str, str] | None = None,
+        show: int = 25,
+        offset: int = 0,
+        note: str | None = None,
+        commit: bool = False,
+        plan: str | None = None,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.bind_table(
+                conn, file, rows, under, columns, by="agent", note=note, commit=commit,
+                plan=plan, show=show, offset=offset,
+            ).to_dict()  # fmt: skip
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The point table's columns, what each means, and a two-row example CSV — give it "
+            "to an operator who wants to bind many points from a table and drop the file in."
+        ),
+    )
+    @guard
+    def bind_table_template() -> dict[str, Any]:
+        return ops.bind_table_template()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Add a point name Brick does not have, under the Brick point class it is a kind of. "
+            "Only when brick_classes(kind='Point') truly has none that fits, and only on the "
+            "operator's say-so. Refused if Brick already has that name. Dry run unless "
+            "commit=true."
+        ),
+    )
+    @guard
+    def add_point_class(label: str, parent: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.add_point_class(conn, label, parent, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Utilities: every meter with the meter it is under, the meters under it, "
+            "what it measures (buildings, spaces, equipment, loops and systems), its utility, "
+            "whether it is virtual, and its meter ID and utility account; and `custom`, what "
+            "only a meter knows (an MRI, a transformer — add_equipment metered_only=true), "
+            "each with the meters that measure it, none when it is not measured yet. `totals` "
+            "is each building's total per utility as it will be published: `counted` are the "
+            "meters read for it (added together when several), `not_counted` measure the "
+            "building too and are left out, `note` says it in words. A meter typed as a "
+            "Building Meter (`building_meter`) is the one the total is read from. `under` "
+            "narrows to a building. Meters are equipment: make one with add_equipment and a "
+            "Meter class, rename and remove it like any equipment. `mechanical` leaves meters "
+            "and custom items out."
+        ),
+    )
+    @guard
+    def utilities(under: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.utilities(conn, under=under).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "One link from a meter, or (remove=true) that link taken away. predicate "
+            "'hasSubMeter': `object` is a meter under `meter` (a meter is under one meter at "
+            "most). predicate 'meters': `object` is what it measures — a building, a space, an "
+            "equipment that is not a meter, or a loop or system (a makeup water meter measures "
+            "the loop). This says how meters are wired, not how a reading is shared out: "
+            "nothing is calculated. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def meter_link(
+        meter: str,
+        predicate: str,
+        object: str,
+        remove: bool = False,
+        commit: bool = False,  # noqa: A002
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.meter_link(
+                conn, meter, predicate, object, remove=remove, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "A second meter like `meter`: the same kind and building, under the same meter, "
+            "measuring the same things, virtual if it is. Meter ID, utility account, Historian "
+            "ID, submeters and points are not copied — each is one meter's alone. `name` left "
+            "out is the meter's name with its trailing number raised (EM-1 -> EM-2). Dry run "
+            "unless commit=true."
+        ),
+    )
+    @guard
+    def duplicate_meter(
+        meter: str, name: str | None = None, note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.duplicate_meter(
+                conn, meter, name, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "What an owner writes on a meter; only what is given changes. `meter_id`: the "
+            "owner's own number for it. `account`: the utility's account for it. A meter ID is "
+            "on one meter only; several meters may share one account (the read lists them as "
+            "`account_shared_with`). '' takes a value off. `virtual`: true marks it as "
+            "calculated from other meters (Brick's isVirtualMeter) — the mark only, nothing is "
+            "calculated. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_meter(
+        meter: str,
+        meter_id: str | None = None,
+        account: str | None = None,
+        virtual: bool | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            out: dict[str, Any] = {"ok": True, "changes": []}
+            steps = [
+                (
+                    meter_id,
+                    lambda v: ops.set_meter_identifier(
+                        conn, meter, "meter-id", v, by="agent", commit=commit
+                    ),
+                ),
+                (
+                    account,
+                    lambda v: ops.set_meter_identifier(
+                        conn, meter, "utility-account", v, by="agent", commit=commit
+                    ),
+                ),
+                (
+                    virtual,
+                    lambda v: ops.set_meter_virtual(conn, meter, v, by="agent", commit=commit),
+                ),
+            ]
+            for value, step in steps:
+                if value is None:
+                    continue
+                r = step(value).to_dict()
+                out["changes"].append(r)
+                if r.get("problems"):
+                    out["ok"] = False
+                    break
+            return out
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Write on an equipment (a meter included) its record id in the system that holds "
+            "its history today — the historian or analytics platform Plenum sits beside. "
+            "Plenum's own id stays its identity; this id is what a published model is joined "
+            "to existing time series by. On one equipment only: a value another equipment has "
+            "is refused, never moved. Take ids from an export the operator gives you, matched "
+            "by the operator's confirmation — never guess one from a name. '' takes it off. "
+            "Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_historian_id(equipment: str, value: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_historian_id(conn, equipment, value, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Add an equipment type Brick does not have, under the Brick class it is a kind of "
+            "— 'Steam Meter' under brick:Meter. Only when Brick has nothing that fits and the "
+            "operator asks for it; it is then in the list like Brick's own. Dry run unless "
+            "commit=true."
+        ),
+    )
+    @guard
+    def add_equipment_class(label: str, parent: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.add_equipment_class(conn, label, parent, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Change what a model point already has; only what is given changes. `brick_class`: "
+            "what it is, a Brick point class (the point is renamed for it and keeps its "
+            "qualifier). `qualifier`: the word that tells two of the same apart; '' removes it. "
+            "`unit`: one from the units list (see `units`); '' gives the unit back to the device. "
+            "The unit is a label only: it does not convert the value, so never use it to turn "
+            "°C into °F. `point` is the model point's id (names repeat). Dry run unless "
+            "commit=true."
+        ),
+    )
+    @guard
+    def set_point(
+        point: str,
+        brick_class: str | None = None,
+        qualifier: str | None = None,
+        unit: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_point(
+                conn,
+                point,
+                brick_class=brick_class,
+                qualifier=qualifier,
+                unit=unit,
+                by="agent",
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Every model point of a building in one list (Data integration, the Points tab): "
+            "what each is, its unit, the equipment or space it belongs to, the device it is "
+            "read from and its name there, how its number is adjusted, and whether it is "
+            "flowing to the analytics store, held (changed since it was published) or not "
+            "published. `building` is a building's id or name; none is every building. "
+            "`query` narrows by name, owner or device; missing='unit' lists the points with "
+            "no unit. Use it to find what still needs a unit or a class."
+        ),
+    )
+    @guard
+    def points(
+        building: str | None = None,
+        query: str | None = None,
+        missing: str | None = None,
+        limit: int = 500,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.model_points(conn, building, query, missing, limit=limit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Give several model points the same Brick class or the same unit at once. The "
+            "unit is a label, as in set_point: it converts nothing (adjust_point converts). "
+            "`points` are model point ids. Every point is checked first; if one is refused "
+            "none is changed. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_points(
+        points: list[str],
+        brick_class: str | None = None,
+        unit: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_points(
+                conn, points, brick_class=brick_class, unit=unit, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Change how a bound point's number is made from what its device sends: for a "
+            "value that reads wrong (a register of tenths: divide=10) or is in a unit that "
+            "is not the one to keep (convert_from='°F', convert_to='°C'). The value is "
+            "multiplied, divided, added to, then converted, in that order; 1, 1 and 0 take a "
+            "step away and convert_from='' stops converting. Only what is given changes. "
+            "Number points only; two units convert only when they measure the same thing. "
+            "The dry run's before.reads and after.reads are the point's latest sample under "
+            "the old and new setting: show them before committing. A point that is streaming "
+            "is held until the building's points are published again, and samples already in "
+            "the store stay as they were sent. `point` is the model point's id. Dry run "
+            "unless commit=true."
+        ),
+    )
+    @guard
+    def adjust_point(
+        point: str,
+        multiply: float | None = None,
+        divide: float | None = None,
+        add: float | None = None,
+        convert_from: str | None = None,
+        convert_to: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.adjust_point(
+                conn,
+                point,
+                multiply=multiply,
+                divide=divide,
+                add=add,
+                convert_from=convert_from,
+                convert_to=convert_to,
+                by="agent",
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The virtual points of a building (or of every building): points Plenum works "
+            "out from other points by a formula, not read from a device. Each has its "
+            "formula as it reads now, the points it reads, its step and where its "
+            "calculation stands (state, words: not published, held, waiting, calculating, "
+            "up to date, or why it stopped)."
+        ),
+    )
+    @guard
+    def virtual_points(building: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.virtual_points(conn, building).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Check a formula for a virtual point and see what it gives, before saving it. "
+            "`owner` is the equipment, meter, space, loop or system the point would belong "
+            "to. The formula is arithmetic over points named in [square brackets]: "
+            "[Point name] for a point of the same owner, [Owner: Point name] for another's, "
+            "or [a point id]; with + - * / ( ), abs(x), min(a, b), max(a, b). Example: "
+            "[Chiller 1: Electric Power Sensor] + [Chiller 2: Electric Power Sensor]. "
+            "Returns the formula as Plenum reads it, the points it names, the step, what is "
+            "wrong in words (problems), and with draw=true the values it gives over "
+            "start..end (UTC; by default the last day in the store) with each input's "
+            "values beneath. Changes nothing."
+        ),
+    )
+    @guard
+    def check_virtual_point(
+        owner: str,
+        formula: str,
+        step_s: int | None = None,
+        point: str | None = None,
+        draw: bool = False,
+        start: str | None = None,
+        end: str | None = None,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            if not draw:
+                return ops.check_virtual_formula(conn, owner, formula, step_s, point)
+            return ops.preview_virtual_point(
+                conn,
+                owner,
+                formula,
+                step_s,
+                point,
+                dt.datetime.fromisoformat(start) if start else None,
+                dt.datetime.fromisoformat(end) if end else None,
+            )
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Make a virtual point (give owner, brick_class and formula) or change one (give "
+            "point, and only what changes): a point whose value Plenum works out from other "
+            "points. Use it for a total of several meters, a difference, an average, a "
+            "value scaled from another. For the same point on many equipment of a kind use "
+            "a template (set_virtual_template); a point a template made is changed through "
+            "its template. Not for a device value that reads wrong: that is "
+            "adjust_point on the bound point. `name` defaults to the class's name; `unit` "
+            "is the unit of the result (Plenum converts nothing inside a formula); `step_s` "
+            "is one value every that many seconds, by default the longest interval among "
+            "its inputs. Check the formula first with check_virtual_point and show the "
+            "person what it gives. Nothing is worked out until the building's points are "
+            "published; changing the formula, step or unit of a published one holds it "
+            "until they are published again, and its whole history is then worked out "
+            "again. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_virtual_point(
+        point: str | None = None,
+        owner: str | None = None,
+        brick_class: str | None = None,
+        name: str | None = None,
+        unit: str | None = None,
+        formula: str | None = None,
+        step_s: int | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_virtual_point(
+                conn,
+                point,
+                owner=owner,
+                brick_class=brick_class,
+                name=name,
+                unit=unit,
+                formula=formula,
+                step_s=step_s,
+                by="agent",
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take a virtual point out of the model. Its samples stay in the store. Refused "
+            "while another virtual point's formula reads it. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def remove_virtual_point(point: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.remove_virtual_point(conn, point, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The virtual point templates: a virtual point written once for a kind of "
+            "equipment and made on every equipment of that kind (the temperature "
+            "difference across every air handler). Each has the equipment class it is for, "
+            "the point it makes, its formula, how many points it has made (`made`), how "
+            "many more equipment can have it now (`could`) and how many it is for that "
+            "cannot (`cannot`). Templates are of no building."
+        ),
+    )
+    @guard
+    def virtual_templates() -> dict[str, Any]:
+        with db() as conn:
+            return ops.virtual_templates(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Make a virtual point template (give name, for_class, brick_class and formula) "
+            "or change one (give template, its name or id, and only what changes). "
+            "`for_class` is the Brick equipment class it is for; classes under it are taken "
+            "in, and a meter class is an equipment class. `brick_class`, `point_name` and "
+            "`unit` are the point it makes (the name defaults to the class's; '' for no "
+            "unit). In the formula each [name] is read on each equipment: a point of that "
+            "equipment with that name, else its one point of that Brick class or of a class "
+            "under it; only the equipment's own points can be named. Example, for Air "
+            "Handling Unit: [Return Air Temperature Sensor] - [Supply Air Temperature "
+            "Sensor]. `step_s` is seconds between values; 0 lets each point take the "
+            "longest interval among its inputs. Making a template makes no point: the "
+            "result lists each equipment as `will` or `cannot` (with why), and "
+            "apply_virtual_template makes them. Changing a template changes every point it "
+            "made (`changed`, `same`, or `kept` as it was with why); a changed point that "
+            "is published is held until its building's points are published again. Tell "
+            "the person how many points change before committing. Dry run unless "
+            "commit=true."
+        ),
+    )
+    @guard
+    def set_virtual_template(
+        template: str | None = None,
+        name: str | None = None,
+        for_class: str | None = None,
+        brick_class: str | None = None,
+        point_name: str | None = None,
+        unit: str | None = None,
+        formula: str | None = None,
+        step_s: int | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_virtual_template(
+                conn,
+                template,
+                name=name,
+                for_class=for_class,
+                brick_class=brick_class,
+                point_name=point_name,
+                unit=unit,
+                formula=formula,
+                step_s=step_s,
+                by="agent",
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Make a template's virtual point on the equipment it is for, in one building "
+            "or in all. Each equipment comes back as `will` get the point (made, when "
+            "commit=true), `has` it already, or `cannot`, with why in words (it has no such "
+            "point; two of its points fit the name; it already has a point of that name). "
+            "An equipment that cannot is a gap in the model to fix where it is (bind the "
+            "point, give it its class), not an error. `only`: the ids of the equipment to "
+            "make it on, when the person does not want all. Plenum never applies a "
+            "template by itself: run this again after equipment or points are added. Show "
+            "the person the dry run first. The points are worked out once their building's "
+            "points are published. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def apply_virtual_template(
+        template: str,
+        building: str | None = None,
+        only: list[str] | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.apply_virtual_template(
+                conn, template, building, only, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Make a point a template made an ordinary virtual point: the template no "
+            "longer changes it and it can be changed with set_virtual_point. Dry run "
+            "unless commit=true."
+        ),
+    )
+    @guard
+    def detach_virtual_point(point: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.detach_virtual_point(conn, point, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Remove a virtual point template. Its points stay, as ordinary virtual points, "
+            "unless remove_points=true: then they leave the model too (their samples stay "
+            "in the store), refused while another formula reads one. Dry run unless "
+            "commit=true."
+        ),
+    )
+    @guard
+    def remove_virtual_template(
+        template: str, remove_points: bool = False, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.remove_virtual_template(
+                conn, template, remove_points, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "For each meter marked virtual (a sum of the meters under it), the virtual "
+            "points Plenum would make: one for each thing every meter under it measures, "
+            "with their sum as its formula. Nothing is made: show them to the person, and "
+            "make the ones they confirm with set_virtual_point."
+        ),
+    )
+    @guard
+    def virtual_point_proposals(building: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.virtual_total_proposals(conn, building)
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Points over time, read from the analytics store: what the Trends page shows. "
+            "`points` are model point ids (at most 24; find them with mechanical, utilities "
+            "or virtual_points). `start` and `end` are times (ISO, UTC unless they say "
+            "otherwise). `interval` is 'auto' (the shortest that keeps it readable), a number "
+            "of seconds (60, 300, 900, 3600, 86400) or 'samples' for every sample as stored "
+            "(refused over 20,000). With an interval each value is [time, mean, lowest, "
+            "highest, mark]; an on/off point gives its last sample; mark is 'estimated' "
+            "(filled by a person) or 'excluded' (no value). `time_zone` (an IANA name) is "
+            "where a day starts. Each point also carries the data quality findings against "
+            "it in the range. Reads only: it changes nothing. For a long range ask for a "
+            "long interval; the answer is one row per interval per point."
+        ),
+    )
+    @guard
+    def point_trend(
+        points: list[str],
+        start: str,
+        end: str,
+        interval: str = "auto",
+        time_zone: str | None = None,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.trend(conn, points, start, end, interval, time_zone).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Which adjustment each stretch of a point's samples in the analytics store was "
+            "sent under, the corrections made to them, and whether there is anything to "
+            "correct (can_correct, why_not). Read this after adjust_point and a publish, "
+            "before correct_point_history. `point` is the model point's id."
+        ),
+    )
+    @guard
+    def point_history(point: str) -> dict[str, Any]:
+        with db() as conn:
+            return ops.point_history(conn, point).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Rewrite a point's samples already in the analytics store to its present "
+            "adjustment: every stretch that was sent under another setting, from `since` "
+            "(a UTC time) or from the first sample. Use it after adjust_point and a publish "
+            "of the building's points, when the earlier samples were wrong too (a meter a "
+            "factor of ten out since it was bound). What was first sent is kept in "
+            "point_data_measured and the correction can be undone. Refused while samples in "
+            "the range are filled or excluded. A person decides this: show the dry run's "
+            "count first. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def correct_point_history(
+        point: str, since: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.correct_history(
+                conn,
+                point,
+                since=dt.datetime.fromisoformat(since) if since else None,
+                by="agent",
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take a correct_point_history back: the samples read again as they were sent. "
+            "Only a point's newest correction can be undone; its id is in point_history. "
+            "Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def undo_point_history(correction: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.undo_history(conn, correction, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Say where an equipment's point physically is: the room a VAV's zone temperature "
+            "sensor hangs in, when the VAV feeds several rooms (Brick: the point isPointOf that "
+            "room too). The point stays the equipment's. `point` is the model point's id (names "
+            "repeat: every VAV has a Zone Air Temperature Sensor). located_in=null clears it. "
+            "Most points have none, and that is right. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_point_location(
+        point: str, located_in: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_point_location(
+                conn, point, located_in, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Add a loop or a system (a Brick Collection class): a Chilled Water Loop, Hot Water "
+            "Loop or Air Loop is the set of equipment on one circuit; a system (Chilled Water "
+            "System, Heat Recovery Hot Water System) is what loops belong to — `part_of` puts a "
+            "loop under its system. Equipment goes on a loop with relate(subject=the loop, "
+            "object=the equipment, predicate='hasPart'). Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def add_collection(
+        name: str,
+        brick_class: str,
+        part_of: str | None = None,
+        located_in: str | None = None,
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.add_collection(
+                conn, name, brick_class, part_of, located_in, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Add an equipment. `part_of` makes it a part of another equipment (a chiller of a "
+            "plant); `fed_by` puts it downstream of one (an AHU of a plant); neither makes it "
+            "top-level. `on` lists the loops it is on — what it is fed with (a reheat box: the "
+            "hot water loop and its air loop). `located_in` is its building (always give it; a "
+            "floor or room in the building is finer) — where it is, not what it serves. An "
+            "existing equipment or loop may be named 'Building/Name'; a bare name several "
+            "buildings have means the one in located_in's building. metered_only=true is for "
+            "what a "
+            "meter measures that is not mechanical equipment (an MRI, a transformer, a breaker "
+            "panel): it shows in Utilities, not in Mechanical, and takes no "
+            "part_of, fed_by or on. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def add_equipment(
+        name: str,
+        brick_class: str = "brick:Equipment",
+        part_of: str | None = None,
+        fed_by: str | None = None,
+        located_in: str | None = None,
+        on: list[str] | None = None,
+        note: str | None = None,
+        commit: bool = False,
+        metered_only: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.add_equipment(
+                conn, name, brick_class, part_of, fed_by, located_in, on,
+                by="agent", note=note, commit=commit, metered_only=metered_only,
+            ).to_dict()  # fmt: skip
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Build equipment from a table in one step — the way to add more than a handful. "
+            "`file` (a CSV or .xlsx the operator dropped in) or `rows` (a list of "
+            "{column: value}, for a table pasted into the chat). Columns, found by header: "
+            "name, type, historian_id, located_in, part_of, fed_by, on (loops), feeds (rooms "
+            "or equipment), exhaust_name, exhaust_type, exhaust_feeds, exhaust_historian_id; "
+            "`columns`={column: header} for any named otherwise. fed_by, on, feeds and "
+            "exhaust_feeds take several values separated by ';'. `types` says what a type "
+            "value means, once for every row that says it ({'VAV': "
+            "'brick:Variable_Air_Volume_Box_With_Reheat'}) — it is remembered. `defaults` "
+            "fills blank cells ({'located_in': 'Main Building'}). A supply box with an exhaust "
+            "box: exhaust_name (or `exhaust_prefixes`={'VAV-': 'EAV-'} to name it from the "
+            "row) makes the partner, fed by the rooms the row feeds and feeding exhaust_feeds. "
+            "The result counts every row against the whole table (ready, created, updated, "
+            "links, by_type), lists each `unresolved_types` value once with the classes it "
+            "might mean, and pages `rows` problem rows first (`show`, `offset`). Nothing is "
+            "written unless every row is clean. A row whose equipment is already in that "
+            "building is not made twice: missing links and a missing Historian ID are added. "
+            "A column headed with a fact's key or label (model_number, Manufacturer, Asset "
+            "tag, Control: attribute_defs('brick:Equipment') lists them) is recorded on the "
+            "row's equipment, typed by its definition; `columns` may name one "
+            "({'model_number': 'Model #'}) and `defaults` may give one for every row. `source` "
+            "is a short code for where those facts come from (cmms, tab-report-2015): they "
+            "are recorded as that source's, not as the operator's word, so always give it "
+            "when the table came from a system or a document. Run a table again with a "
+            "changed value and the fact is changed. An exhaust partner with facts of its own "
+            "gets a row of its own. "
+            "A dry run returns `plan`, an id for the table as it was read: build it with "
+            "plan=<id>, commit=true and nothing else — never send the rows a second time. "
+            "plan=<id> without commit, plus `columns`, `types`, `defaults` or "
+            "`exhaust_prefixes`, answers what the dry run was missing and shows it again. A "
+            "plan lasts 24 hours and is built once. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def import_equipment(
+        file: str | None = None,
+        rows: list[dict[str, Any]] | None = None,
+        columns: dict[str, str] | None = None,
+        types: dict[str, str] | None = None,
+        defaults: dict[str, str] | None = None,
+        exhaust_prefixes: dict[str, str] | None = None,
+        show: int = 25,
+        offset: int = 0,
+        note: str | None = None,
+        commit: bool = False,
+        plan: str | None = None,
+        source: str | None = None,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.import_equipment(
+                conn, file, rows, columns, types, defaults, exhaust_prefixes,
+                by="agent", note=note, commit=commit, show=show, offset=offset, plan=plan,
+                source=source,
+            ).to_dict()  # fmt: skip
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The equipment table's columns, what each means, and a two-row example CSV — give "
+            "it to an operator who wants to fill in their equipment and drop the file back in."
+        ),
+    )
+    @guard
+    def equipment_table_template() -> dict[str, Any]:
+        return ops.equipment_table_template()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Remove an equipment, a loop or a system ('Building/Name' or an id). An equipment's "
+            "points go with it; its parts, what it fed and what was on the loop stay, without "
+            "that link — the result's `before.links` says how many links go. Not undone: show "
+            "the dry run first. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def remove_equipment(
+        target: str, note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.remove_mechanical(
+                conn, target, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Change an equipment's Brick class or where it physically is "
+            "(clear_location=true for nowhere). Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_equipment(
+        target: str,
+        brick_class: str | None = None,
+        located_in: str | None = None,
+        clear_location: bool = False,
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_equipment(
+                conn, target, brick_class, located_in, clear_location,
+                by="agent", note=note, commit=commit,
+            ).to_dict()  # fmt: skip
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Link. `subject feeds object`: equipment to equipment, equipment to a space (a VAV "
+            "feeds one room or several), or a space to equipment (a room feeds its exhaust box); "
+            "never space to space. `subject hasPart object`: an equipment and its part (one "
+            "whole), a loop and an equipment on it (an equipment may be on several loops), or a "
+            "system and its loop — always say hasPart: what a plant, a loop or a system groups "
+            "is stored as rec:includes, which is how Brick says it. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def relate(
+        subject: str,
+        object: str,
+        predicate: str = "feeds",
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.relate(
+                conn, subject, predicate, object, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Make an HVAC zone (Brick/REC HVACZone) from a supply box and its exhaust partner: "
+            "supply feeds the zone, the zone feeds exhaust, the zone has the rooms as parts. "
+            "`supply` and `exhaust` are box names (Building/Name where a name repeats). With no "
+            "`rooms` the zone takes the rooms the boxes are linked to today; either way the "
+            "boxes' own room links are removed, so the rooms are listed once. `name` defaults "
+            "to the box's number (VAV-421 -> Zone 421). It is placed on the floor its rooms "
+            "share (the building, across floors), or `on`. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def add_zone(
+        supply: list[str] | None = None,
+        exhaust: list[str] | None = None,
+        name: str | None = None,
+        rooms: list[str] | None = None,
+        on: str | None = None,
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.add_zone(
+                conn, name, supply, exhaust, rooms, on, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "add_zone for many at once: `rows` is a list of {supply, exhaust, name?, rooms?, "
+            "on?} (supply and exhaust: a box name or a list of them). All of them or none: "
+            "any problem is listed by row and nothing is written. Returns how many zones, "
+            "room links and replaced box-to-room links. Dry run unless commit=true: always "
+            "show the dry run's counts first."
+        ),
+    )
+    @guard
+    def add_zones(
+        rows: list[dict[str, Any]], note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.add_zones(conn, rows, by="agent", note=note, commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take an HVAC zone away. Its supply boxes feed its rooms directly again and its "
+            "rooms feed its exhaust boxes: no link is lost. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def remove_zone(zone: str, note: str | None = None, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.remove_zone(conn, zone, by="agent", note=note, commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description="Take one feeds or hasPart link away; neither end is removed. "
+        "Dry run unless commit=true.",
+    )
+    @guard
+    def unrelate(
+        subject: str,
+        object: str,
+        predicate: str = "feeds",
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.unrelate(
+                conn, subject, predicate, object, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(annotations=READ, description="Locations the operator removed, for restore.")
+    @guard
+    def removed_locations() -> dict[str, Any]:
+        with db() as conn:
+            return ops.removed(conn).to_dict()
+
+    @server.tool(annotations=READ, description="The most recent committed loads, newest first.")
+    @guard
+    def load_runs(limit: int = 20) -> dict[str, Any]:
+        with db() as conn:
+            return ops.load_runs(conn, limit=limit).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Locations a source stopped listing that nobody has answered yet: a load flags "
+            "one when its file covers the place and does not list it. Nothing is hidden or "
+            "removed by a flag; it holds the place's spatial area back from publishing until "
+            "answered. Each says which load flagged it (`run`, with its file); `runs` counts "
+            "them by load. Narrow to a `source`, a `run` or a place (`under`)."
+        ),
+    )
+    @guard
+    def missing_locations(
+        source: str | None = None,
+        run: int | None = None,
+        under: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.missing_locations(
+                conn, source=source, run=run, under=under, limit=limit, offset=offset
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Answer missing flags: the locations are still there, the file that was loaded "
+            "was not the whole list. Takes the flags off and keeps who said so and why. Say "
+            "which: the load that set them (`run`: every flag of that load, the way to undo "
+            "a partial file loaded as a full list), chosen locations (`ids`), or a place "
+            "(`under`). Only call this with what the operator actually said; put their "
+            "reason in `note`. To retire a location the source really dropped, use "
+            "remove_location: that answers its flag too. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def review_missing(
+        run: int | None = None,
+        ids: list[str] | None = None,
+        under: str | None = None,
+        source: str | None = None,
+        decision: str = "still_there",
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.review_missing(
+                conn,
+                decision=decision,
+                run=run,
+                ids=ids,
+                under=under,
+                source=source,
+                by="agent",
+                note=note,
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description="The completeness check registry: code, stage, severity, what closes each.",
+    )
+    @guard
+    def checks() -> list[dict[str, str]]:
+        return _checks()
+
+    # --- tools: source onboarding (proposals) ----------------------
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Sniff a CSV export: encoding, delimiter, where the header row is, each column's "
+            "type, distinct count, uniqueness and sample values, and which known mapping "
+            "presets fit the header. Reads only."
+        ),
+    )
+    @guard
+    def inspect_source(file: str) -> dict[str, Any]:
+        with db() as conn:
+            return ops.inspect_source(file, conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Propose a mapping for an export under `scope` (a draft name): a column role per "
+            "column, one room_type proposal (REC class + ASHRAE 170 space type) per room-type "
+            "value, and any "
+            "preset that fits — from learned aliases, the shipped vocabulary, value shape and "
+            "preset fingerprints. Returns the proposal groups plus `unclassified_columns` and "
+            "`unclassified_values` for you to fill with `propose`. Rerunning supersedes "
+            "pending proposals; decisions stand."
+        ),
+    )
+    @guard_direct
+    def propose_mapping(file: str, scope: str, source_system: str = "csv") -> dict[str, Any]:
+        with db() as conn:
+            return ops.propose_mapping(conn, file, scope, source_system).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Write one proposal of your own (method 'agent'): kind column_role with subject "
+            "{column} and proposed {role} (an `attribute` is kept with provenance on the "
+            "lowest level it varies at - building, level or room - so an address on a rooms "
+            "export lands on the building, not on every room); room_type with subject "
+            "{column, value} and "
+            "proposed {class: 'rec:...', space_type: code-or-null} (one decision per "
+            "room-type value; use rec:Room when REC has no fitting class; codes and classes "
+            "from the vocabulary tool). Say what you saw in `evidence`. It is pending until "
+            "the operator decides; nothing proposed this way auto-applies."
+        ),
+    )
+    @guard_direct
+    def propose(
+        scope: str,
+        kind: str,
+        subject: dict[str, Any],
+        proposed: dict[str, Any],
+        evidence: dict[str, Any] | None = None,
+        confidence: float = 0.75,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.propose(conn, scope, kind, subject, proposed, "agent", evidence, confidence)
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Proposals in a scope collapsed into review groups (same kind, method and "
+            "proposed value): present each group to the operator as one decision. With no "
+            "scope: every scope that has something pending, newest first, each with `draft` "
+            "(a mapping draft's open questions about one file's columns and values: nothing "
+            "in the model waits on them; discard_draft closes a draft that will not be built) "
+            "and `disagreements` (a source that now says something else than an operator's "
+            "edit: those are the ones to decide, and the ones Home counts)."
+        ),
+    )
+    @guard
+    def proposals(
+        scope: str | None = None, status: str = "pending", kind: str | None = None
+    ) -> dict[str, Any]:
+        with db() as conn:
+            if not scope:
+                return ops.pending_scopes(conn).to_dict()
+            return ops.proposals(conn, scope, status, kind).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Close a mapping draft that will not be built (the file was loaded another way, or "
+            "given up): the draft's pending proposals are marked superseded. Not a rejection — "
+            "nothing is learned from it, so do this, never `decide reject`, to clear a draft. "
+            "Decisions already made in the scope and any mapping saved from it stay; a "
+            "source's disagreements in the scope are kept for a decision (`kept`). Dry run "
+            "unless commit=true; commit only on the operator's go."
+        ),
+    )
+    @guard
+    def discard_draft(scope: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.discard_draft(conn, scope, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Record the operator's decision on a group (`group_key`) or on specific `ids`: "
+            "accept, correct (with `value`, the replacement proposed dict) or reject. Only "
+            "call this with what the operator actually said. Accepted and corrected values "
+            "teach the alias dictionary."
+        ),
+    )
+    @guard_direct
+    def decide(
+        decision: str,
+        group_key: str | None = None,
+        ids: list[int] | None = None,
+        value: dict[str, Any] | None = None,
+        scope: str | None = None,
+        by: str | None = None,
+        note: str | None = None,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.decide(conn, decision, group_key, ids, value, scope, by, note).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Assemble the mapping TOML from a scope's decisions (an accepted preset wins). "
+            "Dry run returns the TOML and any problems; with commit=true and a `name` it is "
+            "saved and usable as `mapping` in load_locations. Pass `file` so skip_rows and "
+            "encoding are detected and so each `attribute` column lands on the right level: "
+            "a value constant within a building code goes on the building, within a floor on "
+            "the level, otherwise on the room (reported in `notes`)."
+        ),
+    )
+    @guard
+    def build_mapping(
+        scope: str,
+        name: str | None = None,
+        source_system: str = "csv",
+        file: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.build_mapping(conn, scope, name, source_system, file, commit).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The values a proposal may use: column roles, ASHRAE 170 space-type codes, and "
+            "the REC location classes the model knows. Read before proposing."
+        ),
+    )
+    @guard
+    def vocabulary() -> dict[str, Any]:
+        with db() as conn:
+            return ops.vocabulary(conn).to_dict()
+
+    @server.tool(annotations=READ, description="Saved mappings and package presets, by name.")
+    @guard
+    def mappings() -> dict[str, Any]:
+        with db() as conn:
+            return ops.mappings(conn).to_dict()
+
+    # --- acquisition: nodes, connections, learned points, binding ---------
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Acquisition nodes (VOLTTRON instances) with health: connections, bound points, "
+            "last sample, samples in the last 24h, and `config`: whether the node holds the "
+            "device configs Plenum wants it to poll (never: it has not asked, so its sync "
+            "service is not running | current | behind: it has not applied the latest yet, "
+            "normally under a minute | error, with `config_error`). A node fetches its configs "
+            "itself; nothing is pushed by hand. Bound points that are not sampling: look here."
+        ),
+    )
+    @guard
+    def nodes() -> dict[str, Any]:
+        with db() as conn:
+            return ops.nodes(conn).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Connections (devices as the acquisition layer reaches them), optionally for one "
+            "node or one group: address, poll interval, learned and bound point counts, last "
+            "sample, and status (unknown | ok | fail | disabled, with why and since when — from "
+            "polling when the device has bound points, else from its last ping or learn). This "
+            "is the Data sources page."
+        ),
+    )
+    @guard
+    def connections(node: str | None = None, group: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.connections(conn, node, group).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Read a device list the operator dropped in (a CSV path) without writing anything. "
+            "Plenum's own format is name,address,group,vendor,model,notes (address = the "
+            "bacnet:// URI); a BACnet device table export or a Haystack connector export is "
+            "mapped into it automatically; anything else is mapped by `columns` ({'name': "
+            "'Device', 'address': 'IP', ...}) — propose a map from the header, show it, let the "
+            "operator "
+            "correct it. Returns the layout, the mapping used, every device's name and "
+            "bacnet:// address and device path (first 50; pass prefix to see full paths — "
+            "'/' and spaces in names become '_' in the path, the label keeps them), the networks "
+            "and which router serves each, rows skipped and problems. Show it as the list of "
+            "what would be created, then import_devices with the same columns."
+        ),
+    )
+    @guard
+    def inspect_device_list(
+        file: str, columns: dict[str, str] | None = None, prefix: str | None = None
+    ) -> dict[str, Any]:
+        from plenum.connectors.device_list import inspect_device_list as _inspect
+
+        return _inspect(file, columns=columns, prefix=prefix)
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Put a table file in the uploads folder from its text, so a device list, a bind "
+            "table or an equipment table you built does not need a person to drop it in. "
+            "name: the file's name, ending .csv, .tsv or .txt (other characters become '_'); "
+            "text: the whole file, header row first. Returns `path`: pass it as `file` to "
+            "inspect_device_list, import_devices, bind_table, import_equipment or "
+            "inspect_source. A name already there is never overwritten: the new file gets a "
+            "numbered suffix, so use the path returned, not the name you sent. This changes no "
+            "model, so it works while builds over MCP are off: the tool that reads the file still "
+            "does its dry run, and the operator still gives the go. 20 MB of text at most; a "
+            "larger file is dropped on the Data sources page by a person."
+        ),
+    )
+    @guard  # in FILES_ONLY: not held by the builds switch
+    def upload_table(name: str, text: str) -> dict[str, Any]:
+        from plenum.uploads import save_table
+
+        root = FILE_ROOT.get()
+        if root is None and CALLER.get() is not None:
+            raise ToolError("refused: this connection does not read or write host files")
+        return save_table(name, text, root)
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The Plenum device list CSV template and what each column means — give it to an "
+            "operator who wants to fill in their devices by hand and drop the file back in."
+        ),
+    )
+    @guard
+    def device_list_template() -> dict[str, Any]:
+        from plenum.connectors.device_list import COLUMNS, TEMPLATE
+
+        return {
+            "columns": list(COLUMNS),
+            "required": ["name", "address"],
+            "csv": TEMPLATE,
+            "address": "bacnet://host/deviceID, or bacnet://routerIP/deviceID?dnet=N&dadr=MAC "
+            "behind a router; also downloadable at /api/connections/template.csv",
+        }
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Create connections from a device list CSV (see inspect_device_list for the "
+            "formats and the `columns` map) under a node. kind: 'bacnet' (default) or "
+            "'distech-rest' — for Distech each address is a controller (https://host or a bare "
+            "host; REST API v1/v2 is detected at Learn), and `credentials` maps a group to the "
+            "NAME of the stored login its controllers use ('*' for the rest). Never assume one "
+            "login per building: ask the operator which credential each group uses (list them "
+            "with `credentials`); controllers left without one are reported. With a "
+            "device-path prefix (campus/building — the start of every topic, permanent once data "
+            "lands), a tuning profile name (default the kind's '1 min') and routers: a map of "
+            "BACnet network number -> router IP, e.g. {'1010': '10.0.0.41'}, so devices behind "
+            "those routers get a reachable bacnet:// address. An address that already names its "
+            "router (bacnet://routerIP/id?dnet=..&dadr=..) keeps it and needs no entry; "
+            "`route_unknown` counts only devices left with none (ask the operator per network; "
+            "unknown ones come in as bacnet://unknown/… to fix later with set_connection). "
+            "Devices already there (same node and name) are updated, never duplicated; a row "
+            "whose address or device path belongs to a different device is skipped and listed "
+            "in `skipped` while the rest goes through. Dry run unless commit=true; commit only "
+            "on the operator's go."
+        ),
+    )
+    @guard
+    def import_devices(
+        node: str,
+        file: str,
+        prefix: str,
+        tuning: str | None = None,
+        routers: dict[str, str] | None = None,
+        columns: dict[str, str] | None = None,
+        commit: bool = False,
+        kind: str = "bacnet",
+        credentials: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.import_devices(
+                conn,
+                node,
+                file,
+                prefix,
+                tuning,
+                routers=routers,
+                columns=columns,
+                commit=commit,
+                kind=kind,
+                credentials=credentials,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Remove a device (connection, by id, device path or label) and its learned points. "
+            "Bound points stay in the model but stop sampling; history is kept. Dry run unless "
+            "commit=true; commit only on the operator's go."
+        ),
+    )
+    @guard
+    def remove_connection(connection: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.remove_connection(conn, connection, commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "One device as the acquisition layer reaches it: node, kind (bacnet | modbus | "
+            "distech-rest | jasper), label, address — for BACnet the URI "
+            "bacnet://10.0.0.11/202201 or, behind a router, "
+            "bacnet://10.0.0.201/101004?dnet=1010&dadr=04 (host = the router) — device_path "
+            "(campus/building/device), group, tuning profile name, vendor, model. "
+            "Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def add_connection(
+        node: str,
+        kind: str,
+        label: str,
+        address: str,
+        device_path: str,
+        device_instance: int | None = None,
+        group: str | None = None,
+        tuning: str | None = None,
+        vendor: str | None = None,
+        model: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.add_connection(
+                conn,
+                node,
+                kind,
+                label,
+                address,
+                device_path,
+                device_instance,
+                group,
+                tuning,
+                vendor,
+                model,
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Change a connection (by id, device path or label): tuning profile name, enabled, "
+            "group, label, address (the bacnet:// URI — this is how a router gets filled in), "
+            "device_instance, vendor, model, credential (the NAME of a stored login, from "
+            "credentials; '' detaches). You never see or set a secret: the operator enters "
+            "those in Data sources › Credentials. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_connection(
+        connection: str,
+        tuning: str | None = None,
+        enabled: bool | None = None,
+        group: str | None = None,
+        label: str | None = None,
+        address: str | None = None,
+        device_instance: int | None = None,
+        vendor: str | None = None,
+        model: str | None = None,
+        credential: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_connection(
+                conn,
+                connection,
+                tuning,
+                enabled,
+                group,
+                label,
+                address,
+                device_instance,
+                vendor,
+                model,
+                None,
+                credential=credential,
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Stored logins, by name: the kind of data source each is for (a credential attaches "
+            "only to devices of that kind), kind, username, how many connections use each and on "
+            "which nodes, and whether the master key is usable. Never the secret — there is "
+            "no tool that returns or sets one."
+        ),
+    )
+    @guard
+    def credentials() -> dict[str, Any]:
+        with db() as conn:
+            return credential_ops.credentials(conn).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Tuning profiles (named polling settings) per source kind, with how many devices "
+            "use each."
+        ),
+    )
+    @guard
+    def tuning_profiles(kind: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.tuning_profiles(conn, kind).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Ping devices: does each one answer, on the protocol it is polled with, from the "
+            "Plenum host? BACnet reads the device object's name (through its router if it has "
+            "one); Distech REST detects the API version with the controller's login. Name the "
+            "connections (ids, device paths or labels). Each comes back ok with the response "
+            "time, or with the reason it failed (no answer, login refused, router unknown). "
+            "The model is not touched; the answer becomes the device's status (unknown | ok | "
+            "fail | disabled, shown by `connections`), which polling keeps current afterwards. "
+            "Use it before a learn, or when a device's status is fail."
+        ),
+    )
+    @guard_direct
+    def ping_devices(connections: list[str], timeout_s: float = 3.0) -> dict[str, Any]:
+        with db() as conn:
+            return ops.ping_devices(conn, connections, timeout_s=timeout_s).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Units. Plenum has one list of units and a point's unit is always one of them, "
+            "stored by symbol (kW, kWh, °F, cfm, inH₂O …), never free text. With `query`, the "
+            "units a few characters could mean (by symbol, name, quantity or any spelling "
+            "Plenum knows), closest first; without, the list. With unmapped=true, the spellings "
+            "data sources use that Plenum has no unit for, with how many points say each — "
+            "those points have no unit until the spelling is mapped (map_unit)."
+        ),
+    )
+    @guard
+    def units(query: str | None = None, unmapped: bool = False, limit: int = 50) -> dict[str, Any]:
+        with db() as conn:
+            if unmapped:
+                return ops.unmapped_units(conn).to_dict()
+            return ops.units(conn, query, limit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Teach Plenum a unit spelling: `raw` (what a data source calls it) means `unit` (a "
+            "symbol from units). Every learned point that says it gets the unit, on every "
+            "device, and so do their model points. Only map what you are sure of — ask the "
+            "operator when a spelling is ambiguous (tons: of refrigeration, or mass?). Dry run "
+            "unless commit=true; commit only on the operator's go."
+        ),
+    )
+    @guard
+    def map_unit(raw: str, unit: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.map_unit(conn, raw, unit, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Search a maker's Modbus register list (.xlsx or .csv, a path on the host) for the "
+            "rows that contain every word of `query` — e.g. 'active power total' — best match "
+            "first, each as {column: value} under the sheet's own headings. With no query: the "
+            "sheets, their columns and a few sample rows, to see how the list is laid out. "
+            "`sheet` narrows to one sheet. Nothing is imported; use it to find the handful of "
+            "registers the operator asked for."
+        ),
+    )
+    @guard
+    def search_register_list(
+        file: str, query: str = "", sheet: str | None = None, limit: int = 20
+    ) -> dict[str, Any]:
+        from plenum.connectors.register_list import search
+
+        return search(file, query, sheet, max(1, min(limit, 50)))
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "A Modbus device's points with the parameters each is read with (table, address on "
+            "the wire from 0, data type, byte order, word swap, scale, unit) and whether each is "
+            "bound. With live=true each is read from the device now: its value, or why not."
+        ),
+    )
+    @guard
+    def modbus_points(connection: str, live: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.modbus_points(conn, connection, live=live).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Read a Modbus device with a point's parameters, saving nothing: the value, the raw "
+            "registers, and `interpretations` — the same registers (and the ones at address - 1) "
+            "read as 16-bit signed/unsigned, 32-bit integer/float in each byte and word order, "
+            "and Schneider MOD10000 (int32m10k, int64m10k: four decimal digits a register), "
+            "each marked plausible or not. table: coil | discrete_input | input_register "
+            "| holding_register. address: on the wire, from 0. data_type: bool | int16 | uint16 "
+            "| int32 | uint32 | float | int64 | uint64 | int32m10k | int64m10k (MOD10000: big "
+            "byte order; word_swap when the device sends the low register first). Read-only "
+            "on the device."
+        ),
+    )
+    @guard
+    def read_modbus(
+        connection: str,
+        table: str,
+        address: int,
+        data_type: str,
+        byte_order: str = "big",
+        word_swap: bool = False,
+        scale: float = 1.0,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.read_modbus(
+                conn, connection, table, address, data_type, byte_order, word_swap, scale
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Make a point on a Modbus device, or change one (point=its id). Parameters as "
+            "read_modbus; `unit` must be a unit of the list (units); `scale` multiplies the "
+            "value. Read the device with these parameters first (read_modbus) and save only "
+            "what read plausibly. The point then waits on the device like a learned point. Dry "
+            "run unless commit=true; commit only on the operator's go."
+        ),
+    )
+    @guard
+    def set_modbus_point(
+        connection: str,
+        name: str,
+        table: str,
+        address: int,
+        data_type: str,
+        byte_order: str = "big",
+        word_swap: bool = False,
+        scale: float = 1.0,
+        unit: str | None = None,
+        writable: bool = False,
+        description: str | None = None,
+        point: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_modbus_point(
+                conn,
+                connection,
+                name,
+                table,
+                address,
+                data_type,
+                byte_order,
+                word_swap,
+                scale,
+                unit,
+                writable,
+                description,
+                point,
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Delete a point from a Modbus device (by point id). A point bound into the model "
+            "is refused: unbind it first. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def remove_modbus_point(point: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.remove_modbus_point(conn, point, commit=commit).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Modbus templates: saved point lists for a device model. With `template` (name or "
+            "id), that one with its points."
+        ),
+    )
+    @guard
+    def modbus_templates(template: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.modbus_templates(conn, template).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Save a Modbus device's points as a template for other devices of its model. "
+            "replace=true overwrites a template of that name. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def save_modbus_template(
+        connection: str,
+        name: str,
+        description: str | None = None,
+        replace: bool = False,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.save_modbus_template(
+                conn, connection, name, description, replace, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Copy a template's points onto Modbus devices (ids, device paths or labels). A "
+            "device keeps any point of the same name it already has (reported as skipped). "
+            "Afterwards read each device (modbus_points live=true): a template that fits the "
+            "model can still miss on a device set up differently. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def apply_modbus_template(
+        template: str, connections: list[str], commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.apply_modbus_template(conn, template, connections, commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Learn devices: ask each one over BACnet what points it has and record them "
+            "(connection_point). Name the connections (ids, device paths or labels), or a node "
+            "with optional group and unlearned_only=true for the ones never learned. One at a "
+            "time, at most `limit` (default 50) per call — the rest come back in `remaining`; "
+            "call again for them and report progress between calls. A device that fails "
+            "(router unknown, no answer) is listed with its problem and the run continues. "
+            "Takes up to timeout_s per silent device. Dry run unless commit=true; commit only on "
+            "the operator's go."
+        ),
+    )
+    @guard
+    def learn_devices(
+        connections: list[str] | None = None,
+        node: str | None = None,
+        group: str | None = None,
+        unlearned_only: bool = False,
+        local_address: str = "host",
+        timeout_s: float = 5.0,
+        limit: int = 50,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.learn_devices(
+                conn,
+                connections,
+                node,
+                group,
+                unlearned_only,
+                local_address,
+                timeout_s,
+                limit,
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "What a learn found on a device: its points with ids (to bind), kind, unit, and "
+            "whether each is already bound to a model point."
+        ),
+    )
+    @guard
+    def learned_points(connection: str) -> dict[str, Any]:
+        with db() as conn:
+            return ops.learned_points(conn, connection).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Create an equipment entity (brick_class an Equipment class, default brick:Equipment) "
+            "placed in a location. With `connection`, the device IS the equipment (a VAV "
+            "controller is the VAV): the connection links to it. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def create_equipment(
+        name: str,
+        brick_class: str = "brick:Equipment",
+        location: str | None = None,
+        connection: str | None = None,
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.create_equipment(
+                conn, name, brick_class, location, connection, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Bind one learned point (by id, from learned_points) to an equipment or a location: "
+            "the model gets a point entity read from that device's topic. `name` defaults to the "
+            "device's name for it. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def bind_point(
+        point: str,
+        target: str,
+        name: str | None = None,
+        brick_class: str = "brick:Point",
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.bind(
+                conn, point, target, name, brick_class, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Bind every unbound learned point of a device to one equipment or location (the "
+            "whole-controller drag, when the device is the equipment). Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def bind_connection(
+        connection: str,
+        target: str,
+        brick_class: str = "brick:Point",
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.bind_connection(
+                conn, connection, target, brick_class, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take a point out of the model; the learned point and its history stay. "
+            "Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def unbind_point(point: str, note: str | None = None, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.unbind(conn, point, by="agent", note=note, commit=commit).to_dict()
+
+    # --- resources: the model, for reading before acting ------------------
+
+    @server.resource("plenum://vocabulary", mime_type="application/json")
+    def vocabulary_resource() -> dict[str, Any]:
+        return vocabulary()
+
+    @server.resource("plenum://mappings", mime_type="application/json")
+    def mappings_resource() -> dict[str, Any]:
+        return mappings()
+
+    @server.resource("plenum://proposals/{scope}", mime_type="application/json")
+    def proposals_resource(scope: str) -> dict[str, Any]:
+        return proposals(scope)
+
+    @server.resource("plenum://status", mime_type="application/json")
+    def status_resource() -> dict[str, Any]:
+        return status()
+
+    @server.resource("plenum://checks", mime_type="application/json")
+    def checks_resource() -> list[dict[str, str]]:
+        return _checks()
+
+    @server.resource("plenum://completeness", mime_type="application/json")
+    def completeness_resource() -> dict[str, Any]:
+        return completeness()
+
+    @server.resource("plenum://completeness/{site}", mime_type="application/json")
+    def completeness_site_resource(site: str) -> dict[str, Any]:
+        return completeness(site=site)
+
+    @server.resource("plenum://tree", mime_type="application/json")
+    def tree_resource() -> dict[str, Any]:
+        return tree()
+
+    @server.resource("plenum://tree/{root}", mime_type="application/json")
+    def tree_root_resource(root: str) -> dict[str, Any]:
+        return tree(root=root)
+
+    @server.resource("plenum://load-runs", mime_type="application/json")
+    def load_runs_resource() -> dict[str, Any]:
+        return load_runs()
+
+    return server
+
+
+def _checks() -> list[dict[str, str]]:
+    return [
+        {
+            "code": c.code,
+            "stage": c.stage,
+            "severity": c.severity,
+            "description": c.description,
+            "closes_by": c.closes_by,
+        }
+        for c in ops.CHECKS
+    ]
+
+
+# --- over HTTP, with a sign-in (0.13.0) -------------------------------------------
+#
+# `plenum web` serves this at /mcp. Every request must carry an access token
+# (`Authorization: Bearer plm_…`, made under Settings); the token's user and
+# that user's role are what the tools see. There is no mode without it.
+
+MCP_PATH = "/mcp"
+
+# Why the last few connections were refused (0.17.3), so the person setting a
+# client up can see that it reached Plenum and what was wrong, instead of
+# "never used". Kept in memory, never in the database, and bounded: a string
+# that never was a token still writes nothing anywhere that can fill up
+# (ops/users.py, token_user). What was sent is never kept, only why it failed.
+REFUSALS: deque[dict[str, Any]] = deque(maxlen=200)
+REFUSAL_REASONS = {
+    "no-header": "no token was sent",
+    "not-bearer": "the Authorization header does not start with the word Bearer",
+    "not-a-token": "what was sent is not a Plenum token (one starts with plm_)",
+    "refused": "the token is not recognised, or is revoked or expired",
+}
+
+
+def recent_refusals(ip: str | None = None, minutes: int = 15) -> list[dict[str, Any]]:
+    """Refused connections in the last `minutes`, newest first; from one
+    address when `ip` is given."""
+    since = datetime.now(UTC) - timedelta(minutes=minutes)
+    out = [r for r in REFUSALS if r["at"] >= since and (ip is None or r["ip"] == ip)]
+    return [
+        {"at": r["at"].isoformat(), "ip": r["ip"], "reason": REFUSAL_REASONS[r["why"]]}
+        for r in reversed(out)
+    ]
+
+
+class TokenGate:
+    """ASGI: refuse a request without a valid access token; run the rest as
+    the token's user. Each request is checked — nothing is remembered between
+    requests, so a revoked token or a disabled user stops at the next call."""
+
+    def __init__(
+        self, app: Any, database_url: str | None = None, file_root: Path | None = None
+    ) -> None:
+        self.app = app
+        self.database_url = database_url
+        self.file_root = file_root
+
+    def _user(self, secret: str | None, ip: str | None) -> Any:
+        from plenum.ops import users
+
+        conn = connect(self.database_url)
+        try:
+            return users.token_user(conn, secret, ip)
+        except psycopg.Error:
+            return None  # not migrated yet: no one is signed in
+        finally:
+            conn.close()
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        import anyio.to_thread
+
+        from plenum.ops.edit import ACTOR
+
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
+        scheme, _, secret = headers.get("authorization", "").partition(" ")
+        forwarded = headers.get("x-forwarded-for", "").split(",")[0].strip()
+        ip = forwarded or (scope.get("client") or (None,))[0]
+        user = None
+        if not headers.get("authorization", "").strip():
+            why = "no-header"
+        elif scheme.lower() != "bearer" or not secret.strip():
+            why = "not-bearer"
+        elif not secret.strip().startswith(TOKEN_PREFIX):
+            why = "not-a-token"
+        else:
+            why = "refused"
+            user = await anyio.to_thread.run_sync(self._user, secret.strip(), ip)
+        if user is None:
+            REFUSALS.append({"at": datetime.now(UTC), "ip": ip, "why": why})
+            # the client shows this to the person: say what is wrong and what to do
+            body = json.dumps(
+                {
+                    "detail": f"Plenum refused the connection: {REFUSAL_REASONS[why]}. "
+                    "Send the header Authorization: Bearer <token>, with an access token "
+                    "made under Settings in Plenum."
+                }
+            ).encode()
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 401,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode()),
+                        (b"www-authenticate", b'Bearer realm="plenum"'),
+                        (b"cache-control", b"no-store"),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": body})
+            return
+        caller = CALLER.set(Caller(username=user.username, role=user.role))
+        actor = ACTOR.set(f"{user.username} (MCP)")
+        root = FILE_ROOT.set(self.file_root)
+        try:
+            # what the assistant changes is kept under its user's name (0.26.0)
+            with acting(user.username, "assistant"):
+                await self.app(scope, receive, send)
+        finally:
+            FILE_ROOT.reset(root)
+            ACTOR.reset(actor)
+            CALLER.reset(caller)
+
+
+def http_app(
+    database_url: str | None = None, file_root: Path | None = None
+) -> tuple[Any, MCPServer]:
+    """The MCP server as an ASGI app behind the token gate, and the server
+    (its `session_manager.run()` must be entered by whoever serves the app).
+
+    `file_root` is the uploads folder: a tool's path argument must be a file
+    in it. With none, a call that names a path is refused.
+
+    Stateless: every call is a request of its own, signed in by its own
+    token. The origin check the transport does for an open localhost server
+    is off — the token, which no web page can send, is what guards it."""
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    server = build_server(database_url, gate_builds=True)
+    inner = server.streamable_http_app(
+        streamable_http_path=MCP_PATH,
+        json_response=True,
+        stateless_http=True,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    return TokenGate(inner, database_url, file_root), server
+
+
+def serve(database_url: str | None = None) -> None:
+    """Over stdio, for a client on the host (or reaching it over SSH): the
+    caller is whoever may run this command. Over the network it is `plenum
+    web`'s /mcp, with an access token."""
+    build_server(database_url, gate_builds=True).run(transport="stdio")

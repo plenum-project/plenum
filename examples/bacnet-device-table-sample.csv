@@ -1,0 +1,12 @@
+Name,Type,Exts,Device ID,Status,Netwk,MAC Addr,Max APDU,Segmentation,Vendor,Model,Protocol Rev,Firmware Rev,App SW Version,Encoding,Health,Enabled,Use Cov,Use Cov Property,Max Cov Subscriptions,Cov Subscriptions
+AHU,Bacnet Aws Device Folder,BBacnetAwsDeviceFolder:AHU,,,,,,,,,,,,,,,,,,
+AH_1,Bacnet Aws Device,BacnetDevice {AH_1},device:201001,{ok},1,192.0.2.21:0xBAC0,1476,Segmented Both,Example Controls,VX-100,18,1.7.10,1.7.10,Iso10646 _ U T F8,Ok,true,true,true,max,0
+AH_1_SF_VFD,Bacnet Aws Device,BacnetDevice {AH_1_SF_VFD},device:201101,{ok},2010,3,480,No Segmentation,Example Drives,D580,14,14.01,2.18,Iso10646 _ U T F8,Ok,true,false,false,max,0
+Plant,Bacnet Aws Device Folder,BBacnetAwsDeviceFolder:Plant,,,,,,,,,,,,,,,,,,
+PLANT_SUP,Bacnet Aws Device,BacnetDevice {PLANT_SUP},device:2010,{ok},1,192.0.2.30:0xBAC0,1476,Segmented Both,Example Controls,SUP-1,18,2.4.5,2.4.5,Iso10646 _ U T F8,Ok,true,true,true,max,0
+PLANT_IO,Bacnet Aws Device,BacnetDevice {PLANT_IO},device:2011,{ok},2019,7F 00 00 01 B4 C2,1476,Segmented Both,Example Controls,SUP-IO,18,2.4.5,2.4.5,Iso10646 _ U T F8,Ok,true,true,true,max,0
+TerminalUnits,Bacnet Aws Device Folder,BBacnetAwsDeviceFolder:TerminalUnits,,,,,,,,,,,,,,,,,,
+VAV_201,Bacnet Aws Device,BacnetDevice {VAV_201},device:202201,{ok},1,192.0.2.101:0xBAC0,1476,Segmented Both,Example Controls,VAV-IP,19,2.0.0,2.0.0,Iso10646 _ U T F8,Ok,true,true,true,max,1
+VAV_202,Bacnet Aws Device,BacnetDevice {VAV_202},device:202202,{ok},1,192.0.2.102:0xBAC0,1476,Segmented Both,Example Controls,VAV-IP,19,2.0.0,2.0.0,Iso10646 _ U T F8,Ok,true,true,true,max,1
+Bacnet Routers,Bacnet Aws Device Folder,BBacnetAwsDeviceFolder:Bacnet$20Routers,,,,,,,,,,,,,,,,,,
+Level2_Router,Bacnet Aws Device,BacnetDevice {Level2_Router},device:2032,{ok},1,192.0.2.41:0xBAC0,1458,No Segmentation,Example Gateways,RTR-2,16,V2.08,V6.51,Iso10646 _ U T F8,Ok,true,false,false,max,0

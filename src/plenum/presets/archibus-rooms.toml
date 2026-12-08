@@ -1,0 +1,166 @@
+# Mapping for an Archibus room export (the "sp-vw-rm" view, exported to CSV).
+#
+# One row per room; building and floor are columns. The export has a title
+# line and a blank line above the header, hence skip_rows = 2. Load the
+# building export first (see archibus-buildings.toml).
+#
+# Room Type and Room Category are the customer's own vocabulary in Archibus,
+# so the lookup tables below are an example (a hospital's), not a standard.
+# Copy this file and edit the maps for your own vocabulary. Anything not in
+# a map falls back to `default`.
+
+[source]
+system    = "archibus"
+skip_rows = 2
+encoding  = "utf-8-sig"
+ignore    = ["Old Room Number", "Department Mgr"]   # documentation only; unlisted columns are simply not read
+
+# The room export does not carry the site. Load the building export
+# (archibus-buildings.toml) first: it creates each building under its site.
+# This load then matches buildings by code and attaches levels and rooms.
+[[level]]
+id    = "{Building Code}"
+name  = "{Building Name}"
+class = "rec:Building"
+attributes.building_code = "{Building Code}"
+
+[[level]]
+id    = "{Building Code}-{Floor Code}"
+name  = "Level {Floor Code}"
+class = "rec:Level"
+attributes.level_number = "{Floor Code}"
+
+[[level]]
+id   = "{Building Code}-{Floor Code}-{Room Code}"
+name = "{Room Code}"
+
+# What the room *is*, architecturally: a RealEstateCore class.
+[level.class]
+column  = "Room Type"
+default = "rec:Room"
+[level.class.map]
+"OR"           = "rec:OperatingRoom"
+"PROCEDURE RM" = "rec:TreatmentRoom"
+"EXAM"         = "rec:TreatmentRoom"
+"TREATMENT"    = "rec:TreatmentRoom"
+"INFUSION RM"  = "rec:TreatmentRoom"
+"HOLDING RM"   = "rec:TreatmentRoom"
+"PRE OP"       = "rec:TreatmentRoom"
+"POST OP"      = "rec:TreatmentRoom"
+"RECOVERY"     = "rec:TreatmentRoom"
+"TRIAGE"       = "rec:TreatmentRoom"
+"CONSULT RM"   = "rec:TreatmentRoom"
+"HEARING TEST" = "rec:TreatmentRoom"
+"TELEHEALTH"   = "rec:TreatmentRoom"
+"BLOOD DRAW"   = "rec:TreatmentRoom"
+"WAIT"         = "rec:TreatmentWaitingRoom"
+"CT SCAN"      = "rec:RadiologyRoom"
+"RADIATION RM" = "rec:RadiologyRoom"
+"ULTRASOUND"   = "rec:RadiologyRoom"
+"READING LAB"  = "rec:RadiologyRoom"
+"CONTROL RM"   = "rec:RadiologyRoom"
+"PHARMACY"     = "rec:PharmacyRoom"
+"COMPOUNDING"  = "rec:PharmacyRoom"
+"LAB"          = "rec:Laboratory"
+"TESTING"      = "rec:Laboratory"
+"OFFICE"       = "rec:Office"
+"WORKSTATION"  = "rec:Office"
+"WORK RM"      = "rec:Office"
+"CONFERENCE"   = "rec:ConferenceRoom"
+"MULTIPURPOSE" = "rec:MultiPurposeRoom"
+"CORRIDOR"     = "rec:Hallway"
+"CIRCULATION"  = "rec:Hallway"
+"LOBBY"        = "rec:Lobby"
+"VESTIBULE"    = "rec:Entrance"
+"RECEPTION"    = "rec:Reception"
+"CHECK OUT"    = "rec:Reception"
+"REGISTRATION" = "rec:Reception"
+"RESTRM ALL"   = "rec:Toilet"
+"RESTRM PAT"   = "rec:Toilet"
+"RESTRM STAF"  = "rec:Toilet"
+"BATHRM STAF"  = "rec:Bathroom"
+"STORAGE"      = "rec:Storage"
+"SUPPLY"       = "rec:Storage"
+"CLOSET"       = "rec:Storage"
+"LINEN"        = "rec:Storage"
+"STERILE STRG" = "rec:Storage"
+"PAT BELONGNG" = "rec:Storage"
+"EQUIPMENT"    = "rec:Storage"
+"MECH RM"      = "rec:ClimateControlRoom"
+"ELEC RM"      = "rec:ElectricityRoom"
+"IT DATA"      = "rec:DataServerRoom"
+"ELEVATOR"     = "rec:ElevatorShaft"
+"STAIRS"       = "rec:Stairwell"
+"VERT"         = "rec:ServiceShaft"
+"JANITOR"      = "rec:CleaningRoom"
+"LOCKER RM"    = "rec:LockerRoom"
+"CHANGING RM"  = "rec:LockerRoom"
+"LOUNGE"       = "rec:Lounge"
+"TEAM LOUNGE"  = "rec:Lounge"
+"SEATING"      = "rec:Lounge"
+"LACTATION"    = "rec:MothersRoom"
+"SLEEP RM"     = "rec:RestingRoom"
+"CAFE"         = "rec:CafeteriaRoom"
+"CAFE SEATING" = "rec:CafeteriaRoom"
+"PANTRY"       = "rec:Pantry"
+"REFRESHMNT"   = "rec:Pantry"
+"LOADING DOCK" = "rec:LoadingReceivingRoom"
+"RECEIVING"    = "rec:LoadingReceivingRoom"
+"WORKSHOP"     = "rec:Workshop"
+"EXERCISE"     = "rec:ExerciseRoom"
+
+# What ventilation class it falls in: ASHRAE 170 space types (Plenum's
+# `space_type` vocabulary). Only where the room type says so clearly.
+[level.space_type]
+column = "Room Type"
+[level.space_type.map]
+"OR"           = "operating_room"
+"PROCEDURE RM" = "procedure_room"
+"EXAM"         = "exam_room"
+"TREATMENT"    = "treatment_room"
+"TRIAGE"       = "triage"
+"PRE OP"       = "preop_holding"
+"HOLDING RM"   = "preop_holding"
+"POST OP"      = "recovery_room"
+"RECOVERY"     = "recovery_room"
+"ANTEROOM"     = "anteroom"
+"PHARMACY"     = "pharmacy"
+"COMPOUNDING"  = "pharmacy"
+"MED RM"       = "medication_room"
+"CLEAN UTIL"   = "clean_workroom"
+"SOILED UTIL"  = "soiled_workroom"
+"STERILE STRG" = "sterile_storage"
+"DECONTAM RM"  = "sterile_processing"
+"CART WASH"    = "sterile_processing"
+"LAB"          = "lab"
+"CT SCAN"      = "imaging"
+"RADIATION RM" = "imaging"
+"ULTRASOUND"   = "imaging"
+"MECH RM"      = "mechanical"
+"ELEC RM"      = "electrical"
+"STORAGE"      = "storage"
+"JANITOR"      = "janitor"
+"LINEN"        = "soiled_linen"
+"LOCKER RM"    = "locker_room"
+"OFFICE"       = "office"
+"CONFERENCE"   = "conference"
+"CORRIDOR"     = "corridor"
+"WAIT"         = "waiting"
+"RESTRM ALL"   = "restroom"
+"RESTRM PAT"   = "restroom"
+"RESTRM STAF"  = "restroom"
+
+# Everything else the export knows, kept with provenance.
+[level.attributes]
+area            = { column = "Room Area ft²",       unit = "ft2", type = "number" }
+chargeable_area = { column = "Chargeable Area ft²", unit = "ft2", type = "number" }
+room_type       = "{Room Type}"
+room_category   = "{Room Category}"
+division        = "{Division Name}"
+cost_center     = "{Cost Center}"
+cost_center_name = "{Cost Center Name}"
+department      = "{PSA Department Name}"
+academic_or_clinical = "{Academic or  Clinical}"
+prorate         = "{Prorate}"
+revision_date   = "{Revision Date}"
+revision_comment = "{Revision Comments}"

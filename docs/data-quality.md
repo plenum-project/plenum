@@ -1,0 +1,532 @@
+# Data quality
+
+Designed 2026-12-04. `decisions.md` (2026-12-04, "Data quality") records
+the calls and what each replaced.
+
+Built in 0.20.0: find and show (the five checks, findings, the Data quality
+page, device health). 0.20.1 and 0.20.2 put right what the first
+building's real samples showed. 0.20.3: deciding what happens to a finding
+(fix at the source, exclude, not a problem), the sensitivity rules, and a
+counter that rolls over. 0.20.5: fills and exclusions written to the
+store, with undo (0.20.4 was the page menu). 0.20.6: the formula
+language, saved custom checks and the one-time look. Not built: typical
+day, fill from a file.
+
+The model says what a building is; point data says what its devices
+reported. This is the part that asks whether what was reported is a
+faithful record, shows a person where it is not, and lets them decide what
+to do about it. It never decides for them.
+
+## The line it holds
+
+Data quality asks one question of a sample: **is this a faithful record of
+what happened?** A sample that is missing, frozen, impossible, a one-sample
+jump, or a counter running backwards is not.
+
+Whether the equipment behaved well (a valve hunting, a sensor drifting
+against its neighbour, a setpoint not met) is fault detection. It reads the
+same data and is not this. A page that mixes the two fills with findings
+nobody acts on.
+
+## Where it works
+
+**In the analytics store, directly.** Plenum queries the store for the
+checks, for the graph and for its own screens past the Postgres window.
+This settles the question `publish.md` left open (how Plenum reads both
+stores) and replaces the 2026-10-30 role of Postgres as a cleaning buffer.
+
+- The store is the only place with a point's whole history. Postgres keeps
+  a window (90 days by default).
+- Samples reach the store within minutes of being read, before anyone could
+  review them. Cleaning before the send would mean holding data back until
+  a person looked, or cleaning only the window.
+- A fix made in the store is seen by every reader without asking Plenum.
+- Nothing more for an owner to install. `pg_clickhouse` was the other way.
+
+What stays in Postgres: the model, the rules (sensitivity, custom checks),
+and the record of every finding and every fix. Postgres is still where
+things are decided; the store is where samples live.
+
+The cost: a finding is at most one send behind live (a few minutes). That
+is right for data quality. "This device stopped answering just now" is the
+device's status on Data sources, which reads the node.
+
+## What Plenum looks for
+
+Five checks. Each runs on a point's finished values, as they are in
+`point_data`.
+
+| Check | What it finds | What it needs to know |
+|---|---|---|
+| **Missing** | A sample that should be there is not | The point's `sample_interval_s`, or `heartbeat_s` for a point kept on change. So a sampling rule changes what "missing" means, by design |
+| **Flatline** | A sensor reading exactly the same value for too long | Sensors only: a setpoint, a command or a status that does not change is not a finding. How long is by class |
+| **Out of range** | A value its class cannot have | Limits by Brick class and unit, shipped as defaults |
+| **Spike** | One or two samples that jump and come straight back | How big a jump, by class |
+| **Counter fault** | A running total (energy, volume) that goes backwards or leaps | Which points are counters: by class |
+
+- **When they run.** After each run of the sender (`plenum publish
+  stream`), on the samples that run added. Heavy scans are queries in the
+  store, not rows pulled into Plenum.
+- **How far back Plenum looks by itself: 30 days, once.** The first time a
+  building is checked (its point data starts streaming, or the release is
+  installed), Plenum looks back 30 days and no further; the number is a
+  setting. A pass over everything the store holds was the first design and
+  was dropped: it would fill the page on the first day with what can no
+  longer be fixed at the source, and an owner who copied years in from
+  another system would get thousands of findings nobody asked for.
+- **Anything older is checked when a person asks**, for a building or one
+  point and a range of dates: on the page, by asking the agent, or
+  `plenum quality check`. What that finds is listed with everything else.
+- **A finding** is a check, a point, a time range and a state. It is one
+  row for the range, not one a sample.
+- **Findings are grouped by device.** Most missing data is a device or a
+  network, not a point. A controller that drops for two minutes is one
+  line ("168 points missing, 6:27 to 6:29"), not 168.
+
+As built in 0.20.0 (`ops/quality.py`; the defaults are in its `DEFAULTS`):
+
+- **Missing** is a gap of three intervals or more, the same three a
+  device's "sampling" status uses. One missed read is not a finding; it
+  still counts against delivery. A point kept on change is due once a
+  heartbeat.
+- **Flatline** is 24 hours of exactly the same value, for temperature,
+  humidity and CO2 sensors; and for pressure, flow and power sensors unless
+  the value is zero (off). Not for a counter, and not for a point kept on
+  change, which has no two equal samples to compare.
+- **Out of range** has limits for temperature (°F, °C, K), humidity, CO2
+  and position and speed in percent, and takes a number point's sample
+  that is not a number. A class or unit with no limit is not checked.
+- **Spike** is a jump of more than a set size, there and back, in one or
+  two samples: temperature, humidity, CO2.
+- **Counter fault** is a step back, or a leap: one step that stands
+  alone, more than 100 times the steps either side of it and 10 times the
+  point's own busiest steps in the window. Energy and usage sensors.
+  (0.20.0 called any step over 100 times the usual one a leap, and the
+  first building's heat pump meter, idle most of the day, was flagged
+  every time the heat pump ran. Fixed in 0.20.1.)
+- **A value next to zero is the device's zero** (0.20.2): under 1e-30
+  either side of zero, the checks read it as 0. Equipment that is off
+  sends a negative zero, or the smallest bits a float has (3.5e-44), where
+  another device sends 0. 0.20.1 took this for a wrongly typed point and
+  made it a finding; the first building's drives and boiler meters, all
+  off and all set up correctly, showed it is not. The stored sample stays
+  what the device sent.
+- **A counter that rolls over is not a finding** (0.20.3). A drive that
+  counts to 1,000 reads 999.9 and then 0: the device's counter starting
+  again, and a faithful record. A step back is a rollover when the counter
+  was close under a place counters roll over at (a power of ten, or the end
+  of a 16, 31 or 32 bit register, as it is or scaled by a power of ten) and
+  came back close above zero. Close is a few of the counter's own busiest
+  steps, a thousandth of the place for one that barely moves, and never
+  more than a twentieth of it. Anything else that steps back is still a
+  fault. Where a point rolls over is kept (`quality_point.rolls_over_at`)
+  and said under its graph; counter spread (fills) will need it.
+- **A point that keeps going out of range is one finding** (0.20.2): bad
+  again within 30 minutes is the same finding, and it is still going on
+  while the point was bad in the last 30 minutes.
+- **Devices that went quiet together are one outage** (0.20.1): three or
+  more devices of one node whose samples stopped and came back within five
+  minutes of each other are listed once, with the devices under it. The
+  findings are still kept a point; it is the listing that folds them.
+- **Utility and mechanical** (0.20.1): a finding on a meter's point is
+  utility, on anything else's mechanical. Utility is listed first, each
+  with its count, and either can be listed alone. Device health stays a
+  device's.
+- **Findings going on now are listed first**, and a list that was cut says
+  how many of how many it shows (0.20.1).
+- A finding still going on has no end. It ends when the data comes back
+  good. A missing finding whose samples arrive late (a node catching up)
+  is taken away: it was never true.
+- A run reads the new samples and the 25 hours before them, which is what
+  the longest check needs, and merges what it finds with what is kept.
+- **Findings are in Postgres only.** The store's `finding` table comes
+  with the release that first writes a mark in the store.
+
+### Sensitivity
+
+The same shape as sampling rules (`publish.md`, What is kept), so there is
+one thing to learn:
+
+- Every check ships with **defaults** by kind of value and Brick class.
+- A difference is a **rule** on a group: a kind of value, a Brick class
+  with its subclasses, or one point. The most specific decides.
+- A rule is a sentence said to the agent ("flag supply air temperature
+  flatlines after 30 minutes") and is listed, read-only, in Settings.
+- A check has one or two settings (how long, how big), not a form of them.
+
+As built in 0.20.3 (`ops/quality_rules.py`, table `quality_rule`):
+
+- A rule is for **one check** and one group: a kind of value, a Brick
+  class with its subclasses (in one unit, or whatever the unit), or one
+  point. For a point the order is its own rule, the nearest class above it
+  (in the point's unit before whatever the unit), its kind of value, the
+  default.
+- **What a rule does not say stays** as the less specific had it: "above
+  600 °F" keeps the default "below -60".
+- The settings: missing has `intervals` (how many missed in a row; 3);
+  flatline has `hours` (up to 168) and `zero_ok`; range has `low` and
+  `high`; spike has `size`; counter has none, and a counter rule makes the
+  group's points running totals. Any check can be turned `off` for a group.
+- Set with `set_data_quality_rule` (the agent, MCP) or `plenum quality
+  rule`; the dry run says how many points in the store the group has.
+  Listed with the defaults in Settings, read-only.
+- **A rule is used from the next run, on new samples.** A finding going on
+  that the rule no longer makes one ends there. What was found before is
+  not judged again: the record of what was found under the rules of the
+  time stays.
+- A flatline rule longer than a day makes each run read that much further
+  back (the run must see the whole flat stretch), which is why it stops at
+  a week.
+- Device health's window and thresholds are still fixed (7 days, 99 and
+  95 %).
+
+### What Plenum misses
+
+- **A one-time look.** A person asks the agent ("every flow sensor that
+  read zero while its fan ran last week") and it searches the store.
+  Nothing is saved.
+- **A saved custom check.** A look worth keeping becomes a named check: a
+  written condition over a group of points, which runs with the five and
+  files findings the same way. The condition is written in the formula
+  language of `plan.md` (road to version 1, step 6: formulas, not
+  programs). It is the same language generated points use, built once.
+
+As built in 0.20.6 (`plenum/formula.py`, `ops/quality_checks.py`; table
+`quality_check`):
+
+- **The formula language** is arithmetic and comparisons and nothing
+  else. It can name `value` (this sample; a bool is 1 or 0), `previous`
+  (the sample before), `change`, `seconds` (since the sample before), `on`
+  and `off`, and in square brackets another point of the same equipment,
+  meter or room: `value = 0 and [Supply Fan Run Status] = on`. Also
+  `+ - * /`, `( )`, `= != < <= > >=`, `and`, `or`, `not`, `abs`, `min`,
+  `max`. No assignment, no loop, no text, no dates, no way to name a table.
+- **Nothing a person typed reaches the store as text.** A formula is
+  parsed into a tree, checked (a condition must come out true or false),
+  and written out again as an expression from the tree: names become
+  columns Plenum chose, numbers are written from their parsed value, a
+  `[name]` is looked up in the model. Plenum keeps the formula as it
+  writes it back, so there is one spelling for one meaning.
+- **A `[name]`** is a point of the same owner, by its name first and then
+  by its Brick class with the classes under it. It is read as it was at
+  that moment: its last sample at or before, looking back a day. A point
+  whose equipment has no such point, or more than one, is not checked, and
+  setting a check says how many are. At most three names in a formula.
+- **A saved check** is a name, a group (a sensitivity rule's: a kind of
+  value, a Brick class with its subclasses, or one point; a unit narrows
+  it), a condition, and optionally how long the condition must hold,
+  sample after sample (up to a week). It runs on every building with the
+  five, on number and on/off points, and skips samples a person corrected.
+- **What it finds is a finding** of kind `custom`, with the check's name:
+  listed, grouped, decided, filled and undone like any other, and counted
+  in device health. A point that keeps meeting the condition is one
+  finding, as for out of range. Two checks may find the same range; each
+  finding is its check's own.
+- **Used from the next run, on new samples**, as a sensitivity rule is. A
+  check changed, turned off or removed stops finding; what it found stays,
+  with its name, and a finding of it still going on ends there.
+- **The one-time look** (`look_for_data_quality`, `plenum quality look`)
+  runs the same condition over a range of at most 31 days and lists where
+  it held. Nothing is saved and no finding is made. It is also how a
+  condition is tried before it is saved.
+- **Set by asking the agent** (`set_data_quality_check`,
+  `remove_data_quality_check`, `data_quality_checks`) or `plenum quality
+  custom` and `plenum quality checks`; listed in Settings, read-only, as
+  the rules are.
+- **Not built**: the time of day or day of week in a condition (Plenum
+  does not yet know a building's time zone); a point of other equipment
+  (the fan upstream of a box); "do not raise it again" for one point of a
+  custom check, which is done by changing its group or condition.
+- The line of this page still holds: a check is for a reading that is not
+  a faithful record. Whether equipment behaves well is fault detection,
+  and the same language could be used to write it, which is the owner's
+  to keep apart.
+
+## What happens to a finding
+
+**A person chooses. Plenum never fixes anything by itself**, for the reason
+a publish is always a person. Four outcomes:
+
+1. **Fix at the source.** The sensor, the controller or the network is at
+   fault. Nothing in the store changes. The finding stays open against the
+   point and its device and closes when the data comes back good.
+2. **Fill.** Something downstream needs a continuous series. The range gets
+   values by a method the person picks (below). Filled samples are marked
+   `estimated` wherever they are read.
+3. **Exclude.** The data is wrong and cannot reasonably be estimated. The
+   range is marked `excluded` and carries no value, so a total or an
+   analysis skips it. No value is invented.
+4. **Not a problem.** The reading is real (a meter that truly sat at zero
+   through a shutdown). The finding is dismissed, and the person may turn
+   that into a rule so it is not raised again.
+
+As built in 0.20.3 (`ops.quality.decide`; `quality_finding.outcome`, with
+who, when and a note):
+
+- **Fix at the source, exclude and not a problem** are recorded on the
+  finding by an operator: on the page, by asking the agent
+  (`decide_data_quality`), or `plenum quality decide`. Any of them can be
+  taken back. A line of several points and an outage are decided together.
+- **The list holds what still wants a person**: findings nobody has
+  decided, and the ones to be fixed at the source that are still going on.
+  A finding fixed at the source that has ended is closed. The rest are
+  listed by asking for them.
+- **Not a problem** takes the finding out of device health: the reading
+  was real. With "do not raise it again" the check is turned off for that
+  point, as a sensitivity rule on the point, so the "may turn that into a
+  rule" below is the same rules as everything else.
+- **Exclude was recorded in Postgres only in 0.20.3.** From 0.20.5 it is
+  written to the store, the same way a fill is (below), and the ranges
+  excluded before are marked by the first run of the checks after the
+  upgrade. A missing finding cannot be excluded: it has no samples.
+- A later run keeps what was decided: a finding seen again is the same
+  row.
+
+A finding that is open, or set to fix at the source, changes nothing a
+reader sees. Hiding it without a decision would be Plenum choosing.
+Exclude matters as much as fill: an honest gap is often better than a
+plausible number, above all for anything that feeds billing or a savings
+claim.
+
+### Ways to fill
+
+Each is drawn over the bad range on the graph so they can be compared
+before one is committed. Plenum suggests one by the kind of point and the
+length of the gap; the person chooses.
+
+| Method | For | Release |
+|---|---|---|
+| **Manual** | A value the person knows (a meter read off its face) | first |
+| **Hold last good value** | Setpoints, statuses, anything that changes rarely | first |
+| **Straight line** between the good samples either side | Short gaps in slow-moving sensors | first |
+| **Counter spread** | Running totals. The reading before and after the gap is known, so the amount used is exact and only its shape is estimated: spread evenly, or by the typical-day shape once that exists | first |
+| **Typical day** | Long gaps in loads that follow a schedule: the average of the same time on recent matching days | after |
+| **From a file** | A range the owner has from somewhere else (a utility export, a spreadsheet), uploaded | after |
+
+Counter spread is the one to get right first. A plain average over a
+counter gives a wrong total, and totals are what get billed.
+
+As built in 0.20.5 (`ops/quality_fix.py`; table `quality_correction`):
+
+- **The first four methods**, each worked out in one place, so what is
+  drawn on the graph is exactly what is written. Number points only.
+- **A finding must be over to be filled or excluded.** One still going on
+  has no end: it is fixed at the source, and corrected when the data comes
+  back good.
+- **What is filled.** A missing finding has no rows: samples are added on
+  the point's interval, between the last sample before the gap and the
+  first after. Any other finding has rows: each is replaced at its own
+  time. A counter fault is the step to its last sample, so the sample
+  before it is good and is kept.
+- **The good sample either side** is the nearest one within 30 days that
+  is a number and that nobody corrected. Hold needs the one before; line
+  and spread need both.
+- **Counter spread through a rollover.** When the reading after is lower
+  than the one before and Plenum has seen where the counter rolls over
+  (0.20.3), the amount is the way up to that place plus the reading after.
+  Where it has not, spread is refused and says so.
+- **What Plenum suggests**: spread for a running total; hold for a point
+  that is not a sensor (a setpoint, a command); a straight line for a
+  sensor's range of two hours or less; nothing for a longer one, and it
+  says an honest gap is often better. Manual is never suggested.
+- **One correction a finding, at most 100,000 samples**, and a range that
+  already has a correction is refused until that one is undone.
+- **How**: on the page (**Fill…**, then the method, then the button that
+  says how many samples, which asks to confirm), by asking the agent
+  (`preview_data_quality_fill`, `fill_data_quality`,
+  `undo_data_quality_correction`, `data_quality_corrections`), or
+  `plenum quality preview | fill | undo | history`.
+
+No method names another product. An owner moving off an existing historian
+uses the history copy (`publish.md`, Moving off an existing historian),
+which is a migration, not a way to fill.
+
+## What a reader of the store gets
+
+**The measured value is never lost, and a reader still reads one table.**
+
+The 2026-12-03 call stands: the flag is in place in `point_data`, and there
+is no second, cleaned table for a reader to choose between. A view over
+the samples and a table of fixes was considered for this design and turned
+down for the same reason, and because joining every read to time ranges is
+slow on billions of rows.
+
+- **A committed fill or exclusion is written into `point_data`**, with the
+  row's `quality` set to `estimated` or `excluded`. An excluded row has no
+  value, so a reader who ignores `quality` sees a gap, not a wrong number.
+- **Before a row is changed, the measured row is copied to
+  `point_data_measured`** (same columns). That table only ever holds the
+  rows a fix replaced, so it is small, and it is never deleted from. A
+  reader who wants what the device reported, whatever was done since, reads
+  it there.
+- **`correction`** has one row per committed fix: the point, the range, the
+  outcome and method, who and when, and when it was undone if it was.
+- **`finding`** has one row per finding with its state, so a reader can see
+  what is open against a point without asking Plenum.
+- **Undo** puts the measured rows back, takes out the rows a fill added,
+  and marks the correction undone. The record of it stays.
+
+`quality` is set only on a row that is not a plain measured sample.
+Writing a mark on every assessed row would rewrite the table once per
+check for nothing. So: **`point` gains `checked_through`**, the time up to
+which a point's samples have been through the checks. A row at or before
+it with no `quality` was assessed and nothing was done to it; a row after
+it has not been looked at. This replaces "null means not assessed" in
+`publish.md`, to be changed there when it is built.
+
+`finding` and `correction` flow like point data, not like a model area:
+they are written when they happen, for a building that is streaming. A
+correction is already a person's decision; a finding changes no value.
+
+As built in 0.20.5:
+
+- **A correction is three steps**, each safe to do again: copy the
+  measured rows to `point_data_measured`; delete them from `point_data`
+  (a lightweight delete, waited for); add the new rows. `point_data` is
+  read with a plain select, with no `FINAL`, so a correction has to leave
+  exactly one row a sample: writing a newer version of the row and leaving
+  the store to merge it would show a reader both for a while.
+- **The record is written first** (`quality_correction`, state
+  `writing`), then the store, then the record is marked `done` and the
+  finding decided. A correction that was interrupted is left `writing` or
+  `failed` and is listed so in the history; undoing it puts the measured
+  rows back whichever step it reached.
+- **An estimated row** has `quality` = `estimated`, `source` =
+  `generated`, and no status flags. **An excluded row** keeps its time,
+  flags and `source`, has no value, and `quality` = `excluded`.
+- **The checks do not look at a corrected row.** A held value is not a
+  flatline and a row with no value is not "not a number". The missing
+  check counts it: a filled gap has its samples. Delivery in device health
+  does not count an estimated row: it was not delivered.
+- **A corrected finding is settled**: a later run neither finds it again,
+  joins it to another, nor takes it away.
+- **Not built yet**: the `correction` and `finding` tables in the store,
+  and `point.checked_through`. The record of every correction is in
+  Postgres and on the page. A reader of the store has `quality` on the row
+  and the measured value in `point_data_measured`.
+- **The store's design is version 9.** `point_data_measured` is made the
+  first time a correction is written. Nothing needs publishing again.
+
+The raw value a device sent, before scaling and decoding, is still only in
+Postgres for the window, as before. "Measured" here is the finished value
+that was sent to the store.
+
+## Device health
+
+One engine, two views: the Data quality page works single findings; health
+rolls the same findings up by device.
+
+**Two measured numbers, and a colour that follows from them.** A rating
+nobody can explain is one nobody trusts, and an owner checking an
+integrator's work needs to see why a device is red.
+
+- **Delivery**: of the samples the device's points should have sent, the
+  percentage that arrived. Counted a day at a time as the runs go
+  (`quality_point_day`), from each point's first sample, not from the
+  findings: one missed read counts here though it is no finding. A point
+  kept on change is counted one a two heartbeats.
+- **Data**: of the samples that arrived, the percentage with no finding
+  against them.
+
+They are kept apart because they mean different things and are fixed by
+different people: a device can answer every poll and send nonsense.
+
+- The colour takes the worse of the two over the last 7 days: green at 99%
+  and up, yellow from 95%, red below. The window and the thresholds are
+  settings, like the checks'.
+- Shown as "Delivery 99.8% · Data 91.2%" beside the colour, on each device
+  in Data sources and as the heading of each device's group on the Data
+  quality page. Opening it lists the device's findings.
+- A roll-up by building comes later.
+
+## The page
+
+**Data quality**, its own page, one building at a time.
+
+- **Heading**: the building picker, as on Mechanical and Utilities, and the
+  number of open findings.
+- **Left, the findings**: grouped by device, then point. Filters for the
+  check, the state and the dates. Each device group is headed by its health.
+- **Right, the graph**: the chosen finding's point, the bad range shaded,
+  good data either side. Under it the four outcomes. Choosing Fill lists
+  the methods; each one ticked is drawn over the gap in its own colour.
+- **Commit** asks to confirm, as Publish does. A history lists every fix
+  with who and when, and each can be undone from it.
+
+Everything on the page is also an MCP tool, as everywhere in Plenum.
+
+## Generated points
+
+Generated points (virtual points: a value Plenum works out from other
+points) are **their own feature, built after this one**, and live with
+points, not on this page.
+
+- They share the formula language with saved custom checks and the graph
+  with this page. Both are built here first.
+- They come after so they can carry the marks: a generated value worked out
+  from an `estimated` input is itself `estimated`.
+- Formulas, not programs, as `plan.md` already says.
+- The virtual meter totals of 0.18.5 become generated points then.
+
+## The order it is built in
+
+Each is a release an owner can install and use before the next starts.
+
+1. **0.20.0, find and show (built).** The five checks, findings, the page
+   with its list and graph, device health. Nothing in the store's samples
+   changes.
+   What the checks find on a real building decides whether the defaults
+   and the fill methods below are right before they are built.
+2. **0.20.1, what the first building showed (built).** The counter rule
+   put right, one outage for devices that
+   stopped together, utility apart from mechanical, findings going on now
+   first.
+3. **0.20.2, the same, a second time (built).** A value next to zero is
+   a zero; a point that keeps going bad is one finding.
+4. **0.20.3, decide (built).** Fix at the source, exclude, not a
+   problem; the sensitivity rules; a counter that rolls over is not a
+   fault.
+5. **0.20.5, fix (built).** The first four fill methods with the
+   preview, `point_data_measured`, the record of each correction, undo;
+   the mark in the store for ranges excluded since 0.20.3. (0.20.4 was the
+   page menu.)
+6. **0.20.6, custom checks (built)** and the formula language, with
+   the one-time look.
+7. **0.21.0, generated points**, with the Data integration page.
+
+Typical day and From a file follow when asked for.
+
+## Not settled
+
+- A `[name]` reads the other point's last sample however old it is within
+  a day. For a point kept on change that is right; for one that stopped
+  sending it is a stale value, and nothing says so.
+- Samples that arrive late into a gap that was filled. The measured rows
+  are added beside the estimated ones, at their own times, and nothing
+  says so. Whether the fill should then be undone by Plenum, or the
+  finding raised again for a person.
+- A fill has been run on a test host and in the checks' own store in CI,
+  not yet on a real building's store. How long a lightweight delete of a
+  large range takes there is not measured.
+- Whether the store needs the `correction` and `finding` tables, now that
+  `quality` is on the row and the measured value is beside it.
+- The default limits and durations by class. To be set from what 0.20.0
+  finds on the first building, not guessed. (Its first day: the counter
+  rule was wrong and is fixed; delivery sat between 99.2 and 99.7 % on
+  every device, close to the 99 % line for green, from short stops shared
+  by the whole node.)
+- Whether a row with an open finding should carry a `suspect` mark. It
+  changes no value and would help a reader; it is also Plenum marking a
+  row before a person decided.
+- Missing samples have no row to mark. Delivery counts them from the
+  expected rate; whether a reader of the store needs them as rows.
+- Plenum querying the store directly has been timed on a test host only:
+  a 25-hour window of 4,000 points at one minute goes through the five
+  checks in about 2.5 s. Not yet measured on a real building, nor how long
+  its 30-day first look takes.
+- Device health reads a point's device as it is now. A point moved to
+  another device takes its findings with it.
+- A sampling rule changed part way through a day changes what was due
+  for the whole of that day's count.
+- A point kept on change: a flip and back inside one read is never seen
+  (`publish.md`, What is kept), so no check can find it.

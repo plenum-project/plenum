@@ -1,0 +1,10 @@
+external_id,name,brick_class,parent_external_id,space_type,area,area_unit,height,height_unit,department
+SITE-1,Example Medical Center,Site,,,,,,,
+B1,Building 1,Hospital,SITE-1,,,,,,
+B1-L1,Level 1,Level,B1,,,,,,
+B1-L2,Level 2,Level,B1,,,,,,
+B1-L1-101,Lobby,Lobby,B1-L1,corridor,1850,ft2,14,ft,
+B1-L1-110,Mechanical Room 110,ClimateControlRoom,B1-L1,mechanical,620,ft2,,,Facilities
+B1-L2-201,OR 1,OperatingRoom,B1-L2,operating_room,640,ft2,10,ft,Surgery
+B1-L2-202,OR 2,OperatingRoom,B1-L2,operating_room,655,ft2,,,Surgery
+B1-L2-210,Sterile Processing,Room,B1-L2,sterile_processing,1200,ft2,10,ft,Surgery

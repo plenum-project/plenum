@@ -1,0 +1,4 @@
+name,address,group,vendor,model,notes
+AH_1,bacnet://192.0.2.203/102501,AHU,Alerton,VIP-363-HOA,
+AH_1_SF,bacnet://192.0.2.201/101003?dnet=1010&dadr=03,AHU,ABB,ACH580,supply fan VFD
+VAV_201,192.0.2.101,TerminalUnits,,,bare IP without a device ID: skipped

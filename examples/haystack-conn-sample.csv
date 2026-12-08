@@ -1,0 +1,7 @@
+id,bacnetConn,bacnetDeviceName,conn,connStatus,dis,disabled,modelName,modelname,uri,vendorName,vendorname,mod
+@p:demo:r:1 BLDG CHWP-3,✓,ABB ECLIPSE 80 ACH580 101020,✓,ok,BLDG CHWP-3,,ABB ECLIPSE 80 ACH580,,bacnet://192.0.2.201/101020?dnet=1010&dadr=14,"ABB, Inc.",,2025-10-27T09:00:01Z UTC
+@p:demo:r:2 BLDG VAV/EAV-206,✓,VAV_EAV206,✓,ok,BLDG VAV/EAV-206,,VAVi-7u5-IP,,bacnet://192.0.2.16/102206,Alerton,,2026-10-14T18:52:25Z UTC
+@p:demo:r:3 BLDG AH-1 SF,✓,AHU1_SF,✓,ok,BLDG AH-1 SF,, ,,bacnet://192.0.2.201/101003?dnet=1010&dadr=03,Siemens Building Technologies,,2025-02-27T10:00:01Z UTC
+@p:demo:r:4 BLDG Nortek PLC Ah-1 Supply,✓,AHU1_SF,✓,disabled,BLDG Nortek PLC Ah-1 Supply,✓, ,,bacnet://192.0.2.201/101003?dnet=1010&dadr=03,Siemens Building Technologies,,2024-10-22T23:05:08Z UTC
+@p:demo:r:5 BLDG ACM1010 (CHWS),✓,Device 1010,✓,ok,BLDG ACM1010 (CHWS),,ACM-GC,,bacnet://192.0.2.201/1010,Alerton,,2026-04-02T00:48:42Z UTC
+@p:demo:r:6 BLDG Power Monitoring,✓,PS48HD-C-D-N,✓,ok,BLDG Power Monitoring,,PS48HD,,bacnet://192.0.2.144/103001?dnet=1036&dadr=01,DENT Instruments,,2026-01-25T10:00:06Z UTC

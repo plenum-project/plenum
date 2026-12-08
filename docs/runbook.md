@@ -1,0 +1,1637 @@
+# Runbook: install and run Plenum
+
+The commands, in order. [`deploy.md`](deploy.md) is the map: what the
+pieces are, which you need, the ports between them, and which of these
+sections to follow for what you have. Read it first.
+
+For one operator on one Linux host (Ubuntu 22.04 is what this was written
+against). Plenum is a Python package; its database is Postgres 16+; the web
+app is inside the package. Site-specific values (hosts, keys, file paths)
+go in an environment file on the host, never in the repository.
+
+Names used below, to replace with your own: `PLENUM-HOST` (the Plenum
+host's name or address), `NODE-IP/24` (a node's own address and prefix),
+`node-1` (what you call the node), port `5433` for Postgres where the
+example cluster landed there (use yours; a fresh host is on 5432).
+
+## 1. Postgres 16
+
+Plenum needs Postgres 16 or newer (N-8). On a host that already runs an
+older cluster for something else, install 16 beside it on its own port and
+leave the old one alone:
+
+```bash
+# PGDG repository, then the server
+sudo apt-get install -y postgresql-common
+sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+sudo apt-get install -y postgresql-16
+sudo pg_lsclusters                          # if no "16 main" line appears, create the cluster:
+sudo pg_createcluster 16 main --start       # lands on the next free port, e.g. 5433
+sudo pg_lsclusters
+```
+
+Note: the PGDG packages upgrade the shared client library (`libpq5`)
+system-wide. The older server keeps running; a locally compiled Postgres
+client elsewhere on the host (a venv with `psycopg2` built against the old
+library, say) may need rebuilding.
+
+Create the role and database (replace the password):
+
+```bash
+sudo -u postgres psql -p 5433 -c "create role plenum login password 'CHANGEME'"
+sudo -u postgres psql -p 5433 -c "create database plenum owner plenum"
+```
+
+Plenum needs no extensions. Backups: section 11.
+
+## 2. Python 3.11+ and the package
+
+```bash
+python3 --version                            # 3.11 or newer; on 22.04 install python3.12 from deadsnakes if not
+sudo mkdir -p /opt/plenum && sudo chown "$USER" /opt/plenum
+python3.12 -m venv /opt/plenum/venv
+/opt/plenum/venv/bin/pip install "/path/to/plenum-X.Y.Z-py3-none-any.whl[brick,bacnet]"   # from the GitHub release
+```
+
+The wheel is on the [releases page](https://github.com/plenum-project/plenum/releases),
+under the release's **Assets**. Install it from that file. **Do not `pip
+install plenum`:** that name on PyPI belongs to an unrelated project, and
+Plenum is not published there yet.
+
+The words in the square brackets are extras: the parts of Plenum that need
+another library. Take the ones you will use; adding one later is the same
+command with it named.
+
+| Extra | Needed for |
+|---|---|
+| `brick` | `plenum brick-load` and the Brick check (section 4). Every install wants it. |
+| `bacnet` | Learning a BACnet device's points from the Plenum host (section 8.4). |
+| `distech` | Learning Distech ECLYPSE controllers over REST (section 8.7). |
+| `modbus` | Reading a Modbus device from the Plenum host (section 8.8). |
+| `xlsx` | The agent reading a register list that is a spreadsheet. |
+
+A command whose extra is missing says which one to install. An upgrade
+(the Upgrading section) installs the new wheel with no brackets: the
+libraries the extras brought stay in the venv.
+
+If your login shell is `sh` rather than bash (the prompt is `$`), run
+`bash` first; the blocks below assume it, and `set -e` in a login shell
+closes the connection on the first error.
+
+The wheel carries the built web app and the mapping presets. To install
+from source instead you need Node 22: `cd ui && npm ci && npm run build`,
+then `pip install ".[brick,bacnet]"`.
+
+## 3. Configuration
+
+One file, read by the service and by you when running the CLI:
+
+```bash
+# /opt/plenum/plenum.env   (chmod 600)
+PLENUM_DATABASE_URL=postgresql://plenum:CHANGEME@localhost:5433/plenum
+PLENUM_UPLOAD_DIR=/opt/plenum/uploads        # where files dropped into the web app land
+# PLENUM_CA_FILE=/opt/plenum/plenum-ca.crt   # with a self-signed certificate (section 5): the
+#   authority's certificate, so Settings can offer it to people connecting an AI client
+
+# the agent panel: set it from the app instead (Settings page), which writes
+# ~/.plenum/secrets.env (or PLENUM_SECRETS_FILE) for the user running plenum web.
+# Values set here in the environment take precedence and show as "set by the server".
+PLENUM_LLM_PROVIDER=bedrock                  # or anthropic
+PLENUM_LLM_MODEL=us.anthropic.claude-sonnet-4-5
+PLENUM_LLM_BASE_URL=https://gateway.example.edu/awsai   # a Bedrock-compatible gateway; omit for AWS
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+AWS_REGION=us-west-2
+```
+
+For the CLI in a shell: `set -a; . /opt/plenum/plenum.env; set +a`.
+
+## 4. First run
+
+```bash
+set -a; . /opt/plenum/plenum.env; set +a
+export PATH=/opt/plenum/venv/bin:$PATH
+plenum migrate                               # the schema
+plenum brick-load                            # the Brick release into the class table (~1 min)
+plenum status
+```
+
+**To look around before you have any data:** `plenum demo --commit` builds
+one made-up building in the empty model ([`demo.md`](demo.md)). Use a
+database you are willing to drop; the sample cannot be taken out of one
+again, and it is refused once a model is there.
+
+**Brick's published release.** `brick-load` loads the Brick that ships with
+the `brickschema` package, which can be older than the file on Brick's
+releases page under the same version number — brickschema 0.8.0's 1.5.0 has
+no `Chiller_Plant`, `Boiler_Plant` or `Plant`; the published 1.5.0 does. To
+take the release as published, download `Brick.ttl` from
+`https://github.com/BrickSchema/Brick/releases` (the host needs no access:
+fetch it anywhere and copy it over) and name it:
+
+```bash
+plenum brick-load --file ~/plenum-install/Brick.ttl
+plenum mech classes plant                    # Plant, Boiler Plant, Chiller Plant ...
+```
+
+The file is kept in the database (its text, name and hash), so `plenum
+validate-brick` checks the model against the same Brick it was built from,
+not the packaged copy; loading the packaged copy again (`plenum brick-load`)
+makes that the one in use.
+
+**A newer Brick, later (0.18.10).** Once there is a model, do not load a
+newer release with `brick-load`: check it first. An admin does it on the
+**Ontology check** page (**Check a newer release**, then **Load Brick …**;
+Help › Ontology check), or on the host:
+
+```bash
+plenum brick-upgrade                         # the Brick in use; a release checked and not loaded
+plenum brick-upgrade --file ~/plenum-install/Brick.ttl    # check it against the model; loads nothing
+plenum brick-upgrade --commit                # load the release that was checked
+plenum validate-brick
+```
+
+The check runs the model's Brick check twice, against the Brick in use and
+against the new release, and says what the release itself changes: new
+findings and findings that are gone, approved deviations Brick no longer
+reports, approved deviations whose rule Brick reworded, and the classes the
+model uses that it deprecates or drops. It takes about twice as long as
+`validate-brick` and as much memory. The file that was checked is the file
+that is loaded; a release checked earlier is refused if the Brick in use
+changed since. Nothing tells Plenum that Brick has published a release:
+someone looks.
+
+It adds and updates classes and removes none, so it is safe on a model that
+is already built.
+
+## 5. The web app as a service
+
+```ini
+# /etc/systemd/system/plenum-web.service
+[Unit]
+Description=Plenum web app and API
+After=network.target postgresql.service
+
+[Service]
+User=YOURUSER
+EnvironmentFile=/opt/plenum/plenum.env
+ExecStart=/opt/plenum/venv/bin/plenum web --host 127.0.0.1 --port 8420
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now plenum-web
+curl -s localhost:8420/api/status
+```
+
+It listens on localhost. Reach it from your machine one of two ways:
+
+- **SSH tunnel**, when the host allows port forwarding:
+  `ssh -L 8420:localhost:8420 host`, then http://localhost:8420.
+- **Caddy on 443**, when it does not (many managed hosts refuse tunnels and
+  pass only 22 and 443). Caddy terminates TLS and proxies to Plenum:
+
+  ```bash
+  sudo apt-get install -y caddy          # or from https://caddyserver.com/docs/install
+  sudo tee /etc/caddy/Caddyfile >/dev/null <<'EOF'
+  https://HOST-OR-IP {
+      tls internal                        # self-signed; replace with your certificate when you have one
+      reverse_proxy 127.0.0.1:8420
+  }
+  EOF
+  sudo systemctl enable --now caddy && sudo systemctl restart caddy
+  ```
+
+  Then https://HOST-OR-IP; accept the certificate warning once. For a real
+  certificate: `tls /path/cert.pem /path/key.pem` in place of `tls internal`.
+
+  With `tls internal`, a browser accepts the warning but an AI client on
+  someone's computer will refuse the certificate until that computer trusts
+  the authority that signed it. Let people download it from Settings:
+
+  ```bash
+  sudo install -m 644 /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt /opt/plenum/plenum-ca.crt
+  echo 'PLENUM_CA_FILE=/opt/plenum/plenum-ca.crt' | sudo tee -a /opt/plenum/plenum.env
+  sudo systemctl restart plenum-web
+  ```
+
+  The file is a public certificate, never a key; Plenum refuses to serve a
+  file that holds anything else.
+
+Every page and API call needs a signed-in user (5a, next). Plenum keeps its
+own accounts; it does not yet sign in through an SSO.
+
+### 5a. Sign-in: the first admin
+
+Every page and API call needs a signed-in user (0.5.6). Accounts live in
+Plenum; no account or password ships with it. Make the first admin on the
+host, as the service's user, then sign in at the web address:
+
+```bash
+bash
+set -a; . /opt/plenum/plenum.env; set +a
+/opt/plenum/venv/bin/plenum user add YOURNAME --role admin     # asks for the password (12+)
+```
+
+Everyone else is added by an admin in Settings › Users. Roles: **admin**
+(Settings — users, credentials, nodes, the model connection), **operator**
+(builds the model and data sources, learns and binds, runs the agent),
+**viewer** (reads). Sessions end after 12 h idle or 7 days, and when a
+user's role, status or password changes. Five wrong passwords for one
+user (or twenty from one address) in 15 minutes pause sign-in for that
+user for the rest of the window. Locked out entirely: `plenum user
+password NAME` on the host. The trail: `plenum user events`.
+
+Behind a reverse proxy, the cookie is marked Secure when the proxy says the
+request came over HTTPS (`X-Forwarded-Proto`, which Caddy sends); set
+`PLENUM_COOKIE_SECURE=1` in `plenum.env` to force it.
+
+## 6. An agent on the host (MCP path)
+
+For Claude Code on the host, in the directory you work from:
+
+```bash
+claude mcp add plenum -e PLENUM_DATABASE_URL="$PLENUM_DATABASE_URL" -- /opt/plenum/venv/bin/plenum serve
+mkdir -p .claude/skills && cp -r /path/to/plenum/skills/onboard-spatial .claude/skills/
+```
+
+(The skill is in the repository, not the wheel. Clone the repo or copy the
+folder.)
+
+### 6a. What a connected assistant may do: builds over MCP
+
+In the web app the agent builds only on a message where the operator says
+go. Over MCP nothing in Plenum hears that, so from 0.11.2 a client connected
+through `plenum serve` **reads and dry-runs only** until an admin allows
+more: Settings › MCP › *Allow builds over MCP*, or on the host
+
+```bash
+set -a; . /opt/plenum/plenum.env; set +a
+/opt/plenum/venv/bin/plenum mcp-builds        # shows the setting
+/opt/plenum/venv/bin/plenum mcp-builds on     # or off
+```
+
+It takes effect on the next tool call; nothing is restarted. With it off,
+`commit: true` is refused on every tool, and so are the tools that write
+with no dry run to show first (`migrate`, `brick_load`, `propose`,
+`propose_mapping`, `decide`, `ping_devices`). With it on, the client's own
+approval prompt is the only check before a build: leave that prompt on for
+the tools that write.
+
+### 6b. Claude Desktop on another machine: over SSH
+
+Claude Desktop starts `plenum serve` on the Plenum host through an SSH
+login. No port is opened and nothing is added to the reverse proxy; who may
+connect is who may SSH to the host.
+
+On the Plenum host, as the user who will connect — a file with the database
+URL only (not `plenum.env`, which also names the master key and the model
+keys), and a script that starts the server with it:
+
+```bash
+install -m 600 /dev/null ~/.plenum-mcp.env
+echo 'PLENUM_DATABASE_URL=postgresql://plenum:CHANGEME@localhost:5433/plenum' > ~/.plenum-mcp.env
+cat > ~/plenum-mcp <<'EOF'
+#!/bin/bash
+set -a; . "$HOME/.plenum-mcp.env"; set +a
+exec /opt/plenum/venv/bin/plenum serve
+EOF
+chmod 700 ~/plenum-mcp
+```
+
+On the machine with Claude Desktop: SSH to the host must work without a
+password prompt (a key: `ssh-keygen`, then `ssh-copy-id you@plenum-host`),
+because Claude Desktop cannot answer one. Check it — this should print
+nothing and wait; Ctrl-C ends it:
+
+```bash
+ssh -T you@plenum-host ./plenum-mcp
+```
+
+Then in Claude Desktop's `claude_desktop_config.json` (Settings › Developer
+› Edit Config), and restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "plenum": {
+      "command": "ssh",
+      "args": ["-T", "you@plenum-host", "./plenum-mcp"]
+    }
+  }
+}
+```
+
+What the tools return — room names, equipment, device addresses — goes to
+the model provider behind that assistant. Decide whether that is acceptable
+for your data before connecting one.
+
+### 6c. Over the network: `/mcp` with an access token
+
+An assistant that is not on the host, and has no SSH login to it, connects
+to the web app's own address at `/mcp` (through the same reverse proxy; no
+other port). [`connect-an-assistant.md`](connect-an-assistant.md) is the
+page to hand to the person connecting: it covers any client (Claude,
+ChatGPT, Codex, an editor's assistant), the bridge for a client that only
+starts a local command, and a self-signed certificate. In short, every call
+must carry an access token:
+
+1. Sign in to Plenum, open Settings, and under **Access tokens** name the
+   token for what will use it and choose how long it lasts (30 days, 90
+   days or a year). The token is shown once: copy it.
+2. In the assistant, add an MCP server of the HTTP kind at
+   `https://plenum-host/mcp` with the header `Authorization: Bearer
+   <the token>`. For Claude Code:
+
+   ```bash
+   claude mcp add --transport http plenum https://plenum-host/mcp \
+     --header "Authorization: Bearer plm_…"
+   ```
+
+3. Check it from any machine — this lists nothing secret and answers `401`
+   without the token:
+
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://plenum-host/mcp
+   ```
+
+What a token can do is what its user's role can do, read from the account
+on every call: a viewer reads; an operator also builds; `migrate` and
+`brick_load` are an admin's. Builds still need **Allow builds over MCP**
+(§6a's switch covers both ways in). A change made this way is recorded
+under the user's name. A token cannot name a path on the host: a tool's
+file argument must be a file in the uploads folder.
+
+A token stops when it expires, when it is revoked (its owner or an admin,
+in Settings; `plenum token revoke <id>` on the host), when its user is
+disabled, and when an admin resets that user's password. `plenum token
+list` shows whose tokens exist and when each was last used; `plenum user
+events` shows tokens made, revoked and refused.
+
+The assistant must trust the host's certificate. With the reverse proxy's
+own self-signed certificate (`tls internal`) most clients refuse the
+connection until that certificate is trusted on the client machine or
+replaced with one from your certificate authority.
+
+`plenum serve` itself is stdio only; there is no MCP endpoint without a
+sign-in.
+
+## 7. Onboarding the first export
+
+Open the web app → Onboard a source → drop the export on the page; it is
+saved under `PLENUM_UPLOAD_DIR` and the rest of the page walks through
+propose → review → build → load. Or copy the file to the host yourself and
+either say so to the agent — in the panel or in Claude Code — or do it by
+hand:
+
+```bash
+plenum inspect /opt/plenum/data/rooms.csv
+plenum propose-mapping /opt/plenum/data/rooms.csv --scope rooms --source archibus
+plenum proposals rooms                       # then `plenum decide`, or decide them with the agent
+plenum build-mapping rooms --name rooms --source archibus --file /opt/plenum/data/rooms.csv
+plenum load-locations /opt/plenum/data/rooms.csv --mapping rooms --dry-run
+plenum load-locations /opt/plenum/data/rooms.csv --mapping rooms
+plenum completeness
+```
+
+If an export matches a shipped preset (`plenum mappings`), the preset is
+one of the proposals and accepting it is the whole mapping.
+
+## 8. Live data: a VOLTTRON node writing into Plenum's database
+
+VOLTTRON polls the controllers; its Postgres historian agent writes what the
+drivers publish into *this* database, schema `volttron`, whose tables
+migration 0011 created (partitioned by day). Plenum's `sample` view reads
+them. One historian per node; every node writes to the one database.
+
+Everything below was rehearsed end to end on 2026-11-07 against
+`volttron 11.0.0rc3`, `volttron-platform-driver 2.0.0rc9`,
+`volttron-lib-bacnet-driver 2.0.0rc4` (which brings `protocol-proxy-bacnet`
+on bacpypes3 — the old `volttron-bacnet-proxy` agent is not used) and
+`volttron-postgresql-historian 2.0.0rc6`; a BACnet device polled through the
+real driver landed in `sample`. The modular VOLTTRON packages are all
+release candidates, so every `pip install` needs `--pre`.
+
+### 8.1 On the Plenum host: a role for the historian
+
+As `postgres` (superuser), once (`sudo -u postgres psql -p 5433 -d plenum`,
+with your cluster's port):
+
+```sql
+create role volttron login password '…';
+alter role volttron set search_path = volttron;   -- its "data" and "topics" are ours
+grant connect on database plenum to volttron;
+grant volttron to plenum;                          -- plenum keeps maintaining the partitions
+```
+
+Then, as the Plenum user, `plenum migrate` (0015) — or, if the role came
+later, `plenum conn maintain` — hands `volttron.data`, `volttron.topics` and
+the sequence to the `volttron` role and grants it the schema. The historian
+*must own* the tables: on start it runs `CREATE TABLE IF NOT EXISTS` and
+`CREATE INDEX IF NOT EXISTS idx_data`, and Postgres checks ownership before
+"if not exists". Do **not** give the historian a `table_prefix`: it is a
+name prefix (`volttron_data` in `public`), not a schema.
+
+`pg_hba.conf` needs a line for the node's address when the node is not this
+host. Partitions: run `plenum conn maintain` daily (a systemd timer on the
+Plenum host). It makes the days ahead and deletes samples past the retention
+window that are in the analytics store (§9.1); `--keep-days` overrides the
+window, which is otherwise the admin's setting, 90 days.
+
+### 8.2 On the node: VOLTTRON
+
+Python 3.11 or 3.12 (gevent 24.2 has no 3.13 wheels). As the service user
+(`volttron` here; the platform refuses to run as root):
+
+```bash
+sudo useradd -m -s /bin/bash volttron
+sudo -iu volttron
+python3 -m venv ~/venv && . ~/venv/bin/activate && pip install -q --upgrade pip
+pip install --pre volttron volttron-platform-driver volttron-lib-bacnet-driver \
+    volttron-postgresql-historian volttron-lib-tree
+#   volttron-lib-tree: the platform driver imports it but its rc does not declare it
+echo 'export VOLTTRON_HOME=$HOME/.volttron; . $HOME/venv/bin/activate' >> ~/.bashrc
+export VOLTTRON_HOME=$HOME/.volttron
+pgrep -af "bin/volttron -vv"     # an older platform (a reach test, say) on the same host must be stopped first
+volttron -vv -l $VOLTTRON_HOME/volttron.log &
+```
+
+The first start takes about a minute and **needs PyPI access**: the
+platform runs poetry to write `$VOLTTRON_HOME/pyproject.toml` pinning
+every package in the venv — so the **stock** `protocol-proxy-bacnet` must be
+installed at that point (the fork's version is not on PyPI and poetry
+refuses it; the platform then exits with "Could not find a matching version
+of package protocol-proxy-bacnet"). Install the fork *after* 8.3. Behind a
+proxy, export `HTTPS_PROXY` and point `REQUESTS_CA_BUNDLE`/`SSL_CERT_FILE`
+at its CA before starting. `vctl status` says "No installed Agents found"
+once it is up. (A systemd unit for the platform comes after it works by
+hand; the unit sets `VOLTTRON_HOME` and the proxy variables.)
+
+### 8.3 The historian and the platform driver
+
+```bash
+cat > $VOLTTRON_HOME/historian.yml <<'YML'
+connection:
+  type: postgresql
+  params:
+    dbname: plenum
+    host: PLENUM-HOST        # where Plenum's Postgres is, from the node
+    port: 5432               # the cluster's port (5433 in section 1's example)
+    user: volttron
+    password: "…"
+tables_def:
+  table_prefix: ""          # none: search_path puts us in schema volttron
+  data_table: data
+  topics_table: topics
+  meta_table: topics
+YML
+vctl install volttron-postgresql-historian --agent-config $VOLTTRON_HOME/historian.yml \
+     --vip-identity platform.historian --tag historian --start --enable
+vctl install volttron-platform-driver --vip-identity platform.driver --tag driver --start --enable
+vctl status          # historian HEALTH GOOD; the driver shows no health column
+```
+
+`vctl stop`/`restart` of an agent often reports "operation timed out" and
+still works; check `vctl status`. The BACnet proxy is a subprocess the
+driver launches per local interface (`python -m protocol_proxy.proxy …`);
+it **outlives a driver restart**, and two proxies on one port split the
+replies — after `vctl restart` of the driver, `pkill -f "protocol_proxy[.]proxy"`
+(the bracket keeps pkill from matching its own command line; the new driver
+relaunches the proxy).
+
+Now the fork (8.5), on top of the stock package the platform pinned.
+
+```bash
+pip install --force-reinstall --no-deps \
+    "git+https://github.com/plenum-project/plenum-node-bacnet@plenum-2.0.0rc4.post3"
+vctl restart --tag driver
+pkill -f "protocol_proxy[.]proxy"
+```
+
+### 8.4 From Plenum: register the node, devices, learn, bind, export
+
+From 0.18.0 the last step here, the export and `push.sh`, is done by the
+node itself (8.9). It is described because a node with no route to Plenum
+still needs it, and because it is what the node's service does for you.
+
+```bash
+plenum node register node-1 --label "First node" --host NODE-IP/24    # ip/prefix: the proxy's local_interface
+plenum node set node-1 --host NODE-IP/24                               # or fix it later (Settings: double-click the host)
+plenum conn import node-1 /opt/plenum/data/devices.csv --prefix campus/bldg \
+    --router 1010=10.0.0.41                  # one --router NET=IP per MS/TP trunk the file lacks
+# devices.csv: Plenum's list (name,address,group,vendor,model,notes — template at
+# /api/connections/template.csv), an export from your BAS (two common layouts are mapped
+# automatically), or any CSV with --column name=Controller --column address=IP
+plenum conn list node-1                      # devices behind an unknown router show "router?"
+plenum conn set campus/bldg/PLANT_IO --address "bacnet://10.0.0.30/2011?dnet=2019&dadr=7F000001B4C2"
+plenum conn remove campus/bldg/OLD_TEST      # a device and its learned points; bound points stay
+plenum conn learn --node node-1 --unlearned-only --local-address NODE-IP/24
+plenum conn points campus/bldg/VAV_201
+plenum edit create-equipment VAV-201 --class brick:Equipment --location 201 --connection VAV_201 --commit
+plenum edit bind-connection VAV_201 VAV-201 --commit
+plenum conn export-config node-1 /opt/plenum/volttron-config
+```
+
+`export-config` writes, per bound device, `devices/<path>` (the driver
+config: `device_address`, `device_id`, `local_interface`, the tuning
+profile's knobs, and `publish_depth_first_all` + `all_publish_interval` —
+the 2.0 driver publishes `…/multi` by default and the historian captures
+only `…/all`), `registry/<path>.csv`, `bacnet-routes.json` (network →
+router IP for every routed device) and `push.sh`. Copy the directory to the
+node and, as the volttron user with `vctl` on PATH:
+
+```bash
+sh volttron-config/push.sh        # vctl config store … for each device; installs bacnet-routes.json
+vctl restart --tag driver && pkill -f "protocol_proxy[.]proxy"
+vctl config list platform.driver
+```
+
+Back on the Plenum host, `plenum conn list node-1` shows `last sample` advancing
+within two poll intervals, and `select * from sample order by ts desc limit
+5` has rows. `plenum conn learn` needs `pip install 'plenum[bacnet]'` in the
+Plenum venv and UDP 47808 open from both hosts to the devices (unicast; no
+BBMD).
+
+### 8.4a Keeping it running: systemd
+
+Run the platform as a service so it comes back after a restart, and run
+`plenum conn maintain` daily so the sample partitions are made and old ones
+dropped. Two units and a timer, in `/etc/systemd/system/`. These follow the
+install in use; adjust users and paths to yours.
+
+```ini
+# /etc/systemd/system/volttron.service        (on the node)
+[Unit]
+Description=VOLTTRON platform
+After=network-online.target
+
+[Service]
+User=volttron
+Environment=VOLTTRON_HOME=/home/volttron/.volttron
+# Environment=HTTPS_PROXY=...                 if the node reaches PyPI through a proxy
+ExecStart=/home/volttron/venv/bin/volttron -vv -l /home/volttron/.volttron/volttron.log
+ExecStop=/home/volttron/venv/bin/vctl shutdown --platform
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```ini
+# /etc/systemd/system/plenum-maintain.service  (on the Plenum host)
+[Unit]
+Description=Plenum: sample partitions and retention
+
+[Service]
+Type=oneshot
+User=YOURUSER
+EnvironmentFile=/opt/plenum/plenum.env
+ExecStart=/opt/plenum/venv/bin/plenum conn maintain
+```
+
+```ini
+# /etc/systemd/system/plenum-maintain.timer
+[Unit]
+Description=Plenum: daily maintenance
+
+[Timer]
+OnCalendar=*-*-* 02:17:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+Stop the platform you started by hand first (`vctl shutdown --platform`),
+then:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now volttron plenum-maintain.timer
+```
+
+The agents were installed with `--enable`, so they return with the platform.
+Day to day:
+
+```bash
+sudo systemctl status volttron plenum-maintain.timer
+sudo -iu volttron bash -c '. ~/venv/bin/activate; export VOLTTRON_HOME=$HOME/.volttron; vctl status'
+sudo journalctl -u plenum-maintain --since yesterday
+```
+
+A block of several lines does not survive `sudo -iu volttron bash -c '…'`
+(the line ends are lost): put it in a file and run `sudo -iu volttron bash
+/tmp/FILE`.
+
+### 8.5 Devices behind routers (MS/TP)
+
+The stock proxy learns routers only from a *local broadcast*
+(Who-Is-Router-To-Network), which never leaves the node's subnet, and a
+site's routers are often on another one. The plenum-project build of the
+proxy (`plenum-node-bacnet`) adds static routes: at start the proxy reads the
+file named by `BACNET_PROXY_STATIC_ROUTES` (default
+`$VOLTTRON_HOME/bacnet-routes.json`, which `push.sh` installs) and tells
+bacpypes3 that network N is reached through router IP. Install the fork in
+the node's venv (8.3, after the platform's first start), set the variable in
+the platform's environment if the file lives elsewhere, and restart the
+driver after `push.sh` whenever the routes change. Until the fork is
+installed, routed devices are exported but will poll "no response".
+
+**Routed devices timed out until 0.7.6 — it was not the routers.** Through
+0.7.5 every read of a device behind a router timed out, from Plenum (Ping,
+Learn) and from the node. A packet capture on the Plenum host showed the
+router forwarding the request and the device's answer coming back in about
+100 ms; bacpypes3 dropped the reply because only half of its routing cache
+had been filled (decisions 2026-11-09). 0.7.6 fixes Plenum's side; the
+node's proxy needs the fork at `plenum-2.0.0rc4.post2` or later (`post1`
+has the half-filled cache; `contrib/plenum-node-bacnet` is the same
+change as a patch). Install `post3`: see the next paragraph. No BBMD or foreign-device
+registration was needed: a router answers a unicast routed request from
+another subnet. An unanswered unicast Who-Is-Router-To-Network proves
+nothing — its answer is a broadcast on the router's own subnet.
+
+**A device that answers Plenum's ping and polls "no response" — its I-Am
+does not reach the node.** The proxy polls with bacpypes3's `BatchRead`,
+which will not read a device it has no I-Am from: it sends a Who-Is and,
+with none back, reports "no response" for every point *without sending a
+read*. Many MS/TP devices answer a Who-Is by broadcast; their router puts
+that on its own subnet, and a node on another subnet never sees it. Plenum's
+Ping and Learn read the device directly, so they work, and the node's poll
+does not. The signs: `Failed to poll devices/…` in `volttron.log` for the
+device, a capture on the node that shows a Who-Is going out to it and no
+read after, and neighbours on the same router that poll (they answer a
+Who-Is by unicast). It follows the device's make, so it looks like a fault
+of one device type or one network; it is neither, and it is not
+ReadPropertyMultiple or the route table. The fork at
+`plenum-2.0.0rc4.post3` reads the device object directly when no I-Am
+comes and goes on. On the first building with many routed devices 24 of 42
+polled "no response" until `post3`; all 42 sampled within two polls of it.
+
+```bash
+sudo grep "Failed to poll devices/SITE" /home/volttron/.volttron/volttron.log | tail
+```
+
+To check a routed device that does not answer, capture while pinging it
+(the capture needs root):
+
+```bash
+sudo timeout 20 tcpdump -lni any -X "udp and host ROUTER_IP" &
+sleep 2; plenum conn ping SITE/DEVICE --timeout 8; wait
+```
+
+A request out and nothing back: the router or the network between. A short
+reply from the router: it rejected the network number. A full reply and
+still "no answer": Plenum's fault.
+
+**Plenum's own BACnet port.** Learn and Ping are sent by Plenum, not the
+node, from a UDP port the operating system picks — never 47808, which the
+node's BACnet proxy holds when both run on one host. Devices answer the
+port they were asked from. If a firewall between Plenum and the devices
+passes only a fixed source port, name one in `plenum.env`
+(`PLENUM_BACNET_PORT=47809`) and have that port allowed.
+
+### 8.6 Credentials: the master key, logins, node tokens
+
+Logins a device needs (Distech REST, later Jasper) live in Plenum's
+credential store, encrypted before they reach the database (decisions
+2026-11-09). Devices refer to one by name, `secret://plenum/NAME`; the node
+fetches it from Plenum with its own token and holds it in memory only.
+Nothing secret goes in `plenum.env`, VOLTTRON's config store or a device
+config.
+
+**The master key — once per install, as the user the service runs as:**
+
+```bash
+bash
+set -a; . /opt/plenum/plenum.env; set +a
+mkdir -m 700 -p /opt/plenum/keys
+echo 'PLENUM_MASTER_KEY_FILE=/opt/plenum/keys/master.key' >> /opt/plenum/plenum.env
+export PLENUM_MASTER_KEY_FILE=/opt/plenum/keys/master.key
+/opt/plenum/venv/bin/plenum secrets init       # writes the key, mode 600
+/opt/plenum/venv/bin/plenum secrets status     # master key: OK <kid>
+sudo systemctl restart plenum-web
+```
+
+Naming the file in `plenum.env` keeps the service and your shell on the same
+key (the default, `~/.plenum/master.key`, depends on whose home it is).
+**Back the key up now, somewhere other than the database backups.** A
+`pg_dump` holds only ciphertext; without the key no stored secret can be
+read and every login has to be entered again.
+
+Optional, where systemd is 250 or newer: seal the key to the host so a
+copied disk or backup cannot use it (the TPM is used if the VM has one).
+
+```bash
+sudo mkdir -p /etc/plenum
+sudo systemd-creds encrypt --name=plenum-master-key /opt/plenum/keys/master.key /etc/plenum/master-key.cred
+# plenum-web.service, [Service]:  LoadCredentialEncrypted=plenum-master-key:/etc/plenum/master-key.cred
+sudo systemctl daemon-reload && sudo systemctl restart plenum-web
+```
+
+Plenum reads `$CREDENTIALS_DIRECTORY/plenum-master-key` first. Once the
+service works sealed and the plain key is backed up offline, remove it from
+the host (`shred -u`); CLI `secrets` commands then run through the same
+credential: `sudo systemd-run --pipe --wait -p User=YOURUSER -p
+EnvironmentFile=/opt/plenum/plenum.env -p
+LoadCredentialEncrypted=plenum-master-key:/etc/plenum/master-key.cred
+/opt/plenum/venv/bin/plenum secrets status`.
+
+**Logins.** Each kind of data source keeps its own: Data sources › *the
+source* (e.g. Distech REST) › Credentials › *New credential* — an operator
+or an admin — or on the host `plenum secrets set NAME --username USER
+[--source KIND]` (the secret is asked for, never typed on the command line;
+the source is `distech-rest` unless given). A credential attaches only to
+devices of its own kind. A secret can be replaced, never read back.
+Attach it to devices with `plenum conn set DEVICE --credential NAME` (or the
+agent's `set_connection`, which sees names only). `plenum secrets events`
+is the trail: every set, replace, use, fetch and denial.
+
+**The node's token.** Issued on the Plenum host only: there is no HTTP
+route that hands one out. Issuing revokes the node's previous token.
+
+```bash
+/opt/plenum/venv/bin/plenum node token node-1 --out /tmp/node.token
+sudo install -o volttron -g volttron -m 600 /tmp/node.token /home/volttron/.volttron/plenum-node-token
+shred -u /tmp/node.token
+```
+
+On the node, the drivers that need logins use `plenum-node-credentials`
+(`node/credentials` in this repository; its wheel is on the same release
+page as Plenum's, with the same version number). Install it in the node's
+venv after the platform's first start, like the proxy fork:
+`pip install plenum_node_credentials-<version>-py3-none-any.whl`.
+Give the platform's unit Plenum's address and CA:
+
+```ini
+# volttron.service, [Service]
+Environment=PLENUM_URL=https://plenum.example.org
+Environment=PLENUM_CA_FILE=/etc/plenum/plenum-ca.crt
+```
+
+With Caddy's `tls internal`, the CA is Caddy's root,
+`/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt` — copy it
+to the node as `plenum-ca.crt`. The client trusts only that CA; it never
+turns verification off. The token can also be sealed: `LoadCredentialEncrypted=plenum-node-token:…`
+in the unit instead of the file. Settings › Nodes shows each node's token
+(prefix, last used) and revokes it.
+
+**Rotating the master key:** `plenum secrets rotate-key`. Every data key is
+re-wrapped in one transaction (the secrets themselves are not touched); the
+new key replaces the file and the old one is kept as
+`master.key.<kid>.retired`. Back up the new key, then delete the retired one
+(it decrypts only old backups). With a sealed key, give `--out PATH`, seal
+the new file and restart.
+
+Nodes and their tokens are an admin's (§5a); credentials are an operator's. The MCP
+server over HTTP is the web app's `/mcp`, signed in by an access token (§6).
+
+### 8.7 Distech ECLYPSE controllers (REST API v1 or v2)
+
+Distech controllers are read over their REST API by `plenum-node-distech`
+([`node/distech`](../node/distech/README.md) in this repository; its wheel is
+on the same release page as Plenum's, with the same version number), which
+detects per controller whether it serves REST API v1 or v2. The
+same client does Plenum's Learn, so Plenum learns a controller the way the
+node will poll it.
+
+**On the Plenum host** (Learn), in Plenum's venv — the client needs only
+`requests`, so the driver goes in without its platform dependencies:
+
+```bash
+/opt/plenum/venv/bin/pip install requests
+/opt/plenum/venv/bin/pip install --no-deps plenum_node_distech-<version>-py3-none-any.whl
+sudo systemctl restart plenum-web
+```
+
+**In Plenum:**
+
+1. Data sources › Distech REST › Credentials › *New credential*: one per
+   login. Don't assume one per building — controllers in one building can use different
+   logins.
+2. Data sources › Distech REST › *Add device*: the name, the controller's
+   address (`https://IP`), its credential, the node, a tuning profile. Many
+   at once: drop a list into the agent; it asks which credential each group
+   uses.
+3. Select the controller › *Ping selected* — its status goes from unknown
+   to ok (hover: which REST API answered, login accepted) or fail (why). Then double-click it ›
+   *Learn* — Plenum decrypts the login for that one request (recorded in
+   Credentials › Activity), detects
+   v1/v2 and records every point object. Bind points as for BACnet.
+4. Settings › Nodes › *Export VOLTTRON config*. The device config carries
+   `credential: secret://plenum/<name>` — a reference, never the secret.
+
+**On the node**, as the `volttron` user, after the platform's first start
+(the same rule as the proxy fork in 8.3 — poetry pins what PyPI has):
+
+```bash
+pip install plenum_node_credentials-<version>-py3-none-any.whl
+pip install --no-deps plenum_node_distech-<version>-py3-none-any.whl
+```
+
+The node needs its token, `PLENUM_URL` and `PLENUM_CA_FILE` (8.6). Then
+`sh volttron-config/push.sh` and `vctl restart --tag driver`. Each poll
+reads every bound point in requests of up to 100 references. Status flags
+are read with the values and published as `<point>.statusFlags` only while
+one is set; `sample` turns them into `in_alarm`, `fault`, `overridden`,
+`out_of_service` (false when none was published for a Distech point, null
+for kinds that do not report them). When a controller refuses the login
+(the password was replaced in Plenum), the driver fetches it again once.
+
+**Not yet seen on a live v2 controller** (v1 is): binary and multi-state
+values and status flags in a v2 bulk read. Check them on the first v2
+controller polled — compare a few values with the controller's own page.
+
+### 8.8 Modbus devices
+
+Modbus has no learn: a device's points are built in Plenum and each is read
+from the device as it is built (decisions 2026-11-09). Plenum reads the
+device itself for that, so the Plenum host needs the Modbus library and a
+route to the device (TCP 502, or the port its gateway listens on):
+
+```bash
+/opt/plenum/venv/bin/pip install modbus-tk
+sudo systemctl restart plenum-web
+```
+
+**In Plenum:**
+
+1. Data sources › Modbus › *Add device*: the name, the host (the device's
+   IP, or its gateway's), the port and the unit id of the device.
+2. Select it › *Ping selected*: status ok means something answered Modbus
+   at that host and unit id.
+3. With it selected › *Points* › *Add point*: name, address, data type. The
+   address is typed as the register list writes it — 43060 is holding
+   register 3059 on the wire, and Plenum says so beside the field (or choose
+   "wire (from 0)"). The value under *reads now* is the device's, read again
+   on every change. Below it the same registers are shown every common way,
+   and one register lower — if the value is wrong, pick the row that is
+   right.
+4. Built points wait on the device, unpolled. Bind them in the Tree as for
+   any other device; bound points are polled after the next export (below).
+5. More devices of the model: in the first one's Points, *Save as
+   template…*; then *Apply template…* in another device's Points, or Data
+   sources › Modbus › Templates to apply it to several. Applying copies the
+   points; read each device afterwards.
+
+**With the agent.** Drop the maker's register list (.xlsx or .csv) into the
+agent and say which quantities you want on which device ("total kW and
+voltage A-B on MTR-1"). It finds those rows, reads the device with each,
+shows the values and builds the points on your go. For a spreadsheet the
+Plenum host needs one more library: `/opt/plenum/venv/bin/pip install
+openpyxl`.
+
+**Polling (0.7.5).** Bound Modbus points are exported to the node like any
+other device's. The node needs VOLTTRON's Modbus driver, once, as the
+volttron user in its venv (it adds the driver, `protocol-proxy-modbus` and
+`pymodbus`, and changes no package already there — `pip install --pre
+--dry-run …` shows that first):
+
+```bash
+pip install --pre volttron-lib-modbus-driver
+vctl restart --tag driver
+```
+
+Then `plenum conn export-config` and `push.sh` as in §8.4. A Modbus
+device's config is `driver_type: modbus` with `device_address`, `port` and
+`unit_id`; its registry has one row per bound point — table, wire address,
+data type, word order. The node needs a route to the device or its gateway
+(TCP 502 or the gateway's port), as the Plenum host does.
+
+This is VOLTTRON's `modbus` driver, not `modbus_tk`: the Modbus-TK driver
+has no release for the 2.0 driver framework. Two things follow.
+
+- **Scale is applied by Plenum, not the driver.** The driver publishes the
+  value as it decodes it (its `transform` setting is not implemented), so
+  `volttron.data` holds the device's own number and the `sample` view
+  multiplies by the point's scale. Query `sample`, not `volttron.data`.
+  Changing a point's scale re-reads its whole history at the new scale.
+- **Check the first poll of each device** against *reads now* in its
+  Points panel. Plenum's live read and the node's poll are different
+  libraries; the tests hold their decodings equal, and the first poll is
+  the check on a real device.
+
+### 8.9 The node keeps its own configs current (`plenum-node-sync`)
+
+From 0.18.0 the export, the copy and `push.sh` of 8.4 are not needed day to
+day. A small service on the node asks Plenum for the node's device configs
+every half minute, with the node's token (8.6), stores what changed with
+`vctl`, deletes what Plenum withdrew, and reports back. Bind a point in
+Plenum and the node has it within two minutes; its first sample is in the
+historian a minute or two after that (see below). Plenum never connects to
+the node: the node needs HTTPS to Plenum, which it already has for its
+logins.
+
+From 0.24.0 the same service also tells Plenum, once a minute, how the
+node's own machine is (processor, memory, disks) and which version of
+Plenum's packages it runs, for the Diagnostics page (10). It needs nothing
+set up, and a Plenum older than 0.24.0 is simply not told.
+
+`plenum-node-sync` is part of `plenum-node-credentials` (8.6), so the node
+has it once that wheel is at 0.18.0. It runs as the user VOLTTRON runs as,
+with VOLTTRON's venv on its PATH so that it finds `vctl`.
+
+**Look before it changes anything.** On its first run the service treats
+every device config already in the platform driver's store as Plenum's: one
+Plenum no longer wants is deleted. `--dry-run` lists what a run would store
+and delete, and changes nothing:
+
+```bash
+cat > /tmp/sync-dry-run.sh <<'SH'
+. ~/venv/bin/activate
+export VOLTTRON_HOME=$HOME/.volttron
+export PLENUM_URL=https://plenum.example.org
+export PLENUM_CA_FILE=/etc/plenum/plenum-ca.crt
+plenum-node-sync --dry-run
+SH
+sudo -iu volttron bash /tmp/sync-dry-run.sh
+```
+
+**The service**, in `/etc/systemd/system/` on the node:
+
+```ini
+# /etc/systemd/system/plenum-node-sync.service
+[Unit]
+Description=Plenum: keep this node's driver configs current
+After=volttron.service network-online.target
+Wants=volttron.service
+
+[Service]
+User=volttron
+Environment=VOLTTRON_HOME=/home/volttron/.volttron
+WorkingDirectory=/home/volttron/.volttron
+Environment=PATH=/home/volttron/venv/bin:/usr/bin:/bin
+Environment=PLENUM_URL=https://plenum.example.org
+Environment=PLENUM_CA_FILE=/etc/plenum/plenum-ca.crt
+ExecStart=/home/volttron/venv/bin/plenum-node-sync
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now plenum-node-sync
+sudo journalctl -u plenum-node-sync -n 20     # "stored N, deleted M (revision ...)"
+```
+
+Settings › Nodes shows the result under **device configs**: *current*,
+*applying…* (the node has asked and not finished), *failed* (hover for the
+node's error) or *not syncing* (the node has never asked: the service is
+not running, or cannot reach Plenum). Home lists a node that failed, or
+that stopped asking, under what needs attention.
+
+- **`vctl` writes a log file in the directory it is started from.** The
+  service starts it in `VOLTTRON_HOME`; started anywhere it cannot write
+  (a unit's default is `/`), every `vctl` call fails with a
+  `PermissionError` on that log file.
+- **The first apply of a large building takes minutes.** Each device is two
+  `vctl` calls. A few hundred devices is some minutes; after that only what
+  changed is stored.
+- **The driver is stopped while device configs are stored**
+  (`PLENUM_SYNC_RESTART=changes`, the default). The registry of a device
+  the node does not hold yet is stored first, while the driver runs; then
+  the driver is stopped, the device configs go in, and it is started again.
+  The driver is down for about 0.85 s per device stored, plus a few
+  seconds for the stop and the start (measured on a node storing 46
+  devices, 12/3: about 40 s). The driver is started again whatever
+  happened.
+- **What a stop costs, and when the driver is stopped.** The driver
+  publishes each device's values on the minute and, after a start,
+  publishes nothing until the second minute boundary: it polls from the
+  next boundary and publishes one interval later. So a stop and a start
+  inside one minute cost one 1-minute sample, and every boundary the
+  driver is down across costs one more: the 46 devices above were stopped
+  at :4x, started at :23 of the next minute, and missed two. From 0.18.10
+  the sync waits, under a minute, and stops the driver at :03, just after
+  the minute's publish, when that saves a boundary; about sixty devices
+  then fit in the one minute. A node with nothing to poll yet is not made
+  to wait. `PLENUM_SYNC_STOP_AT` is the second (3), or `off`. This is for
+  poll intervals of whole minutes.
+- **Never store device configs into a running driver in bulk.**
+  `volttron-platform-driver` 2.0.0rc9 builds a whole new poll schedule for
+  each device it is given while running and keeps the old ones: after the
+  k-th device every device is polled k times a minute. Forty devices stored
+  that way on 12/3 stopped a node's sampling for three minutes (the driver
+  ran out of sockets: `filedescriptor out of range in select()`,
+  `Connection pool is full`, and `Config update to agent platform.driver
+  timed out` in `volttron.log`). A restart clears it. This is what the
+  modes `routes` (restart only when the BACnet routes changed) and `never`
+  do, and what `vctl config store` by hand does: use them for a device or
+  two, and restart the driver after.
+- **`PLENUM_SYNC_INTERVAL`** is the seconds between asks (30; 5 at least).
+- **A node that cannot reach Plenum keeps polling what it has.** Nothing is
+  deleted because Plenum did not answer, or because its token was revoked.
+- **`plenum conn export-config` still works**, for a node with no route to
+  Plenum. Use one or the other on a node, not both: a device stored by hand
+  is one the service does not know it stored.
+
+## 9. Publishing: the analytics store
+
+The model is published to ClickHouse by a person, from the *Publish* page
+(`publish.md` has the design). Plenum makes and changes its own tables; the
+store's administrator does three things once.
+
+**If you have no ClickHouse yet.** Plenum needs very little of it: one
+server, reachable from the Plenum host on its HTTP port, with a database of
+the default kind. Install it from ClickHouse's own instructions
+(`https://clickhouse.com/docs/install`); a single node is enough, and it
+does not have to be on the Plenum host. Give its `default` account a
+password, or make an admin account, before it is reachable from another
+machine. The model is small (thousands of rows per building). Point data is
+not: a building of 4,000 points sampled every minute is about 5.6 million
+rows a day, kept for good, so size the server for the buildings you will
+stream (§9.1).
+
+**On the store, as an account that may create accounts** (`<password>` is a
+new one for Plenum; `<plenum-host>` is where Plenum runs; `<reader>` is
+whatever reads the store today):
+
+```sql
+CREATE DATABASE IF NOT EXISTS plenum;
+CREATE USER IF NOT EXISTS plenum IDENTIFIED WITH sha256_password BY '<password>'
+    HOST IP '<plenum-host>';
+GRANT ALL ON plenum.* TO plenum;
+GRANT SELECT ON plenum.* TO <reader>;
+```
+
+The database must use ClickHouse's default (Atomic) engine: a table is
+replaced by swapping a new one in, which that engine does in one step.
+Plenum's account needs nothing outside its database.
+
+**In Plenum**, as an admin: *Settings › Analytics store* — host, port (the
+HTTP port: 8123, or 8443 with *Connect over https*), database, account,
+password — then *Test connection*. The password goes to the credential store
+(§8.6: the master key must exist) and is never shown again. From the shell:
+
+```bash
+set -a; . /opt/plenum/plenum.env; set +a
+/opt/plenum/venv/bin/plenum publish store --host <store-host> --username plenum
+/opt/plenum/venv/bin/plenum publish test
+```
+
+**Publishing.** A building's spatial area first; its own record goes with
+it. `publish buildings` sends every building's record at once. Each is a dry
+run until it is confirmed:
+
+```bash
+/opt/plenum/venv/bin/plenum publish status
+/opt/plenum/venv/bin/plenum publish buildings --commit
+/opt/plenum/venv/bin/plenum publish spatial "Building 1" --commit
+/opt/plenum/venv/bin/plenum publish mechanical "Building 1" --commit
+/opt/plenum/venv/bin/plenum publish utilities "Building 1" --commit
+/opt/plenum/venv/bin/plenum publish wiki "Building 1" --commit
+/opt/plenum/venv/bin/plenum publish changed --commit          # every published area that has changed
+```
+
+A building's mechanical area (equipment, HVAC zones, loops and systems, and
+`serves`, every chain of what feeds what already walked) is published after
+its spatial area. So is its utilities area: every meter that is in the
+building or measures it or anything in it, what each measures, and how the
+building's total for each utility is formed. Mechanical and utilities do not
+wait for each other. Equipment or a meter that is in no building is in no
+publish; `publish status` and the page name it. A building's wiki page is
+its own area and waits for nothing.
+
+What was published is also kept in Plenum's own database, and every publish
+reloads the store's tables from it. So a store that was emptied, restored
+from an old backup or moved is put right by publishing anything again, and
+nothing needs to be rebuilt by hand. If the store does not answer, nothing
+is published and Plenum's side is unchanged.
+
+There is no MCP or agent tool for publishing: a person publishes. An
+assistant can read the state (`publish_status`) and say what has changed
+since the last publish.
+
+### 9.1 Point data: a building's samples (0.19.0)
+
+The model is published by a person each time. A building's samples are
+started once, by a person, and then sent every few minutes by a timer
+(`publish.md`, Point data). On the *Publish* page it is the last column,
+**Point data**: *Start streaming…* and *Stop streaming…*. From the shell:
+
+```bash
+/opt/plenum/venv/bin/plenum publish start "Building 1"            # dry run: what would be published
+/opt/plenum/venv/bin/plenum publish start "Building 1" --commit
+/opt/plenum/venv/bin/plenum publish points "Building 1" --commit  # a change to its points, later
+/opt/plenum/venv/bin/plenum publish stop "Building 1" --commit
+```
+
+Starting needs the building's mechanical area published. It publishes the
+building's bound points to `point` and turns the building on; it sends no
+samples itself. **The timer does**, so install it before you start a
+building, or nothing will flow:
+
+```ini
+# /etc/systemd/system/plenum-stream.service   (on the Plenum host)
+[Unit]
+Description=Plenum: send point data to the analytics store
+
+[Service]
+Type=oneshot
+User=YOURUSER
+EnvironmentFile=/opt/plenum/plenum.env
+ExecStart=/opt/plenum/venv/bin/plenum publish stream
+```
+
+```ini
+# /etc/systemd/system/plenum-stream.timer
+[Unit]
+Description=Plenum: point data, every five minutes
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=10s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now plenum-stream.timer
+sudo journalctl -u plenum-stream --since "1 hour ago"
+```
+
+`User` and `EnvironmentFile` are the ones `plenum-maintain.service` uses
+(§8.4a): the run reads the store's password from the credential store, so it
+needs the master key as the web app does. One run works for about four
+minutes (`--seconds` changes it) and exits; systemd never starts a second
+while one is running, and a run started by hand beside it does nothing.
+
+What to expect:
+
+- **The first runs after a start send what Postgres already holds**, oldest
+  first, about 200,000 samples a batch. A building with a month of
+  one-minute samples takes several runs. The page shows the newest sample
+  in the store moving forward.
+- **A run that sends nothing says why.** `plenum publish stream` prints each
+  building, and the page shows *not sending* with the store's error.
+  Nothing is lost: the samples are in Postgres and the next run sends them.
+- **A point bound or changed after the start waits.** The page reads
+  *streaming · changed*; *Publish…* in that column (or `plenum publish
+  points`) sends it.
+- **Checking it**, on the store:
+
+  ```sql
+  SELECT count(), min(ts), max(ts) FROM plenum.point_data;
+  SELECT p.point_name, count() FROM plenum.point_data d
+  JOIN plenum.point p USING (point_id) GROUP BY 1 ORDER BY 2 LIMIT 20;
+  ```
+
+**Sampling rules (0.19.1, defaults in 0.19.2).** Plenum ships with a
+default for each kind of value: analog points every sample, binary and
+multi-state points on change and at least every hour. To keep a group of
+points another way, ask the agent ("keep energy sensors every 15 minutes",
+"keep binary points every sample"), or in a shell:
+
+```bash
+/opt/plenum/venv/bin/plenum sampling list
+/opt/plenum/venv/bin/plenum sampling set "Energy Sensor" --every 15            # dry run: how many points, where
+/opt/plenum/venv/bin/plenum sampling set "Energy Sensor" --every 15 --commit
+/opt/plenum/venv/bin/plenum sampling set "binary points" --commit              # every sample, as before 0.19.2
+/opt/plenum/venv/bin/plenum sampling remove "Energy Sensor" --commit
+```
+
+A group is a kind of value (`number`, `bool`, `enum`, `string`; "analog
+points", "binary points" and "multi-state points" are taken too), `all`
+(any point without a rule for its kind) or a Brick point class, which covers every class under
+it; the most specific rule decides for a point. Setting a rule sends
+nothing: the buildings it touches read *streaming · changed* on the Publish
+page, and it applies from the publish of their point data. *Settings ›
+Sampling rules* lists what is in force. A rule changes what the store
+keeps, never how often a device is read (`publish.md`, What is kept).
+
+**Data quality (0.20.0).** The same timer run puts the samples it just
+sent through the checks (`data-quality.md`): `plenum publish stream` sends,
+then checks for about a minute (`--quality-seconds`; `--no-quality` sends
+only). Nothing more to install. The first time a building is met, Plenum
+looks back 30 days (`quality.look_back_days` in `setting`, read when the
+building is first checked), a day at a time, so the first look takes a few
+runs: the run's output says "more to check, the next run goes on" until it
+has caught up. Nothing in the store is changed. From the shell:
+
+```bash
+/opt/plenum/venv/bin/plenum quality list "Building 1"             # findings, by device, the last 7 days
+/opt/plenum/venv/bin/plenum quality health "Building 1"           # each device's delivery and data
+/opt/plenum/venv/bin/plenum quality check "Building 1" 2026-03-01 2026-04-01           # dry run
+/opt/plenum/venv/bin/plenum quality check "Building 1" 2026-03-01 2026-04-01 --commit  # an older range, asked for
+```
+
+Deciding what happens to a finding, and the sensitivity rules (0.20.3). Each
+is a dry run until `--commit`:
+
+```bash
+/opt/plenum/venv/bin/plenum quality list "Building 1" --ids                  # with each finding's id
+/opt/plenum/venv/bin/plenum quality decide source <id> --note "work order 1182" --commit
+/opt/plenum/venv/bin/plenum quality decide dismiss <id> --again --commit     # and not raised again for the point
+/opt/plenum/venv/bin/plenum quality decide open <id> --commit                # take a decision back
+/opt/plenum/venv/bin/plenum quality list "Building 1" --outcome all          # decided ones too
+/opt/plenum/venv/bin/plenum quality rules                                    # the rules in force, and the defaults
+/opt/plenum/venv/bin/plenum quality rule range "Hot Water Supply Temperature Sensor" --high 250 --unit °F --commit
+/opt/plenum/venv/bin/plenum quality rule flatline <point id> --off --commit
+/opt/plenum/venv/bin/plenum quality rule range "Hot Water Supply Temperature Sensor" --unit °F --remove --commit
+```
+
+`exclude` is recorded in Plenum and marks nothing in the store until the
+release that writes fills.
+
+Measured on a test host (not on a building): a 25-hour window of 4,000
+points at one minute (5.8 million samples) goes through all five checks in
+about 2.5 s. The checks are queries the store runs; Plenum holds only what
+they find. A failed run is on the *Data quality* page and in the timer's
+journal, and the next run goes on from where the last one finished.
+
+**What one node and its disks carry.** Measured on the first building
+streamed (3,900 points on 430 devices, every point read each minute, node
+and Plenum on one 4-core, 16 GB host):
+
+| | Measured | So |
+|---|---|---|
+| Samples | 5.6 million a day | |
+| Driver | 3% of one core, 320 MB | compute is not the limit at one building |
+| Completeness | every point 60 of 60 samples in an hour | the test to rerun when a building is added to a node |
+| Postgres | 99 bytes a sample, 560 MB a day | about 50 GB a building for the 90-day window |
+| Store | 8.4 bytes a sample, 47 MB a day | about 17 GB a building a year, kept for good |
+| Driver restart | 0.85 s a device (§8.9) | about 6 minutes without samples at 430 devices |
+
+How long one poll cycle takes was not measured, so this does not say how
+many points a node can read. Add a building to a node, then run the
+completeness count below; a point short of its 60 is the node, or the
+network, not keeping up. The restart cost grows with every device on the
+node and is the first reason to give a large building its own node.
+
+```sql
+-- on the Plenum database: how many points got how many samples in the last full hour
+with w as (select date_trunc('minute', now() at time zone 'utc') - interval '1 minute' as t)
+select n as samples_in_hour, count(*) as points from (
+  select p.id, count(d.ts) as n
+  from plenum.point p
+  join volttron.topics t on t.topic_name = p.topic
+  left join volttron.data d on d.topic_id = t.topic_id
+       and d.ts >= (select t from w) - interval '60 minutes' and d.ts < (select t from w)
+  group by p.id) x
+group by n order by n desc;
+```
+
+**What Postgres keeps.** `plenum conn maintain` (the daily timer, §8.4a)
+now deletes only samples that are in the store: those older than *Settings ›
+Analytics store › Keep samples in Plenum (days)*, 90 unless changed. A
+sample that was never sent is kept however old it is, so **the Postgres disk
+grows for every building that samples and is not streaming**. Before 0.19.0
+the timer dropped every day older than 30; if you rely on that, pass
+`--keep-days 30` in the unit, which sets the window but not the rule. Where
+no analytics store is set up, days are still dropped by age alone.
+
+`point_data` is made by Plenum the first time a building is started. It
+needs a ClickHouse that has the `non_replicated_deduplication_window` table
+setting; a server without it refuses the start and
+says so.
+
+## 10. Diagnostics: is the install keeping up
+
+Nothing to set up. From 0.24.0 `plenum-web` takes the install's own figures
+once a minute and keeps them in Postgres; **Diagnostics**, last in an
+admin's menu, shows them ([`diagnostics.md`](diagnostics.md), and the Help
+button on the page). What it covers and from where:
+
+| Machine | Needs |
+|---|---|
+| The Plenum host | Nothing |
+| Postgres | Nothing: Plenum's own database role reads what is shown |
+| Each node | `plenum_node_credentials` 0.24.0 or later and `plenum-node-sync` running (8.9) |
+| The analytics store's host | The store set up in Settings (9), and Plenum's store account allowed to read three of the store's system tables: the grant below |
+
+**The store's grant.** Many ClickHouse servers show an account nothing of
+the `system` database until it is granted (`select_from_system_db_requires_grant`).
+On such a server the page's two store sections stay empty and, from 0.24.1,
+say what the store answered. On the store, as an account that may grant
+(`plenum` is Plenum's store account, as made in 9):
+
+```sql
+GRANT SELECT ON system.asynchronous_metrics, SELECT ON system.disks, SELECT ON system.parts TO plenum
+```
+
+From a shell on a machine that reaches the store, that is one command; it
+asks for the granting account's password and prints nothing when it works:
+
+```bash
+clickhouse-client --host STORE_HOST --user ADMIN_ACCOUNT --password --query "GRANT SELECT ON system.asynchronous_metrics, SELECT ON system.disks, SELECT ON system.parts TO plenum"
+```
+
+ClickHouse wants `SELECT ON` once for each table. Nothing is restarted:
+Plenum asks again within a minute. The three tables hold the machine's
+processor, memory and disks and the sizes of tables; none holds a
+building's samples.
+
+From a shell, as the user Plenum runs as:
+
+```bash
+set -a; . /opt/plenum/plenum.env; set +a
+/opt/plenum/venv/bin/plenum diagnostics            # the figures and the warnings; exits 1 on a warning
+/opt/plenum/venv/bin/plenum diagnostics --json     # the whole answer, for a script
+/opt/plenum/venv/bin/plenum diagnostics line disk 85        # move a warning line
+/opt/plenum/venv/bin/plenum diagnostics line disk default   # and put it back
+```
+
+An existing monitoring tool can watch Plenum by running the first line on
+a schedule and alerting on its exit code.
+
+**Alerts (0.25.0, `alerts.md`).** Plenum itself sends a warning that has
+stood for five minutes, and its end, to a webhook, by email, or both. An
+admin sets where on the Diagnostics page, under **Alerts** at the foot,
+and clicks **Send a test**. Nothing is sent until that is done. The same
+can be set in `plenum.env`, where it wins over the page:
+
+```bash
+PLENUM_ALERT_WEBHOOK_URL=https://…           # Plenum posts JSON here
+PLENUM_ALERT_EMAIL_TO=ops@example.org,me@example.org
+PLENUM_SMTP_HOST=smtp.example.org
+PLENUM_SMTP_PORT=587
+PLENUM_SMTP_SECURITY=starttls                # or ssl, or none
+PLENUM_SMTP_USER=…
+PLENUM_SMTP_PASSWORD=…
+PLENUM_SMTP_FROM=plenum@example.org
+PLENUM_PUBLIC_URL=https://PLENUM-HOST        # the link in each alert
+```
+
+```bash
+/opt/plenum/venv/bin/plenum diagnostics alerts          # where alerts go, and the last ones
+/opt/plenum/venv/bin/plenum diagnostics alerts --test   # send a test to each place
+```
+
+The Plenum host must be able to reach the webhook's address and the mail
+server; on a closed network that is a firewall rule to ask for. Set from
+the page, the values go to the secrets file of the user that runs
+`plenum-web` (`~/.plenum/secrets.env`), so `--test` from a shell finds
+them only when run as that user. Plenum cannot send when it is itself
+down: watch `https://PLENUM-HOST/api/ping` from outside for that.
+
+- **"No figures have been taken in the last five minutes"**: `plenum-web`
+  was just started (wait a minute), or `PLENUM_DIAGNOSTICS=off` is in
+  `plenum.env`, or `plenum migrate` has not been run for 0.24.0
+  (`journalctl -u plenum-web` is quiet about it by design: a missed minute
+  is a gap on a chart, not an error). `plenum diagnostics collect` takes a
+  minute's figures by hand and says what went wrong.
+- **A node "has not reported"**: its packages are older than 0.24.0, or
+  `plenum-node-sync` is not running on it. `journalctl -u plenum-node-sync`
+  says "could not report this machine to Plenum" with the reason, once.
+- **What is kept**: a figure a minute for 30 days, each job's runs for 90
+  days, route times for 30 days, and one row a week per figure for good.
+  All of it is a few megabytes. To stop collecting, add
+  `PLENUM_DIAGNOSTICS=off` to `plenum.env` and restart `plenum-web`; the
+  page then shows what was kept before.
+
+## 11. Backup and restore
+
+Everything built in Plenum is in its Postgres database. `plenum backup`
+writes it to one file, checks the file, and records the run for
+Diagnostics; `plenum restore` puts a file back ([`backup.md`](backup.md)
+has what is and is not in the file, and the limits).
+
+**A backup, by hand:**
+
+```bash
+set -a; . /opt/plenum/plenum.env; set +a
+/opt/plenum/venv/bin/plenum backup --to /opt/plenum/backups
+```
+
+It prints the file it wrote. The folder is made if it is not there. Put it
+on another disk than the database's if you can, and copy it off the host.
+
+**Every night.** Name the folder once in `plenum.env`:
+
+```bash
+# add this line to /opt/plenum/plenum.env
+PLENUM_BACKUP_DIR=/opt/plenum/backups
+```
+
+```ini
+# /etc/systemd/system/plenum-backup.service
+[Unit]
+Description=Plenum: back the database up
+
+[Service]
+Type=oneshot
+User=YOURUSER
+EnvironmentFile=/opt/plenum/plenum.env
+ExecStart=/opt/plenum/venv/bin/plenum backup --keep 14
+```
+
+```ini
+# /etc/systemd/system/plenum-backup.timer
+[Unit]
+Description=Plenum: nightly backup
+
+[Timer]
+OnCalendar=*-*-* 01:23:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now plenum-backup.timer
+sudo systemctl start plenum-backup.service     # one now, to see it work
+```
+
+`--keep 14` keeps the newest fourteen files in the folder and deletes
+older ones. Diagnostics, under **Jobs**, then shows **Backup**: when it
+last ran, how long it took, the file and its size. A backup that fails,
+or stops coming, is a warning there, on Home, and in an alert if Alerts
+is set up (10).
+
+**Keep three more things, somewhere other than the backups:** the master
+key (8.6), `plenum.env`, and the secrets file (`~/.plenum/secrets.env` of
+the user that runs `plenum-web`, or `PLENUM_SECRETS_FILE`). The backup
+holds none of them on purpose. The analytics store has its own backup
+tools; its point data is not in Plenum's backup.
+
+**Restore, on the same host.** Stop what uses the database, look, then
+restore:
+
+```bash
+sudo systemctl stop plenum-web plenum-stream.timer plenum-maintain.timer plenum-backup.timer
+# on each node: sudo systemctl stop volttron
+set -a; . /opt/plenum/plenum.env; set +a
+/opt/plenum/venv/bin/plenum restore /opt/plenum/backups/plenum-20270101-012300Z.dump
+/opt/plenum/venv/bin/plenum restore /opt/plenum/backups/plenum-20270101-012300Z.dump --replace --commit
+/opt/plenum/venv/bin/plenum migrate
+sudo systemctl start plenum-web plenum-stream.timer plenum-maintain.timer plenum-backup.timer
+# on each node: sudo systemctl start volttron
+```
+
+The first `restore` changes nothing: it says when the file was taken and
+what the database holds now. `--replace --commit` puts the file in the
+database's place. If it cannot finish, the database is left as it was and
+the command says so. Then publish each building once (9).
+
+**Restore, on a new host.** Do sections 1 to 3 (Postgres, the role and an
+empty database, the package, `plenum.env`), put the master key and the
+secrets file back where they were, and then, instead of `plenum migrate`
+in section 4:
+
+```bash
+set -a; . /opt/plenum/plenum.env; set +a
+/opt/plenum/venv/bin/plenum restore /path/to/plenum-20270101-012300Z.dump --commit
+/opt/plenum/venv/bin/plenum migrate
+/opt/plenum/venv/bin/plenum secrets status      # master key: OK
+```
+
+If a node writes to this database with its own Postgres role (8), make
+that role before restoring, or the restore stops and names it.
+
+**Before an upgrade,** take one: `plenum backup` is the `pg_dump` the
+Upgrading section asks for.
+
+## Upgrading
+
+```bash
+/opt/plenum/venv/bin/pip install /path/to/new.whl
+set -a; . /opt/plenum/plenum.env; set +a; /opt/plenum/venv/bin/plenum migrate
+sudo systemctl restart plenum-web
+```
+
+Then reload the page in the browser. An assistant connected over MCP has to
+reconnect to see new or changed tools.
+
+Migrations are forward-only and additive; take a backup first anyway
+(`plenum backup`, section 11).
+`plenum migrate` is safe to run when a release has no migration. You can
+upgrade across several releases at once: do every "also do" between your
+version and the new one, oldest first.
+
+A fresh install needs none of this table.
+
+| Release | Migration | Also do, and what changes for people |
+|---|---|---|
+| 0.5.5 | 0016 | Credential store. Run `plenum secrets init` once (§8.6). |
+| 0.5.6 | 0017 | Sign-in. After `plenum migrate`, make the first admin (§5a) **before** restarting, or no one can sign in. |
+| 0.6.0 | 0018 | Distech REST. For Learn, install the driver's client in Plenum's venv (§8.7). |
+| 0.6.1 | 0019 | A removed equipment's points go with it; orphans left by 0.6.0 are deleted. |
+| 0.6.2 | 0020 | Device status. Credentials now belong to a data source: existing ones become Distech REST, under Data sources › Distech REST › Credentials. |
+| 0.7.0 | none | Modbus. Install `modbus-tk` in Plenum's venv (§8.8). |
+| 0.7.3 | 0021 | The units list. Stored units are mapped to it; a spelling it does not know shows as *unmapped* on that device's points. Click it once to say which unit it is (`plenum units --unmapped` lists them). |
+| 0.7.4 | 0022 | Modbus templates and the agent's Modbus tools. Install `openpyxl` in Plenum's venv for register lists that are spreadsheets (§8.8). |
+| 0.7.5 | 0023 | Bound Modbus points are exported to the node. Install `volttron-lib-modbus-driver` on the node, then export and push (§8.8). |
+| 0.7.6 | none | Devices behind routers answer Ping and Learn. For the node to poll them its BACnet proxy needs the static-routes build at `post2` (§8.5), then `vctl restart --tag driver` and `pkill -f "protocol_proxy[.]proxy"`. |
+| 0.8.0 | 0024 | Mechanical. Load Brick's published release so the plant classes can be picked (§4: `plenum brick-load --file Brick.ttl`). Equipment made earlier by dropping a controller on a room shows as top-level equipment. |
+| 0.8.1 | 0025 | Loops and systems; a space can feed equipment. Needs the published Brick release loaded for 0.8.0. |
+| 0.8.2 | none | Screens and help only. |
+| 0.8.3 | none | Every new equipment asks for a building; equipment leaves the Spatial tree. Equipment made earlier without a location keeps none until it is set. |
+| 0.8.4 | 0026 | Points on equipment and spaces, under Brick names. Names an owner adds survive later `plenum brick-load` runs. |
+| 0.8.5 | 0027 | Where an equipment's point physically is. Adding a point on a space moves from Spatial to Mechanical. |
+| 0.8.6 | 0028 | Points listed in the Mechanical tree; a point's name, qualifier and unit can be changed. A unit set on a point survives later learns. |
+| 0.9.0 | none | The line diagram in Mechanical. |
+| 0.9.1 | none | Coloured diagram lines; the name shown is Plenum GDF. The command and the wheel are still `plenum`. |
+| 0.9.2 | none | The diagram all in grey, or one loop in its colour. |
+| 0.10.0 | 0029 | The diagram is editable: links are drawn on it and a moved box stays put. |
+| 0.11.0 | 0030 | Utilities. Meters no longer show in Mechanical. |
+| 0.11.1 | 0031 | Historian ID on equipment and meters. |
+| 0.11.2 | 0032 | Brick's definition of each class is kept: run `plenum brick-load --file Brick.ttl` once more (§4). A client connected over MCP reads and dry-runs only until an admin allows builds (§6a). The web app's agent reads only files dropped into its panel. |
+| 0.11.3 | none | Equipment built from a table in one step; the agent can remove an equipment, a loop or a system. |
+| 0.11.4 | 0033 | A table's dry run is kept as a plan, built by its id. |
+| 0.11.5 | none | Screens only: exhaust boxes under the fan they feed, a name search on the Equipment tab, a second click to deselect. |
+| 0.11.6 | none | Light reads of the mechanical model for agents (`collections`, `find_equipment`, `equipment`); `mechanical` over MCP is capped at 100,000 characters. |
+| 0.11.7 | 0034 | What a plant, loop or system groups is stored as `rec:includes` (links already there are restated; nothing is rebuilt). The model is validated against the Brick release that was loaded: load it once more so it is kept (`plenum brick-load --file Brick.ttl`, §4), then `plenum validate-brick`. |
+| 0.11.8 | 0035 | Utilities and the two diagrams: a meter measures an equipment, a space, a loop or system, or a custom item; seven more water meter types; duplicate a meter; undo with Ctrl+Z. |
+| 0.12.0 | 0036 | HVAC zones, and a redrawn mechanical diagram (one loop at a time). Nothing in the model changes: zones are made afterwards, on the screen (Make zone) or by the agent (`add_zones`). Where boxes were put on a loop's old picture is not carried over. |
+| 0.12.1 | 0037 | Approved deviations from Brick, under Completeness › Brick check. Nothing in the model changes. |
+| 0.12.2 | none | Fix: an equipment put on a loop whose name other buildings also have goes on its own building's loop. |
+| 0.13.0 | 0038 | Access tokens, and MCP over HTTP at `/mcp` (§6c). `plenum serve --transport streamable-http` is gone. Nothing changes for a client connected over SSH. |
+| 0.13.1 | 0039 | Hidden buildings, and a building's aliases. Nothing is hidden by the upgrade. |
+| 0.13.2 | none | *Fed by / Feeds* leaves Spatial; what feeds a room is in Mechanical. |
+| 0.13.3 | 0040 | Several meters may carry one utility account. Nothing already entered changes. |
+| 0.14.0 | 0041 | Publishing to the analytics store. The wheel brings the ClickHouse client. Then §9: the store's database and account once, the connection in Settings › Analytics store, the Publish page. |
+| 0.14.1 | none | Publishes the mechanical area. Its tables are made at the next publish. |
+| 0.14.2 | none | Publishes the utilities area. Its tables are made at the next publish. |
+| 0.14.3 | none | A building's total is read from the meter typed as a Building Meter. Every published utilities area reads as *changed*: check **Building totals** in Utilities, then publish it again. |
+| 0.14.4 | none | `load_attributes` takes its rows in the call, so an assistant over `/mcp` needs no file in the uploads folder. |
+| 0.14.5 | none | A building's own record goes with its spatial publish; **Publish all changed** on the Publish page. |
+| 0.14.6 | none | An equipment and a meter take aliases. An alias added in a published area shows the area as changed: publish it again. |
+| 0.15.0 | 0042 | A wiki page per building (the Wiki screen), published as a fourth area into a new `wiki` table. The table and the `wiki` rows in `coverage` appear with the next publish of anything. |
+| 0.15.1 | none | `routes` on the published `serves` table. Every published mechanical area reads as changed: publish one again and `serves` is rewritten for all. |
+| 0.15.2 | none | One column description reworded (`serves.routes`). It reaches the store with the next publish of anything. |
+| 0.15.3 | none | Example names only: the examples in help, tool text and placeholders no longer name one owner's buildings. Nothing to do beyond the install and restart. |
+| 0.16.0 | none | Nothing in Plenum changes. The two node packages moved into this repository and were renamed: `plenum-node-client` is now `plenum-node-credentials`, `volttron-lib-distech-driver` is now `plenum-node-distech`, and their wheels are on Plenum's release page. Where the old ones are installed, swap them (below). |
+| 0.16.1 | 0043 | BACnet units under the names bacpypes3 0.1 gives them: kΩ, MΩ, W/mK and W/m²K resolve again. A point learned in between that shows one of these as unmapped is mapped by learning its device again. The node packages are unchanged but for the version number: nothing to do on a node. |
+| 0.16.2 | none | The three model pages are named Spatial, Mechanical and Utilities; the name "Draft" is gone from the screens, the help, the assistant and the MCP server (its title is now `Plenum`; the help topic `draft` is now `spatial`). Nothing to do beyond the install and restart. The node packages are unchanged but for the version number. |
+| 0.17.0 | none | The new look: one set of colours, type sizes and shapes on every screen, and the navigation in a bar across the top instead of a column on the left. Nothing changes in what a screen does. Nothing to do beyond the install and restart; a browser that still shows the old look needs a hard refresh. The node packages are unchanged but for the version number. |
+| 0.17.1 | none | The app says when the session has ended (on coming back to the tab, with the reason on the sign-in page) and when Plenum cannot be reached (a bar across the top that clears itself). Settings and Publish lose their paragraphs of instructions; Settings gets a Help page. A list of types is alphabetical until something is typed. One new route, `/api/ping`, needs no session: if a proxy in front of Plenum restricts paths, let it through. Nothing else to do beyond the install and restart. |
+| 0.17.2 | none | The Settings help page says how to connect an AI client of any make to the MCP server (the same recipe as `connect-an-assistant.md`), so the Help button and the agent can answer it. Nothing to do beyond the install and restart. |
+| 0.17.3 | none | Connecting an AI client made simple: a new token is shown as the values a client's form asks for, each with a Copy button; the Access tokens card says why a recent connection was refused; the Settings help is four steps. **One host step, once,** for the Download certificate button (a host with a self-signed certificate, section 5): `sudo install -m 644 /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt /opt/plenum/plenum-ca.crt`, add `PLENUM_CA_FILE=/opt/plenum/plenum-ca.crt` to `plenum.env`, restart. Without it everything else works and the button is not shown. |
+| 0.17.4 | none | Spatial is the tree and the Brick check: the Completeness tab is now Brick check and shows only that (the completeness counts stay with the agent and the CLI), the Review page and the old step-by-step Onboard page are gone too (a dropped file is read, and its decisions made, in the agent), the hand-added mark and the "drop an export" hints are off the tree, and Show hidden sits under the page title, above the tree. Screens only. |
+| 0.17.5 | none | Home: the page a person lands on. One row per building with its model (spatial, mechanical, utilities), its point data (points bound, devices, sampling) and whether it is published; what needs attention, as model and as point data (the completeness counts are here now); an "ask the agent" box; and the steps to start on a new install. The logo goes to it. The assistant and MCP clients get the same answer from the new read-only `overview` tool. Nothing to do beyond the install and restart. The node packages are unchanged but for the version number. |
+| 0.17.6 | none | Home leaves hidden buildings out of its table, as Spatial does, with the same Show hidden switch above it. Screens only. The node packages are unchanged but for the version number. |
+| 0.17.7 | none | Publish: **Publish all** now sends everything that needs it, areas built and never published included (it lists them first); the building-records button is named **Publish building records**; an area that is built and unpublished reads **needs publishing** in yellow, with a line above the table naming those buildings. Home shows the same. `plenum publish changed --first` is the same in a shell. Also: the Brick check is **Ontology check**, on its own page in the top menu (Spatial is the tree alone; the old addresses go to it); windows side by side have a grip between them to drag (Spatial, Mechanical, Utilities, Wiki, and up and down on Data sources), remembered per page in the browser, double-click to reset; Mechanical's Tree / Diagram choice sits under the title; the agent panel's *allow builds* box is gone (a message that starts with "go" is the go). The node packages are unchanged but for the version number. |
+| 0.17.8 | none | Spatial opens faster on a large portfolio: it loads sites and buildings only (floors when a building is opened, a node's facts when it is clicked), and the server no longer asks whether each floor and room is hidden one at a time. Nothing to do beyond the install and restart. The node packages are unchanged but for the version number. |
+| 0.17.9 | 0044 | An equipment takes facts: manufacturer, model, serial number, asset tag, installed and commissioned dates, and **Control** (BAS, or None (mechanical) for a device with no controller). They show under **Facts** on an equipment in Mechanical, go in one at a time or as columns of the equipment table with the source they came from, and are published with the mechanical area as rows of `attribute`. Run `plenum migrate` after the install (it adds the standard keys; no data is changed), then restart. Republish a building's mechanical area after facts are added to it. The node packages are unchanged but for the version number. |
+| 0.18.0 | 0045 | **A node fetches its own device configs.** `plenum-node-sync`, in the `plenum-node-credentials` wheel, runs on the node and keeps the platform driver's config store the one Plenum wants: bind a point and the node polls it within a minute, with no export, copy or `push.sh` (section 8.9). Settings › Nodes shows each node's **device configs** (current, applying, failed, not syncing) and Home lists a node that failed or stopped asking. On the Plenum host: install, `plenum migrate` (four columns on the node; no data is changed), restart. On each node: install the 0.18.0 `plenum_node_credentials` and `plenum_node_distech` wheels, run `plenum-node-sync --dry-run` and read what it would store and delete, then add and start the `plenum-node-sync` service (8.9). A node left without the service works as before, by `plenum conn export-config`. |
+| 0.18.1 | none | Fixes to `plenum-node-sync` found on the first live node. As a service it could not run `vctl` at all (`vctl` writes a log file where it is started, and a unit starts in `/`): it now starts `vctl` in `VOLTTRON_HOME`. A first run that could not list the config store no longer records an empty store and skips the takeover. The BACnet proxy is stopped after every driver restart, as section 8.3 says to. An error from `vctl` is reported by its cause, not by the last line of its traceback. **On each node:** install the 0.18.1 `plenum_node_credentials` wheel and restart `plenum-node-sync`. If a 0.18.0 service ran and failed there, delete `$VOLTTRON_HOME/plenum-sync-state.json` first so the first run is done again. Plenum itself is unchanged but for the version number. |
+| 0.18.2 | none | **Points from a table.** `bind_table` (the agent and MCP) binds a whole building's points from one table: a row is device, object (`AV5`), target, Brick class, and optionally a qualifier and the point's historian ID. A device does not have to be learned first: on one that was not, the object is taken as written; on one that was, it is checked. Dry run, then built by plan id; nothing is written while a row has a problem. Help › Mechanical has the table. Nothing to do beyond the install and restart; reconnect an AI client to see the new tools. The node packages are unchanged but for the version number. |
+| 0.18.3 | 0046 | **A point of a loop or a system.** A point that is no single equipment's (the duct pressure two exhaust fans hold together, a chilled water loop's differential pressure and its setpoint) is bound to its loop or system: `bind_table`, `bind_points` and a drop in Mechanical take a loop or system as the target, by name or `Building/Name`. Mechanical lists a loop's points in its pane. Brick export writes it as `rec:includes` from 0.18.4 (Brick keeps `isPointOf` for equipment and spaces). A loop taken out takes its points with it. Run `plenum migrate`, then restart; reconnect an AI client to see the new tool text. The node packages are unchanged but for the version number. |
+| 0.18.4 | none | Brick export of a loop's or system's point says `rec:includes`, the word Brick 1.5 uses for what a loop groups; 0.18.3 wrote `hasPart`, which Brick 1.5 warns about on a loop. Nothing stored changes. Install and restart; no migration. The node packages are unchanged but for the version number. |
+| 0.18.5 | none | **A virtual total gives way to the meters under it.** With no Building Meter typed, a building's total is no longer read from a virtual meter when a meter under it measures the building: a site total over a meter for one building and a meter two others share is not read for any of them. Building totals on Draft · Utilities change for such buildings; a published utilities area shows as it was until published again. Install and restart; no migration. The node packages are unchanged but for the version number. |
+| 0.18.6 | 0047 | **A missing flag can be answered, and says which load set it.** New tools `missing_locations` (what is flagged, by load) and `review_missing` (still there: the file was not the whole list; takes the flags off and records who and why, for one load, chosen locations or a place). A removed location no longer counts as unreviewed. `partial=true` on `load_locations` and `quick_load` adds and updates without flagging anything: the way to add one building. A load's dry run now says first, in words, which locations it would mark as no longer listed. Run `plenum migrate`, then restart; reconnect an AI client to see the new tools. The node packages are unchanged but for the version number. |
+| 0.18.7 | none | **The Publish page, laid out for many buildings.** One line says whether anything needs publishing; buildings are grouped by site and a site that needs nothing is folded; an area with nothing built shows a dash; the added-together meter totals and the recent publishes are folded until clicked. The screen only: what is published and how is unchanged. Install and restart; no migration. The node packages are unchanged but for the version number. |
+| 0.18.8 | none | **The building a screen shows is in its heading; the added-totals warning moved.** On Mechanical and Utilities the building picker is beside the screen's name, heading size. The "Totals that add several meters" list is off the Publish page: Utilities marks those totals, and Publish names a building's in the box you confirm before its Utilities go out. The screens only. Install and restart; no migration. The node packages are unchanged but for the version number. |
+| 0.18.9 | none | **A large batch of devices no longer stops a node's sampling; a table goes in without a person.** `plenum-node-sync` stops the platform driver while it stores device configs and starts it after: the driver (`volttron-platform-driver` 2.0.0rc9) builds a whole new poll schedule for each device stored while it runs and keeps the old ones, and forty devices stored that way stopped a node for three minutes (§8.9). New MCP tool `upload_table` puts a device list or a bind table in the uploads folder from its text; it works while builds over MCP are off. `import_devices` no longer counts a device whose address names its router as having none. `bind_table` with `under` finds a room of the building by name. `use_read_multiple` is gone from BACnet device configs and cannot be put in a tuning profile: the driver ignores it. **Also do, on each node, before upgrading Plenum:** install the 0.18.9 `plenum_node_credentials` wheel and `sudo systemctl restart plenum-node-sync`; and for BACnet devices behind routers install the proxy at `plenum-2.0.0rc4.post3` (§8.3, §8.5). Then install Plenum and restart; no migration. Each BACnet device's config changes by the one removed setting, so the node stores every BACnet device once at its next sync, with the driver stopped for about half a second a device. Home's "decisions waiting" now counts only what a source disagrees with an operator's edit about; a mapping draft's open questions about a file are not counted, `proposals` with no scope lists every scope with something pending, and new MCP tool `discard_draft` closes a draft that will not be built (never clear one with `decide reject`: a rejection teaches the alias dictionary). An assistant over MCP reconnects to see `upload_table` and `discard_draft`. |
+| 0.18.10 | 0048 | **A Brick release is checked before it is loaded; a point says whether it is sampled; the driver is stopped just after the minute.** The Ontology check page names the Brick in use, and an admin upgrades there: **Check a newer release** takes a `Brick.ttl`, checks the model against it without loading it, and shows what the release changes (new findings and findings gone, approved deviations Brick no longer reports or has reworded, classes the model uses that it deprecates); **Load Brick …** then loads the file that was checked. Also `plenum brick-upgrade` and MCP tools `brick_release` and `brick_upgrade` (§4). On Mechanical, equipment opens to its points in every list (by zone, not on a zone, on no loop), and a loop or system opens to its own; a device's points show their object (AV1, BI3; a Modbus register HR100), in the device pane, the naming dialog and the point's panel; a point's panel says whether it is being sampled, since when there is history, and its last sample. Settings › Nodes is a block a node: nothing runs off the box. `plenum-node-sync` stops the driver at :03, just after the minute's publish, when that saves a sample (§8.9; `PLENUM_SYNC_STOP_AT`). **On each node:** install the 0.18.10 `plenum_node_credentials` wheel and `sudo systemctl restart plenum-node-sync`; no device config changes, so nothing is stored. Then install Plenum, `plenum migrate`, restart. An assistant over MCP reconnects to see the two new tools. |
+| 0.18.11 | none | **Mechanical lists equipment by type.** The Equipment tab has a third list, **By type**: each kind of equipment with its count, and under it that kind's equipment in name order, each once. A row opens to its points and takes a dropped point; the find box matches an equipment's name or a type's. The screen only. Install and restart; no migration. The node packages are unchanged but for the version number. |
+| 0.18.12 | 0049 | **Modbus reads Schneider MOD10000.** Two data types, `int32m10k` and `int64m10k`: 2 or 4 registers of four decimal digits each (0–9999), high register first; `word_swap` for a device that sends the low register first (Micrologic trip units). Energy totals on Micrologic and older PowerLogic meters use it. The node's driver has no such type: it reads the registers as a plain uint32/uint64, and the `sample` view decodes that (migration 0049, exact numeric), after which the scale applies. A register over 9999 is not MOD10000 and reads as no value. `read_modbus` also shows both MOD10000 readings. Install, `plenum migrate`, restart. The node packages are unchanged but for the version number; the next node sync re-stores any device given a MOD10000 point. |
+| 0.19.0 | 0050 | **Point data: a building's samples are sent to the analytics store.** The Publish page has a fifth column, **Point data**, with *Start streaming…* and *Stop streaming…* (§9.1, `publish.md`). Starting publishes the building's bound points to a new table `point` and from then on `plenum publish stream` copies their samples to a new table `point_data`, the stored ones first. A point bound later, or changed in its binding, kind, unit or decoding, is held until a person publishes the building's points; a rename or a move is not. A removed point keeps its row (`removed_at`) and its samples. **Two things to do on the host:** install `plenum-stream.service` and `plenum-stream.timer` (§9.1) before starting a building, or nothing flows; and know that `plenum conn maintain` now keeps 90 days (an admin's setting) instead of 30 and never deletes a sample that was not sent, so Postgres grows for buildings that sample and are not streaming. Install, `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. Publishing anything after the upgrade adds a `points` row per building to `coverage` and an empty `point` table. |
+| 0.19.1 | 0051 | **Sampling rules: which of a point's samples are kept in the store.** With no rule nothing changes: every sample is sent, as in 0.19.0. A rule keeps fewer for a group of points (a kind of value, or a Brick class and all under it): one every so many minutes on the clock, or one on change with a heartbeat. Rules are set by asking the agent or an assistant over MCP (`sampling_rules`, `set_sampling_rule`, `remove_sampling_rule`), or with `plenum sampling`; the dry run counts the points and names the buildings. *Settings › Sampling rules* lists them, and a point's panel in Mechanical says how it is kept. A rule applies to a building from the next publish of its point data, and never changes how often a device is read (§9.1, `publish.md`). The store's `point` table gains `heartbeat_s`. §9.1 also has what one node and its disks were measured to carry. Install, `plenum migrate`, restart `plenum-web`; reconnect an AI client to see the three tools. The node packages are unchanged but for the version number. |
+| 0.19.2 | 0052 | **Sampling defaults by kind of value.** Analog points (numbers) keep every sample, as before. Binary and multi-state points are now kept on change, and at least every hour. Settings › Sampling rules reads **Default** (one line per kind of value, with how often the devices are read) and **Rules** (what an owner added); "the standard rule" is gone from the wording. **A building that is streaming reads *streaming · changed* after the upgrade if it has binary or multi-state points**: nothing is kept differently until its point data is published on the Publish page. To keep every sample of them instead, before publishing: `plenum sampling set "binary points" --commit` and the same for `"multi-state points"`. A rule already set for a kind of value is left as it is. |
+| 0.20.0 | 0053 | **Data quality: find and show** (`data-quality.md`). Plenum puts each streaming building's samples through five checks in the analytics store (missing, flatline, out of range, spike, counter fault) and lists what it finds on a new page, **Data quality**, by device, with the point's samples on a graph. Every device with points in the store shows two numbers, delivery and data, over the last 7 days, there and in *Data sources*. **Nothing in the store is changed**, and no finding is acted on: that comes in the next releases. The checks run in the existing `plenum-stream` timer, after the send: nothing to install. On the first run after the upgrade each streaming building is looked at 30 days back, over a few runs. Older ranges only when asked: *Check an older range* on the page, `plenum quality check`, or `check_data_quality` over MCP (also `data_quality`, `device_health`). Plenum's store account needs nothing new: the checks only read `point_data`. Install, `plenum migrate`, restart `plenum-web`; reconnect an AI client to see the three tools. The node packages are unchanged but for the version number. |
+| 0.20.1 | 0054 | **Data quality, put right by the first building's real samples.** The counter check no longer calls equipment starting up a leap: a leap is one step that stands alone, far above the steps either side and above the meter's own busiest steps. A value too near zero to be a reading (3.5e-44) is an *Out of range* finding that says the point's data type is likely wrong at the source. Three or more devices of one node that went quiet together are listed once, as an **Outage**, not once a device. The page lists **Utility** (meters' points) above **Mechanical**, each with its count, and either alone; also `plenum quality list --area` and `area` on `data_quality`. Findings going on now are listed first, and a list that was cut says how many of how many (`plenum quality list --limit`, 500). Install, `plenum migrate`, restart `plenum-web`. The migration takes away the leaps the old rule found and has each building's 30-day window gone through again with the rules as they are now, over the next few timer runs; findings already there are not added twice. The node packages are unchanged but for the version number. |
+| 0.20.2 | 0055 | **Data quality: a value next to zero is a zero, and a point that keeps going bad is one finding.** 0.20.1 called a value such as 3.5e-44 a wrongly typed point. It is not: equipment that is off sends a negative zero or the smallest bits a float has where another device sends 0, and the points are set up correctly. The checks now read a value under 1e-30 either side of zero as 0, so that finding is gone, and a power, flow or pressure sensor flat at such a value is off, not a flatline. The samples in the store are untouched. A point that goes out of range again within 30 minutes is the same finding, and it is going on while the point was bad in the last 30 minutes. Install, `plenum migrate`, restart `plenum-web`. The migration takes away the findings 0.20.1 made of such values and has each building's 30-day window gone through again over the next few timer runs. The node packages are unchanged but for the version number. |
+| 0.20.3 | 0056 | **Data quality: decide, sensitivity rules, counter rollover.** An operator now says what happens to a finding, on the **Data quality** page, with `plenum quality decide`, or by asking the agent (`decide_data_quality`): **Fix at the source** (it stays listed while it goes on and closes when the data comes back good), **Exclude**, or **Not a problem** (it leaves the list and device health). Any of them can be taken back. The page lists what still wants a person; a filter lists what was decided. **Exclude is recorded in Plenum only: nothing in the store is marked until the release that writes fills**, which will mark the ranges already excluded. **Sensitivity rules** change one check for a kind of value, a Brick class or one point (`set_data_quality_rule`, `remove_data_quality_rule`, `data_quality_rules`; `plenum quality rule` and `plenum quality rules`), and are listed with the defaults in *Settings*, Data quality rules. A rule is used from the next timer run, on new samples. A counter that rolls over (999.9, then 0) is no longer a counter fault. Install, `plenum migrate`, restart `plenum-web`; reconnect an AI client to see the four new tools. The migration takes away the "ran backwards" findings inside each building's 30-day window and has the window gone through again over the next few timer runs; a real step back is found again. Still nothing in the store is changed. The node packages are unchanged but for the version number. |
+| 0.20.4 | none | **The page menu is in the order the work goes.** Home, Spatial, Mechanical, Utilities, Wiki, Ontology check, Data sources, Data quality, Publish, Settings: Data sources and Data quality now come before Publish. Nothing else changes. Install and restart `plenum-web`; there is no migration. The node packages are unchanged but for the version number. |
+| 0.20.5 | 0057 | **Data quality: fills and exclusions, with undo. The first release that changes samples in the store.** On the **Data quality** page a finding that is over gets **Fill…**: four ways (manual value, hold last good value, straight line, counter spread), each drawn over the graph before one is chosen; Plenum says which it would start with, or that it suggests none. Filled samples are written to `point_data` with `quality` = `estimated`; **Exclude** now blanks the range's values and marks them `excluded`. Either way the measured rows are first copied to a new table, `point_data_measured`, which is never deleted from, and every correction can be undone: **Undo** on the finding, or **History** on the page. Also `plenum quality preview`, `fill`, `undo`, `history`, and by asking the agent (`preview_data_quality_fill`, `fill_data_quality`, `undo_data_quality_correction`, `data_quality_corrections`). Number points only; a finding still going on cannot be filled or excluded. Install, `plenum migrate`, restart `plenum-web`; reconnect an AI client to see the four new tools. **Ranges excluded under 0.20.3 or 0.20.4 are marked in the store by the next timer run** (those of findings that are over). The store account needs to delete from and insert into its own database, which the documented `GRANT ALL` gives. Nothing needs publishing again. The node packages are unchanged but for the version number. |
+| 0.20.6 | 0058 | **Data quality: custom checks.** Beside the five checks Plenum ships with, an owner can save their own: a name, a group of points and a condition that is true of a bad sample, such as `value = 0 and [Supply Fan Run Status] = on`, optionally with how long it must hold. A saved check runs with the five after every send and what it finds is a finding like any other (**Custom check** in the page's filter): decided, filled, undone, counted in device health. The same condition can be run once over a range without saving anything. Both are done by asking the agent (`look_for_data_quality`, `set_data_quality_check`, `remove_data_quality_check`, `data_quality_checks`) or with `plenum quality look`, `custom` and `checks`; saved checks are listed in *Settings*, Custom data quality checks. A condition is written in Plenum's formula language, which can only do arithmetic and comparisons. Install, `plenum migrate`, restart `plenum-web`; reconnect an AI client to see the four new tools. A check is used from the next timer run, on new samples. Nothing in the store changes. The node packages are unchanged but for the version number. |
+| 0.21.0 | 0059, 0060 | **Data integration: a new page, values adjusted and converted, and virtual points.** **Data integration** (in the menu after Data sources) is where points are joined to the model; Mechanical now only builds the model and shows points to read, and its Devices side is gone. The page has three tabs. **Bind**: drag a device's points onto equipment, loops or spaces, as Mechanical did. **Points**: every point of the building in one table, with the same class or unit set for several at once. **Virtual points**: a point Plenum works out from other points by a formula, such as `[Meter A: Electric Power Sensor] + [Meter B: Electric Power Sensor]`; the formula is checked as it is typed and can be drawn over the last day before it is saved. A virtual point is worked out in the store after each stream run, on its own step; where an input has no value it has none, and where an input was filled it is marked `estimated`. Its rows have `source` = `calculated`. For a meter marked virtual, Plenum proposes the sum of the meters under it. A bound point's value can be **adjusted** (multiply or divide, then add) and **converted** between units of one measure (°F to °C, W to kW): open the point, **Adjust value…**. After the building's points are published again, the point offers **Correct them…** to rewrite the samples already in the store to the new setting, from a date or from the first; what was first sent is kept in `point_data_measured` and the correction can be undone. Also `plenum points list|set|adjust|history|correct|undo-correction`, `plenum virtual list|check|set|remove|proposals|run`, and by asking the agent. Install, `plenum migrate`, restart `plenum-web`; reconnect an AI client to see the new tools. **Nothing needs publishing again for the upgrade itself.** A point whose adjustment, or a virtual point whose formula, step or unit is changed is held until its building's points are published. The stream timer needs no change: `plenum store stream` now also works the virtual points out. The store's `point` table gains a `formula` column at the next publish of any building's points (design version 10). The node packages are unchanged but for the version number. |
+| 0.22.0 | none | **Trends: a page for looking at points over time.** **Trends** (in the menu after Data quality) reads the analytics store and changes nothing. On the left are the same lists as the left of Mechanical (Systems and loops, Equipment, Spaces) and a fourth, **Utilities**, for the meters; open a row and tick up to 24 points, of one building or several. On the right, the range (the last 24 hours, 7, 30 or 90 days, or two times; drag across a chart to zoom, **Back** to return) and the **Interval** one value stands for (**Auto**, 1, 5 or 15 minutes, 1 hour, 1 day, or **Samples** for every sample as stored, up to 20,000). **Charts** stacks one chart per unit on one time axis, with on/off points as strips, one cursor across them all, undecided data quality findings shaded, and filled or excluded samples marked. **Table** has one row per time and one column per point, and **Download CSV**. With an interval a value is the mean of the samples in it, with the lowest and highest drawn behind the line; a day is a day in the browser's time zone. There are no saved views: the page's address holds the points and the range. **Open in Trends** is on a point's panel and under a finding's graph on Data quality. Also `plenum trend <point id> …` and the agent tool `point_trend`. No migration: install and restart `plenum-web`; reconnect an AI client to see the new tool. Nothing needs publishing again. The node packages are unchanged but for the version number. |
+| 0.22.1 | 0061 | **Templates: one virtual point for every equipment of a kind.** On **Data integration**, the **Virtual points** tab has a **Templates** list above the points. A template has a name, the kind of equipment it is for (kinds under it are taken in; a meter is equipment), the point it makes (class, name, unit, step) and a formula that names points by what they are, such as `[Return Air Temperature Sensor] - [Supply Air Temperature Sensor]`: on each equipment a name is read as a point of that name, else as its one point of that Brick class or of a class under it. Saving a template makes no point. **Apply…** lists the equipment that will get the point, those that have it, and those that cannot with why (no such point, two points fit, the name is taken); untick any, then make the points and publish the building's points. Plenum never applies a template by itself: the template's row says how many more equipment can have it. Each point made is an ordinary virtual point that shows its template. Changing a template changes every point it made, after saying how many; a point of a template is changed by hand only after **Detach**. Removing a template keeps its points as ordinary virtual points unless told to remove them. Also `plenum virtual template list|set|apply|remove`, `plenum virtual detach`, and the agent tools `virtual_templates`, `set_virtual_template`, `apply_virtual_template`, `detach_virtual_point`, `remove_virtual_template`. Install, `plenum migrate`, restart `plenum-web`; reconnect an AI client to see the new tools. Nothing needs publishing again for the upgrade. The store is unchanged. The node packages are unchanged but for the version number. |
+| 0.22.2 | none | **Virtual points pick up samples that come late.** A virtual point is worked out to what has been sent of its building, so when one input's node is down the point has gaps there (or values from the input's last sample) while the rest goes on. Until now it stayed that way after the node came back and delivered what it had kept. Now the run that sends those samples marks every virtual point that reads them, from the oldest late sample, and the calculation that follows works that stretch out again and replaces it; a virtual point that reads another follows one run later. The same holds for a point that was held and is published again, and for a sample that is slow to arrive. There is no limit on how late: a long stretch is done over several runs. `plenum store stream` adds "samples came late for N virtual points, worked out again there" to a building's line when it happens. Nothing is worked out again when no sample came late. Not covered: a sample older than the newest already sent of its own point is still not sent to the store at all. Install and restart `plenum-web`; `plenum migrate` has nothing to do. Nothing needs publishing again. The store is unchanged. The node packages are unchanged but for the version number. |
+| 0.23.0 | none | **Look and feel pass.** The workflows are listed down the left side instead of in a dropdown (the dropdown returns on a narrow window). The agent's panel starts closed until a model is connected; a browser that had it open keeps it open. Panes, page titles, buttons, empty panes and the sign-in page are tidied. Data sources: the device list's toolbar stays in view while scrolling. Trends: **Deselect points**. Web only: install the wheel and restart `plenum-web`; `plenum migrate` has nothing to apply. If the page looks unchanged, reload it once. |
+| 0.24.0 | 0062 | **Diagnostics: how the install is keeping up** (`diagnostics.md`). A new page for admins, last in the menu, says how each machine, both stores and the scheduled work are doing, over the last 24 hours and week by week since the upgrade: the version running (and each node's), processor, memory and disks of the Plenum host, each node and the analytics store's host, the size of Postgres and of the point data, how old the newest sample is, when each job last ran and how long it took, and the web app's slowest routes. A figure past its warning line is a warning there, on Home (for admins) and as a number beside **Diagnostics** in the menu; it goes away by itself. The lines are an admin's to move at the foot of the page. Also `plenum diagnostics` (exits 1 when there is a warning) and, for an admin's assistant, the MCP tool `diagnostics`. **Nothing to install on the Plenum host:** `plenum-web` takes the figures itself once a minute; the first are a minute after the restart, and the long-term view begins with this week. Install, `plenum migrate`, restart `plenum-web`; reconnect an AI client to see the tool. **Also do, on each node,** for its machine and version to show: install the 0.24.0 `plenum_node_credentials` wheel in the node's venv and `sudo systemctl restart plenum-node-sync`. Until then the page says the node has not reported, and nothing else about the node changes; no device config changes, so nothing is stored. The Distech package is unchanged but for the version number. The scheduled jobs (`plenum-stream`, `plenum-maintain`) now write a row when they end; their units need no change. The store account needs nothing new unless your ClickHouse makes reading `system` tables a grant (`select_from_system_db_requires_grant`): then the page shows the store's sizes only if `system.parts` is granted, and its machine only with `system.asynchronous_metrics` and `system.disks`. `PLENUM_DIAGNOSTICS=off` in `plenum.env` stops the collecting. |
+| 0.24.1 | none | **Diagnostics says why a store section is empty.** When the analytics store will not show Plenum's account its system tables, the Diagnostics page (and `plenum diagnostics`) now gives the store's own answer and the grant that settles it (10), instead of "not known" alone. A chart with too little history to draw says that it is collecting, and since when. New: `CHANGELOG.md`. Install, restart `plenum-web`; no migration. **If the store sections of Diagnostics are empty, run the grant in 10 on the store.** The node packages are unchanged but for the version number. |
+| 0.24.2 | none | **The documents, followed on a clean machine.** Nothing changes for a running install. The install line (2) now names the extras, `brick` first: without it `plenum brick-load` failed. A command whose extra is missing says which to install. The README and this runbook warn against `pip install plenum` (that name on PyPI is an unrelated project). New: `AGENTS.md`, for an AI assistant reading the repository. |
+| 0.25.0 | 0063 | **Alerts: a Diagnostics warning is sent to you** (`alerts.md`). A warning that has stood for five minutes is sent to a webhook, by email, or both, and once more when it has been gone for five minutes. **Nothing is sent until an admin sets where**: Diagnostics, **Alerts** at the foot of the page, then **Send a test** (10). The Plenum host must be able to reach the webhook's address or the mail server. `plenum diagnostics alerts` lists where alerts go and the last ones. Run `plenum migrate`. |
+| 0.25.1 | none | **Virtual points: Belongs to and Add a point are found by typing.** On Data integration, **Virtual points**, the two long lists are now boxes you type in, narrowed by kind (Equipment, Meters, Loops and systems, Spaces); every meter can own a virtual point, marked virtual or not; **Add a point** opens on the owner's own points, with **Whole building** to widen it; the template form lists what its kind of equipment has. Nothing stored changes. Install the wheel and restart `plenum-web`; `plenum migrate` has nothing to apply. The node packages are unchanged. |
+| 0.26.0 | 0064 | **Activity: who changed what** (`activity.md`). A new page, above Settings in the menu, lists every change to the model and the setup, newest first, with who made it and how (the web app, the agent, an AI assistant, the command line). Everyone who signs in can read it; changes to users, tokens, credentials and settings, and sign-ins, are shown to admins only. **It begins at this upgrade**: nothing earlier is listed. Kept 400 days. `plenum activity` prints it in a shell; an assistant has a new `activity` tool (reconnect the AI client to see it). `plenum load-attributes` now says what it loaded when some rows match nothing, where it said "refused". Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
+| 0.27.0 | none | **`plenum backup` and `plenum restore`** (11, `backup.md`). `plenum backup --to FOLDER` writes the whole database to one checked file; `plenum restore FILE` puts one back (a dry run until `--commit`, and `--replace` to land on a database that holds Plenum). Diagnostics shows **Backup** under Jobs, and warns when a backup fails or stops coming. **To do on the host: install `plenum-backup.service` and `plenum-backup.timer` (11)**, or no backup is taken, and keep the master key, `plenum.env` and the secrets file somewhere other than the backups. Needs `pg_dump`, `pg_restore` and `psql` on the Plenum host, of the server's version or newer (they are there when Postgres is on the same host). Install, restart `plenum-web`; no migration. The node packages are unchanged but for the version number. |
+| 0.28.0 | none | **`plenum demo`: a sample building for a new install** (`demo.md`). In an empty Plenum, `plenum demo --commit` builds one made-up building (spaces, an air handler and its boxes, a meter, devices and bound points; no values) to look around with. **Nothing changes for an install that holds a model**: the command is refused there. Install, restart `plenum-web`; no migration. The node packages are unchanged but for the version number. |
+| 0.28.1 | 0065 | **Home, Data sources and the node list no longer slow down as samples pile up.** A device's newest sample was found by reading every stored sample of its points on each load; it is now read from the index, one entry a point. Same values, seconds faster on an install holding days of samples (Diagnostics, **Pages**, shows the before and after). Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
+| 0.28.2 | 0066 | **Home and Publish open in well under a second.** Whether each building has changed since it was published is worked out once and kept until the model changes (a count in the database, `model_change`, goes up with every saved change), Postgres no longer compiles Plenum's lists before running them (`jit = off` on Plenum's own connections), and Home reads whether a node is sampling from its newest sample instead of counting a day of them. In `overview`, a node's `samples_24h` is now `sampling`. Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
+| 0.28.3 | 0067 | **0.28.2's speed-up now holds on a running install.** A token being used, a sign-in, the send recording its run and the virtual points job recording its progress no longer count as changes to the model, so what Home and Publish keep is no longer thrown away within minutes. Diagnostics, System, **Model last changed** says when the model last changed and which table it was. Settings, Nodes shows first and fills in its count of a day's samples afterwards. Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
+
+**Swapping the node packages at 0.16.0.** The old and the new Distech
+package hold the same files, so take the old one out first. On the Plenum
+host, if the Distech client was installed there (8.7):
+
+```bash
+/opt/plenum/venv/bin/pip uninstall -y volttron-lib-distech-driver
+/opt/plenum/venv/bin/pip install --no-deps plenum_node_distech-0.16.0-py3-none-any.whl
+sudo systemctl restart plenum-web
+```
+
+On each node, as the `volttron` user in the node's venv:
+
+```bash
+pip uninstall -y volttron-lib-distech-driver plenum-node-client
+pip install plenum_node_credentials-0.16.0-py3-none-any.whl
+pip install --no-deps plenum_node_distech-0.16.0-py3-none-any.whl
+vctl restart --tag driver
+```
+
+Nothing in a device's config changes: `driver_type: distech` and
+`secret://plenum/<name>` read as before.

@@ -1,0 +1,2076 @@
+// Typed access to the Plenum HTTP API (src/plenum/web.py). Every call maps
+// to one operation in plenum.ops; shapes mirror the ops dataclasses.
+
+export type Count = { have: number; population: number; gap: number };
+
+// The Brick check (validate_brick) and approved deviations from Brick.
+export type BrickNode = { id: string; name: string; curie: string; building: string | null };
+export type BrickFinding = {
+  severity: "violation" | "warning";
+  subject: BrickNode;
+  path: string;
+  object: BrickNode | null;
+  component: string;
+  message: string;
+  said: string;
+};
+export type BrickDeviation = Omit<BrickFinding, "severity"> & {
+  id: string;
+  reason: string;
+  approved_by: string;
+  approved_at: string;
+  revoked_by: string | null;
+  revoked_at: string | null;
+};
+export type BrickCheckResult = {
+  ok: boolean;
+  violations: string[];
+  warnings: string[];
+  brick: string;
+  triples: number;
+  summary: Record<string, number>;
+  findings: BrickFinding[];
+  deviations: BrickDeviation[];
+  stale: BrickDeviation[];
+};
+// The Brick in use, and a newer release checked against the model (0.18.10)
+export type BrickClassChange = {
+  curie: string;
+  label: string;
+  entities: number;
+  change: "deprecated" | "removed";
+  replaced_by: string | null;
+};
+export type BrickTally = { violations: number; warnings: number; approved: number };
+// what a release changes for the model, as checked before it is loaded
+export type BrickUpgradeSummary = {
+  was: string; // the Brick in use when it was checked
+  version: string;
+  source: string;
+  sha256: string;
+  classes: { before: number; after: number; added: number; removed: number; newly_deprecated: number };
+  model_classes: BrickClassChange[];
+  before: BrickTally;
+  after: BrickTally;
+  new_findings: BrickFinding[];
+  resolved_findings: BrickFinding[];
+  stale: BrickDeviation[]; // approved, and the release no longer reports them
+  reworded: { deviation: BrickDeviation; was: string; now: string; severity: string }[];
+  approvals_kept: number;
+  checked_by: string;
+  checked_at?: string;
+};
+export type BrickRelease = {
+  brick: string;
+  packaged: boolean;
+  version: string | null;
+  source: string | null;
+  sha256: string | null;
+  loaded_at: string | null;
+  loaded_by: string | null;
+  previous: string | null;
+  classes: number;
+  deprecated: number;
+  deprecated_in_use: BrickClassChange[];
+  summary: BrickUpgradeSummary | null;
+  pending: {
+    version: string;
+    source: string;
+    sha256: string;
+    checked_by: string;
+    checked_at: string;
+    summary: BrickUpgradeSummary;
+  } | null;
+};
+export type BrickUpgradeResult = {
+  ok: boolean;
+  action: string;
+  committed: boolean;
+  summary: BrickUpgradeSummary | null;
+  release: BrickRelease | null;
+  problems: string[];
+  notes: string[];
+};
+
+export type DeviationEdit = {
+  ok: boolean;
+  committed: boolean;
+  deviations: BrickDeviation[];
+  problems: string[];
+};
+
+export type Attribute = {
+  key: string;
+  value: unknown;
+  unit: string | null;
+  source_system: string;
+  confidence: number;
+  source_ref: string | null;
+};
+
+export type SourceView = {
+  external_id: string;
+  name: string | null;
+  parent_external_id: string | null;
+};
+
+export type OperatorEdit = {
+  id: number;
+  action: EditAction;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  edited_by: string | null;
+  note: string | null;
+  created_at: string;
+};
+
+export type AttributeDef = {
+  key: string;
+  label: string;
+  datatype: "text" | "number" | "integer" | "boolean";
+  unit: string | null;
+  applies_to: string[];
+  brick_property: string | null;
+  haystack_tag: string | null;
+  grp: string;
+  ordinal: number;
+  origin: "plenum" | "operator";
+  choices: string[] | null; // a standard list the value must come from
+};
+
+export type Node = {
+  id: string;
+  name: string;
+  curie: string;
+  space_type: string | null;
+  identifiers: Record<string, string>;
+  attributes: Attribute[];
+  children: Node[];
+  child_count: number;
+  origin: "source" | "operator";
+  name_origin: "source" | "operator";
+  parent_origin: "source" | "operator";
+  sources: Record<string, SourceView>;
+  edits: OperatorEdit[];
+  defs: AttributeDef[];
+  all_attributes: Attribute[];
+  kind: "location" | "equipment" | "point";
+  // out of view (0.13.1): a hidden building, what is under one, or a site with
+  // every building hidden; `hidden_set` is the building's own setting
+  hidden?: boolean;
+  hidden_set?: boolean;
+  hidden_children?: number; // locations under it that are out of view
+  aliases?: string[]; // a building's other names (an equipment's and a meter's are on their own types)
+  connection: NodeConnection | null; // equipment: the device that IS it
+  point: NodePoint | null; // point: where it is read from
+};
+
+export type NodeConnection = {
+  id: string;
+  label: string;
+  kind: string;
+  address: string;
+  device_path: string;
+  node: string;
+  learned_points: number;
+  bound_points: number;
+  last_sample_at: string | null;
+};
+
+export type NodePoint = {
+  topic: string | null;
+  kind: string;
+  unit: string | null;
+  writable: boolean;
+  source_name: string | null;
+  external_id: string | null;
+  connection: string | null;
+  connection_id: string | null;
+  equipment: string | null; // the equipment whose point it is, if one
+  located_in_id: string | null; // where an equipment's point physically is
+  located_in: string | null;
+  unit_origin: "source" | "operator"; // whose unit it is: the device's, or set on the point
+  source_unit: string | null; // the unit the device reports
+  source_unit_raw: string | null; // as the device spells it
+  class_label: string | null; // what it is, in words, without the qualifier
+  owner_id: string | null; // the equipment or space whose point it is
+  owner: string | null;
+  last_ts: string | null;
+  last_value: string | null;
+  // is it being sampled, and since when is there history (0.18.10)
+  sampling: "ok" | "stale" | "never" | "disabled" | "unbound";
+  sampling_why: string;
+  interval_s: number | null;
+  first_ts: string | null; // the oldest sample still kept
+  object: string | null; // the object on the device, short: AV1, BI3
+  // which of its samples go to the analytics store, and the rule that says so (0.19.1)
+  kept: string | null;
+  kept_by: string | null;
+  kept_default: boolean | null; // the rule is a default (by kind of value), not one for a class
+  // how its number is made from what the device sends (0.21.0); null: as sent
+  adjust: PointAdjust | null;
+  last_raw: string | null; // the latest sample as the device sent it
+  formula?: string | null; // a virtual point's formula; null: read from a device
+};
+
+export type PointAdjust = {
+  multiply: number | null;
+  divide: number | null;
+  add: number | null;
+  convert_from: string | null; // the unit the device's value is in
+  words: string; // "divided by 10, °F to °C"
+};
+
+// a virtual point (0.21.0): worked out from other points by a formula
+export type VirtualInput = { id: string; name: string; owner: string | null; unit: string | null; virtual: boolean; values?: [string, number][] };
+export type VirtualPoint = {
+  id: string;
+  name: string;
+  curie: string;
+  class_label: string;
+  unit: string | null;
+  owner_id: string;
+  owner: string;
+  building_id: string | null;
+  formula: string; // as it reads now, with its points' present names
+  inputs: VirtualInput[];
+  template_id?: string | null; // the template that made it
+  template?: string | null;
+  step_s: number;
+  state: "not published" | "held" | "waiting" | "calculating" | "up to date" | "stopped";
+  words: string;
+  calculated_through: string | null;
+};
+// a virtual point template (0.22.1): one virtual point for every equipment of a kind
+export type VirtualTemplate = {
+  id: string;
+  name: string;
+  for_class: string;
+  for_label: string;
+  brick_class: string;
+  class_label: string;
+  point_name: string;
+  unit: string | null;
+  step_s: number | null; // null: each point takes its inputs' longest interval
+  formula: string;
+  made: number;
+  could: number;
+  cannot: number;
+};
+// one equipment a template is for: will | has | cannot | changed | same | kept
+export type TemplatePlace = {
+  equipment_id: string;
+  equipment: string;
+  building_id: string | null;
+  building: string | null;
+  state: string;
+  why: string | null;
+  point_id: string | null;
+  formula: string | null;
+};
+export type TemplateResult = { committed: boolean; template: VirtualTemplate | null; places: TemplatePlace[]; counts: Record<string, number>; problems: string[]; notes: string[] };
+export type TemplateCheck = { ok: boolean; problems: string[]; places: TemplatePlace[]; formula: string | null; for_label?: string; can?: number; cannot?: number };
+export type TemplatePoints = {
+  ok: boolean;
+  problems: string[];
+  equipment: number; // how many equipment are of the kind
+  // a Brick class or a point's name, on how many of them it means one point, and on how many several
+  points: { text: string; what: "class" | "name"; on: number; several: number; units: string[] }[];
+};
+type TemplateBody = { name?: string; for_class?: string; brick_class?: string; point_name?: string; unit?: string; formula?: string; step_s?: number };
+export type VirtualCheck = { ok: boolean; formula: string; step_s: number; inputs: VirtualInput[]; notes: string[]; problems: string[] };
+export type VirtualPreview = VirtualCheck & {
+  values: [string, number, boolean][]; // time, value, worked out from an estimate
+  samples: number;
+  estimated: number;
+  start: string | null;
+  end: string | null;
+};
+export type VirtualProposal = { owner: string; owner_name: string; brick_class: string; class_label: string; name: string; unit: string | null; formula: string };
+type VirtualBody = { brick_class?: string; name?: string; unit?: string; formula?: string; step_s?: number | null };
+type VirtualAsk = { owner: string; formula: string; step_s?: number | null; point?: string | null };
+
+// a point's samples already in the store, by the adjustment they were sent under (0.21.0)
+export type PointHistory = {
+  point: string;
+  unit: string | null;
+  now: string | null; // the present adjustment in words; null: as the device sends it
+  stretches: { after: string; through: string | null; words: string | null }[];
+  corrections: {
+    id: string;
+    since: string | null; // null: from the first sample
+    through: string;
+    samples: number;
+    words: string | null;
+    state: "writing" | "done" | "undoing" | "undone" | "failed";
+    by: string | null;
+    at: string;
+    can_undo: boolean;
+  }[];
+  can_correct: boolean;
+  why_not: string | null;
+  problems: string[];
+};
+export type PointHistoryChange = { samples: number; note: string; committed: boolean; problems: string[] };
+
+// one model point in the list of a building's points (0.21.0, Data integration)
+export type PointRow = {
+  id: string;
+  name: string;
+  curie: string;
+  class_label: string;
+  kind: string;
+  unit: string | null;
+  unit_origin: "source" | "operator";
+  owner_id: string;
+  owner: string;
+  owner_kind: "equipment" | "meter" | "room" | "loop" | "system";
+  building_id: string;
+  building: string;
+  device: string | null;
+  device_name: string | null;
+  device_unit: string | null;
+  adjustment: string | null;
+  store: "flowing" | "held" | "not published";
+};
+
+export type PointsResult = {
+  building: { id: string; name: string } | null;
+  total: number;
+  points: PointRow[];
+  no_unit: number;
+  held: number;
+  unplaced: string[];
+  problems: string[];
+};
+
+export type SetPointsResult = {
+  committed: boolean;
+  changed: { id: string; name: string }[];
+  unchanged: number;
+  problems: string[];
+};
+
+export type EditAction =
+  | "rename"
+  | "move"
+  | "create"
+  | "remove"
+  | "restore"
+  | "link"
+  | "unlink"
+  | "set_attribute"
+  | "clear_attribute"
+  | "define_attribute"
+  | "create_equipment"
+  | "bind"
+  | "bind_connection"
+  | "unbind"
+  | "hide"
+  | "show"
+  | "add_alias"
+  | "remove_alias";
+
+export type EditResult = {
+  action: EditAction;
+  committed: boolean;
+  target: { id: string; name: string; curie: string; external_id: string | null } | null;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  descendants: number;
+  problems: string[];
+  notes?: string[]; // worth reading, not a failure: another thing going by the same alias
+};
+
+export type EditIn = {
+  action: EditAction;
+  target?: string;
+  name?: string;
+  parent?: string | null;
+  brick_class?: string;
+  space_type?: string | null;
+  source?: string;
+  external_id?: string;
+  key?: string;
+  value?: string | number | boolean | null;
+  unit?: string | null;
+  alias?: string; // add_alias / remove_alias
+  label?: string;
+  datatype?: string;
+  applies_to?: string[];
+  haystack_tag?: string | null;
+  location?: string | null; // create_equipment
+  connection?: string | null; // create_equipment / bind_connection
+  point?: string | null; // bind (a learned point id) / unbind (a model point)
+  note?: string;
+  commit?: boolean;
+};
+
+export type BindResult = {
+  action: string;
+  committed: boolean;
+  target: Sample | null;
+  points: Sample[];
+  problems: string[];
+};
+
+// --- acquisition: nodes, connections, learned points ---------------
+
+export type AcqNode = {
+  id: string;
+  code: string;
+  label: string;
+  host: string | null;
+  connections: number;
+  enabled: number;
+  bound_points: number;
+  last_sample_at: string | null;
+  samples_24h: number | null;
+  // the node's own fetch of its device configs (0.18.0)
+  config: "never" | "current" | "behind" | "error";
+  config_applied_at: string | null;
+  config_checked_at: string | null;
+  config_error: string | null;
+};
+
+export type Connection = {
+  id: string;
+  node: string;
+  kind: string;
+  label: string;
+  group: string | null;
+  address: string;
+  device_instance: number | null;
+  route_unknown: boolean;
+  credential: string | null; // the login it uses, by name
+  status: "unknown" | "ok" | "fail" | "disabled";
+  status_detail: string | null; // why
+  status_at: string | null; // when the evidence is from
+  device_path: string;
+  tuning_id: string;
+  tuning: string;
+  interval_s: number;
+  use_cov: boolean;
+  enabled: boolean;
+  equipment_id: string | null;
+  vendor: string | null;
+  model: string | null;
+  learned_points: number;
+  bound_points: number;
+  learned_at: string | null;
+  pushed_at: string | null;
+  last_sample_at: string | null;
+};
+
+export type TuningProfile = {
+  id: string;
+  kind: string;
+  name: string;
+  interval_s: number;
+  use_cov: boolean;
+  config: Record<string, unknown>;
+  connections: number;
+};
+
+export type LearnedPoint = {
+  id: string;
+  external_id: string;
+  name: string;
+  kind: string | null;
+  unit: string | null;
+  writable: boolean;
+  description: string | null;
+  bound_to: string | null;
+  missing: boolean;
+  unit_raw: string | null; // what the source calls its unit; set with unit null = unmapped
+  object: string | null; // the object on the device, short: AV1, BI3; a Modbus register: HR100
+};
+
+export type Unit = { symbol: string; name: string; quantity: string; qudt_iri: string | null };
+export type MapUnitResult = { raw: string; unit: string | null; committed: boolean; points: number; model_points: number; problems: string[] };
+
+export type WriteResult = {
+  action: string;
+  committed: boolean;
+  id: string | null;
+  after: Record<string, unknown>;
+  problems: string[];
+};
+
+export type ImportConnectionsResult = {
+  committed: boolean;
+  node: string;
+  created: number;
+  updated: number;
+  route_unknown: number;
+  networks_seen: Record<string, number>;
+  problems: string[];
+  notes: string[];
+};
+
+export type LearnResult = {
+  connection: string;
+  committed: boolean;
+  created: number;
+  updated: number;
+  missing: number;
+  problems: string[];
+};
+
+export type ModbusPoint = {
+  id: string;
+  register: string;
+  name: string;
+  table: string;
+  address: number;
+  data_type: string;
+  byte_order: string;
+  word_swap: boolean;
+  scale: number;
+  unit: string | null;
+  writable: boolean;
+  description: string | null;
+  bound_to: string | null;
+  value: number | boolean | null; // a live read
+  raw: number[] | null;
+  problem: string | null;
+};
+export type ModbusReading = {
+  address: number;
+  data_type: string;
+  byte_order: string;
+  word_swap: boolean;
+  value: number | null;
+  plausible: boolean;
+};
+export type ModbusReadResult = {
+  connection: string;
+  value: number | boolean | null;
+  raw: number[];
+  interpretations: ModbusReading[];
+  problems: string[];
+};
+export type ModbusParams = {
+  table: string;
+  address: number;
+  data_type: string;
+  byte_order: string;
+  word_swap: boolean;
+  scale: number;
+};
+
+export type TemplatePoint = Omit<ModbusPoint, "id" | "register" | "bound_to" | "value" | "raw" | "problem">;
+export type ModbusTemplate = {
+  id: string;
+  name: string;
+  description: string | null;
+  vendor: string | null;
+  model: string | null;
+  point_count: number;
+  updated_at: string | null;
+  points: TemplatePoint[];
+};
+export type ApplyTemplateResult = {
+  template: string;
+  committed: boolean;
+  created: number;
+  skipped: number;
+  devices: { connection: string; created: number; skipped: string[]; problem: string | null }[];
+  problems: string[];
+};
+
+export type PingLine = {
+  id: string | null;
+  connection: string;
+  kind: string | null;
+  ok: boolean;
+  ms: number | null;
+  detail: string | null;
+};
+
+export type PingResult = {
+  requested: number;
+  answered: number;
+  failed: number;
+  results: PingLine[];
+  problems: string[];
+};
+
+export type ConfigExportResult = {
+  node: string;
+  out_dir: string;
+  devices: { device_path: string; label: string; points: number }[];
+  deleted: string[];
+  skipped: string[];
+  script: string;
+  script_text: string;
+};
+
+export type TreeResult = { roots: Node[]; depth: number; nodes: number };
+
+export type Sample = { id: string; name: string; curie: string; external_id: string | null };
+
+export type CheckResult = {
+  code: string;
+  stage: string;
+  severity: "blocking" | "advisory";
+  description: string;
+  closes_by: string;
+  count: Count;
+  samples: Sample[];
+};
+
+export type CompletenessResult = {
+  site: string | null;
+  site_ids: string[];
+  stage: string | null;
+  checks: CheckResult[];
+  passes: boolean;
+  blocking_gaps: string[];
+};
+
+export type StatusResult = {
+  by_class: { curie: string; entities: number }[];
+  roots: number;
+  missing_from_source: number;
+  migrations_pending: string[];
+};
+
+export type ProposalGroup = {
+  group_key: string;
+  kind: string;
+  method: string;
+  proposed: Record<string, unknown>;
+  count: number;
+  confidence: number;
+  ids: number[];
+  subjects: Record<string, unknown>[];
+  evidence: unknown;
+};
+
+export type ProposalsResult = { scope: string; status: string; groups: ProposalGroup[]; total: number };
+
+export type Scope = { scope: string; pending: number; total: number; last: string };
+
+export type Vocabulary = {
+  column_roles: string[];
+  space_types: { code: string; label: string; standard: string }[];
+  location_classes: { curie: string; label: string }[];
+  proposal_kinds: string[];
+};
+
+export type ColumnInfo = {
+  name: string;
+  index: number;
+  non_empty: number;
+  distinct: number;
+  type: string;
+  unique: boolean;
+  samples: string[];
+};
+
+export type ProposeMappingResult = {
+  scope: string;
+  file: string;
+  source_system: string;
+  columns: Count;
+  values: Count;
+  groups: ProposalGroup[];
+  unclassified_columns: ColumnInfo[];
+  unclassified_values: { column: string; value: string; rows: number }[];
+  presets: { name: string; source: string; columns_used: number }[];
+};
+
+export type BuildMappingResult = {
+  scope: string;
+  name: string | null;
+  saved: boolean;
+  toml: string;
+  columns_used: string[];
+  pending: number;
+  problems: string[];
+  notes: string[];
+  hierarchy: string[];
+};
+
+export type LoadResult = {
+  committed: boolean;
+  run_id: number | null;
+  created: number;
+  updated: number;
+  unchanged: number;
+  reinstated: number;
+  skipped_other: number;
+  under: string | null;
+  linked: string | null;
+  missing: { external_id: string; name: string; curie: string }[];
+  problems: string[];
+  notes: string[];
+  locations: Count;
+};
+
+export type ColumnUse = {
+  column: string;
+  role: string;
+  label: string;
+  method: string;
+  confidence: number;
+};
+
+export type Doubt = {
+  column: string;
+  role: string;
+  label: string;
+  confidence: number;
+  note: string | null;
+  samples: string[];
+};
+
+export type QuickLoadResult = {
+  scope: string;
+  file: string;
+  source_system: string;
+  under: string | null;
+  kind: "sites" | "buildings" | "floors" | "rooms" | null;
+  rows: number;
+  preset: string | null;
+  columns: ColumnUse[];
+  unplaced: ColumnInfo[];
+  doubts: Doubt[];
+  all_columns: string[];
+  missing_role: string | null;
+  pending_groups: number;
+  mapping: string | null;
+  load: LoadResult | null;
+  committed: boolean;
+  problems: string[];
+  notes: string[];
+  summary: { statement: string; columns: string[]; unplaced: string[] };
+};
+
+export class ApiError extends Error {}
+
+// Every /api route needs a session (0.5.6). A 401 anywhere means the session
+// ended (signed out elsewhere, expired, role changed): the app shows sign-in.
+export const SIGNED_OUT = "plenum:signed-out";
+export function checkSignedIn(res: Response) {
+  if (res.status === 401) window.dispatchEvent(new Event(SIGNED_OUT));
+  // the proxy in front answers for a Plenum that is down
+  if (res.status >= 502 && res.status <= 504) window.dispatchEvent(new Event(OFFLINE));
+}
+
+// Plenum cannot be reached (0.17.1): the network or VPN dropped, or the
+// service is down. The app says so once, in a bar across the top, and asks
+// `/api/ping` until it answers. That route needs no session and touches none,
+// so asking never keeps anyone signed in.
+export const OFFLINE = "plenum:offline";
+export async function reachable(): Promise<boolean> {
+  try {
+    return (await fetch("/api/ping", { cache: "no-store" })).ok;
+  } catch {
+    return false;
+  }
+}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, { headers: { "content-type": "application/json" }, ...init });
+  } catch {
+    window.dispatchEvent(new Event(OFFLINE)); // no answer at all
+    throw new ApiError("Can't reach Plenum");
+  }
+  if (!res.ok) {
+    if (path !== "/api/auth/login") checkSignedIn(res);
+    let detail = res.statusText;
+    try {
+      detail = (await res.json()).detail ?? detail;
+    } catch {
+      /* not json */
+    }
+    throw new ApiError(String(detail));
+  }
+  return res.json() as Promise<T>;
+}
+
+const q = (params: Record<string, string | number | boolean | undefined | null>) => {
+  const u = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null) u.set(k, String(v));
+  const s = u.toString();
+  return s ? `?${s}` : "";
+};
+
+const post = <T,>(path: string, body: unknown) =>
+  call<T>(path, { method: "POST", body: JSON.stringify(body) });
+
+export type Upload = { path: string; name: string; bytes: number };
+
+// Diagnostics (0.24.0): how the install is keeping up. Admins only.
+export type DiagWarning = { id: string; text: string };
+export type DiagRow = { label: string; text: string; warn: boolean };
+// unit: "%" | "bytes" | "seconds" | "count"; points are [time, value]
+export type DiagChart = { label: string; unit: string; points: [string, number][]; line: number | null; top: number | null };
+export type DiagTable = { columns: string[]; rows: string[][] };
+export type DiagBlock = { title: string | null; rows: DiagRow[]; chart: DiagChart | null; table: DiagTable | null; note: string | null };
+export type DiagGroup = { title: string | null; note: string | null; warn: boolean; blocks: DiagBlock[] };
+export type DiagSection = { id: string; title: string; note: string | null; groups: DiagGroup[] };
+export type DiagLine = { key: string; label: string; value: number; default: number; unit: string };
+export type DiagView = "recent" | "long";
+export type Diagnostics = {
+  version: string;
+  view: DiagView;
+  at: string;
+  collected_at: string | null;
+  warnings: DiagWarning[];
+  lines: DiagLine[];
+  sections: DiagSection[];
+  size: [string, number][]; // long view: the number of points, each week
+};
+export const diagnosticsApi = {
+  read: (view: DiagView) => call<Diagnostics>(`/api/diagnostics?view=${view}`),
+  warnings: () => call<{ warnings: DiagWarning[] }>("/api/diagnostics/warnings"),
+  setLine: (key: string, value: number | null) =>
+    call<{ ok: boolean; key: string; value: number | null; problems: string[] }>(`/api/diagnostics/lines/${encodeURIComponent(key)}`, {
+      method: "PUT",
+      body: JSON.stringify({ value }),
+    }),
+};
+
+export const api = {
+  upload: async (f: File): Promise<Upload> => {
+    const body = new FormData();
+    body.append("file", f);
+    const res = await fetch("/api/upload", { method: "POST", body });
+    checkSignedIn(res);
+    if (!res.ok) throw new ApiError((await res.json().catch(() => ({}))).detail ?? res.statusText);
+    return res.json();
+  },
+  uploads: () => call<{ dir: string; files: Upload[] }>("/api/uploads"),
+  status: () => call<StatusResult>("/api/status"),
+  home: () => call<HomeResult>("/api/home"),
+  // equipment=false: spaces and the points on them only (Spatial);
+  // the equipment located there belongs to Mechanical's tree
+  // `hidden`: hidden buildings (and the sites hidden with them) too
+  tree: (root?: string, depth = 2, attributes = true, equipment = true, hidden = false) =>
+    call<TreeResult>(`/api/tree${q({ root, depth, attributes, equipment, hidden })}`),
+  completeness: (site?: string) => call<CompletenessResult>(`/api/completeness${q({ site })}`),
+  // The Brick check, and its approved deviations (0.12.1)
+  validateBrick: () => post<BrickCheckResult>("/api/validate-brick", {}),
+  approveDeviations: (findings: BrickFinding[], reason: string) =>
+    post<DeviationEdit>("/api/brick/deviations", {
+      findings: findings.map((f) => ({
+        subject: f.subject.id,
+        path: f.path,
+        object: f.object?.id ?? null,
+        component: f.component,
+      })),
+      reason,
+      commit: true,
+    }),
+  revokeDeviation: (id: string) =>
+    post<DeviationEdit>(`/api/brick/deviations/${encodeURIComponent(id)}/revoke`, { commit: true }),
+  // The Brick in use, and upgrading it (0.18.10): check a release file
+  // against the model, then load the one that was checked
+  brickRelease: () => call<BrickRelease>("/api/brick/release"),
+  brickUpgradeCheck: async (f: File): Promise<BrickUpgradeResult> => {
+    const body = new FormData();
+    body.append("file", f);
+    const res = await fetch("/api/brick/upgrade", { method: "POST", body });
+    checkSignedIn(res);
+    if (!res.ok) throw new ApiError((await res.json().catch(() => ({}))).detail ?? res.statusText);
+    return res.json();
+  },
+  brickUpgradeLoad: (sha256: string) => post<BrickUpgradeResult>("/api/brick/upgrade/load", { sha256 }),
+  brickUpgradeDiscard: () => post<BrickUpgradeResult>("/api/brick/upgrade/discard", {}),
+  scopes: () => call<{ scopes: Scope[] }>("/api/scopes"),
+  proposals: (scope: string, status = "pending") =>
+    call<ProposalsResult>(`/api/proposals/${encodeURIComponent(scope)}${q({ status })}`),
+  vocabulary: () => call<Vocabulary>("/api/vocabulary"),
+  decide: (body: {
+    decision: "accept" | "correct" | "reject";
+    group_key?: string;
+    ids?: number[];
+    value?: Record<string, unknown>;
+    scope?: string;
+    by?: string;
+    note?: string;
+  }) => post<{ decision: string; decided: number; aliases_learned: number; ids: number[] }>("/api/decide", body),
+  proposeMapping: (file: string, scope: string, source_system: string) =>
+    post<ProposeMappingResult>("/api/propose-mapping", { file, scope, source_system }),
+  propose: (body: {
+    scope: string;
+    kind: string;
+    subject: Record<string, unknown>;
+    proposed: Record<string, unknown>;
+    evidence?: Record<string, unknown>;
+  }) => post<{ id: number }>("/api/propose", body),
+  buildMapping: (body: { scope: string; name?: string; source_system: string; file?: string; commit: boolean }) =>
+    post<BuildMappingResult>("/api/build-mapping", body),
+  loadLocations: (body: { file: string; mapping?: string; source?: string; commit: boolean }) =>
+    post<LoadResult>("/api/load-locations", body),
+  quickLoad: (body: {
+    file: string;
+    under?: string | null;
+    source?: string;
+    kind?: string | null;
+    answers?: Record<string, { role: string; key?: string }>;
+    scope?: string;
+    commit: boolean;
+  }) => post<QuickLoadResult>("/api/quick-load", body),
+  edit: (body: EditIn) => post<EditResult>("/api/edit", body),
+  bindEdit: (body: EditIn) => post<BindResult>("/api/edit", body),
+  // count=false leaves samples_24h null: it is a count over a day of samples,
+  // asked for afterwards by the one place that shows it (Settings, Nodes)
+  nodes: (count = false) => call<{ nodes: AcqNode[] }>(`/api/nodes?count=${count}`),
+  setNode: (code: string, body: { code: string; label?: string | null; host?: string | null }) =>
+    call<WriteResult>(`/api/nodes/${code}`, { method: "PUT", body: JSON.stringify(body) }),
+  registerNode: (body: { code: string; label?: string; host?: string }) =>
+    post<WriteResult>("/api/nodes", body),
+  connections: (node?: string, group?: string) =>
+    call<{ connections: Connection[] }>(`/api/connections${q({ node, group })}`),
+  addConnection: (body: {
+    node: string;
+    kind: string;
+    label: string;
+    address: string;
+    device_path: string;
+    device_instance?: number | null;
+    group?: string | null;
+    tuning?: string | null;
+    vendor?: string | null;
+    model?: string | null;
+  }) => post<WriteResult>("/api/connections", body),
+  setConnection: (
+    id: string,
+    body: {
+      credential?: string | null; // a credential name; "" detaches
+      tuning?: string | null;
+      enabled?: boolean | null;
+      group?: string | null;
+      label?: string | null;
+      address?: string | null;
+      device_instance?: number | null;
+      vendor?: string | null;
+      model?: string | null;
+      notes?: string | null;
+    },
+  ) => call<WriteResult>(`/api/connections/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  tuning: (kind?: string) => call<{ profiles: TuningProfile[] }>(`/api/tuning${q({ kind })}`),
+  addTuning: (body: { kind: string; name: string; interval_s: number; use_cov?: boolean; config?: Record<string, unknown> }) =>
+    post<WriteResult>("/api/tuning", body),
+  setTuning: (id: string, body: { name?: string; interval_s?: number; use_cov?: boolean; config?: Record<string, unknown> }) =>
+    call<WriteResult>(`/api/tuning/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  removeTuning: (id: string) => call<WriteResult>(`/api/tuning/${id}`, { method: "DELETE" }),
+  assignTuning: (connections: string[], profile: string) =>
+    post<WriteResult>("/api/tuning/assign", { connections, profile }),
+  importDevices: (body: {
+    node: string;
+    file: string;
+    prefix: string;
+    tuning?: string | null;
+    routers?: Record<string, string> | null;
+    columns?: Record<string, string> | null;
+    commit: boolean;
+  }) => post<ImportConnectionsResult>("/api/connections/import", body),
+  removeConnection: (id: string) => call<WriteResult>(`/api/connections/${id}`, { method: "DELETE" }),
+  learnedPoints: (id: string) => call<{ connection: string; points: LearnedPoint[] }>(`/api/connections/${id}/points`),
+  learn: (id: string, body: { local_address?: string | null; timeout_s?: number } = {}) =>
+    post<LearnResult>(`/api/connections/${id}/learn`, body),
+  units: (q = "", limit = 12) =>
+    call<{ query: string | null; total: number; units: Unit[] }>(
+      `/api/units?limit=${limit}` + (q ? `&q=${encodeURIComponent(q)}` : ""),
+    ),
+  mapUnit: (raw: string, unit: string) => post<MapUnitResult>("/api/units/map", { raw, unit }),
+  modbusPoints: (id: string, live = false) =>
+    call<{ connection: string; address: string; live: boolean; points: ModbusPoint[]; problems: string[] }>(
+      `/api/connections/${id}/modbus/points${live ? "?live=true" : ""}`,
+    ),
+  setModbusPoint: (
+    id: string,
+    body: ModbusParams & { name: string; unit: string | null; writable: boolean; point?: string | null },
+  ) => post<WriteResult>(`/api/connections/${id}/modbus/points`, body),
+  removeModbusPoint: (id: string, point: string) =>
+    call<WriteResult>(`/api/connections/${id}/modbus/points/${point}`, { method: "DELETE" }),
+  modbusTemplates: (template?: string) =>
+    call<{ templates: ModbusTemplate[]; problems: string[] }>(
+      "/api/modbus/templates" + (template ? `?template=${encodeURIComponent(template)}` : ""),
+    ),
+  saveModbusTemplate: (body: { connection: string; name: string; description?: string | null; replace?: boolean }) =>
+    post<WriteResult>("/api/modbus/templates", body),
+  applyModbusTemplate: (template: string, connections: string[]) =>
+    post<ApplyTemplateResult>(`/api/modbus/templates/${template}/apply`, { connections }),
+  removeModbusTemplate: (template: string) =>
+    call<WriteResult>(`/api/modbus/templates/${template}`, { method: "DELETE" }),
+  modbusRead: (id: string, body: ModbusParams) => post<ModbusReadResult>(`/api/connections/${id}/modbus/read`, body),
+  ping: (connections: string[], timeout_s?: number) =>
+    post<PingResult>("/api/connections/ping", { connections, ...(timeout_s ? { timeout_s } : {}) }),
+  exportConfig: (code: string, timezone?: string | null) =>
+    post<ConfigExportResult>(`/api/nodes/${encodeURIComponent(code)}/export-config`, { timezone }),
+  removed: () =>
+    call<{ removed: { id: string; name: string; curie: string; external_id: string | null }[] }>(
+      "/api/removed",
+    ),
+  hidden: () =>
+    call<{
+      hidden: { id: string; name: string; curie: string; external_id: string | null }[];
+      sites: { id: string; name: string; curie: string }[];
+    }>("/api/hidden"),
+  // help: the text the agent answers from too; no topic lists what there is
+  help: (topic?: string) =>
+    call<{ topics: { topic: string; title: string }[]; topic: string | null; title: string | null; text: string | null }>(
+      "/api/help" + (topic ? `/${encodeURIComponent(topic)}` : ""),
+    ),
+  // Mechanical (0.8.0): equipment, its parts, and what feeds what
+  // with the points of each equipment and space: the tree lists them
+  mechanical: (under?: string | null) =>
+    call<MechanicalResult>("/api/mechanical?points=true" + (under ? `&under=${encodeURIComponent(under)}` : "")),
+  // the same without points: for picking an equipment or a loop from a list
+  mechanicalList: (under: string) => call<MechanicalResult>(`/api/mechanical?under=${encodeURIComponent(under)}`),
+  brickClasses: (kind: ClassKind = "Equipment", q = "", limit = 40, under?: string) =>
+    call<{ kind: string; classes: ClassOption[]; loaded: boolean }>(
+      `/api/brick-classes?kind=${kind}&limit=${limit}` +
+        (q ? `&q=${encodeURIComponent(q)}` : "") +
+        (under ? `&under=${encodeURIComponent(under)}` : ""),
+    ),
+  suggestPointNames: (target: string, points: string[]) =>
+    post<{ target: Sample | null; points: PointToName[]; taken: string[] }>(
+      "/api/points/suggest",
+      { target, points },
+    ),
+  bindPoints: (target: string, points: { point: string; brick_class: string; qualifier: string | null }[]) =>
+    post<BindResult>("/api/points/bind", { target, points, commit: true }),
+  setPointLocation: (point: string, located_in: string | null) =>
+    call<EditResult>(`/api/points/${point}/location`, {
+      method: "PUT",
+      body: JSON.stringify({ located_in, commit: true }),
+    }),
+  // what a point already has: only what is given changes. unit "" = the device's again
+  setPoint: (point: string, body: { brick_class?: string; qualifier?: string; unit?: string }) =>
+    call<EditResult>(`/api/points/${point}`, { method: "PUT", body: JSON.stringify({ ...body, commit: true }) }),
+  // Data integration (0.21.0): every point of a building, the same class or
+  // unit for several, and how a point's number is made from what its device sends
+  points: (building?: string | null, missing?: "unit" | null) =>
+    call<PointsResult>(
+      "/api/points?" +
+        new URLSearchParams({ ...(building ? { building } : {}), ...(missing ? { missing } : {}) }).toString(),
+    ),
+  setPoints: (points: string[], body: { brick_class?: string; unit?: string }) =>
+    post<SetPointsResult>("/api/points/set", { points, ...body, commit: true }),
+  // commit false: what the point's latest sample would read (before.reads, after.reads)
+  adjustPoint: (
+    point: string,
+    body: { multiply?: number; divide?: number; add?: number; convert_from?: string; convert_to?: string },
+    commit: boolean,
+  ) => call<EditResult>(`/api/points/${point}/adjust`, { method: "PUT", body: JSON.stringify({ ...body, commit }) }),
+  // Trends (0.22.0): points over time, read from the analytics store
+  trend: (points: string[], start: string, end: string, interval: string, tz: string) =>
+    call<TrendResult>(
+      `/api/trends?points=${points.join(",")}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}` +
+        `&interval=${interval}&tz=${encodeURIComponent(tz)}`,
+    ),
+  trendPoints: (under?: string | null) =>
+    call<{ meter_points: MechPoint[]; stored: string[]; problems: string[] }>(
+      "/api/trends/points" + (under ? `?under=${encodeURIComponent(under)}` : ""),
+    ),
+  virtualPoints: (building?: string | null) =>
+    call<{ points: VirtualPoint[]; problems: string[] }>("/api/virtual-points" + (building ? `?building=${building}` : "")),
+  virtualProposals: (building?: string | null) =>
+    call<{ proposals: VirtualProposal[]; notes: string[] }>("/api/virtual-points/proposals" + (building ? `?building=${building}` : "")),
+  checkVirtual: (ask: VirtualAsk) => post<VirtualCheck>("/api/virtual-points/check", ask),
+  previewVirtual: (ask: VirtualAsk) => post<VirtualPreview>("/api/virtual-points/preview", ask),
+  makeVirtual: (body: VirtualBody & { owner: string }) => post<EditResult>("/api/virtual-points", { ...body, commit: true }),
+  setVirtual: (point: string, body: VirtualBody) =>
+    call<EditResult>(`/api/virtual-points/${point}`, { method: "PUT", body: JSON.stringify({ ...body, commit: true }) }),
+  detachVirtual: (point: string) => post<TemplateResult>(`/api/virtual-points/${point}/detach`, { commit: true }),
+  virtualTemplates: () => call<{ templates: VirtualTemplate[]; problems: string[] }>("/api/virtual-templates"),
+  checkTemplate: (ask: { for_class: string; formula: string; point_name?: string; template?: string | null }) =>
+    post<TemplateCheck>("/api/virtual-templates/check", ask),
+  // what a template's formula can name on a kind of equipment (0.25.1)
+  templatePoints: (for_class: string) => call<TemplatePoints>(`/api/virtual-templates/points?for_class=${encodeURIComponent(for_class)}`),
+  makeTemplate: (body: TemplateBody, commit = true) => post<TemplateResult>("/api/virtual-templates", { ...body, commit }),
+  setTemplate: (template: string, body: TemplateBody, commit = true) =>
+    call<TemplateResult>(`/api/virtual-templates/${template}`, { method: "PUT", body: JSON.stringify({ ...body, commit }) }),
+  applyTemplate: (template: string, ask: { building?: string | null; only?: string[]; commit: boolean }) =>
+    post<TemplateResult>(`/api/virtual-templates/${template}/apply`, ask),
+  removeTemplate: (template: string, remove_points: boolean) =>
+    post<TemplateResult>(`/api/virtual-templates/${template}/remove`, { remove_points, commit: true }),
+  removeVirtual: (point: string) => post<EditResult>(`/api/virtual-points/${point}/remove`, { commit: true }),
+  pointHistory: (point: string) => call<PointHistory>(`/api/points/${point}/history`),
+  // commit false: how many samples it would rewrite
+  correctPointHistory: (point: string, since: string | null, commit: boolean) =>
+    post<PointHistoryChange>(`/api/points/${point}/history/correct`, { since, commit }),
+  undoPointHistory: (correction: string) =>
+    post<PointHistoryChange>(`/api/points/history/${correction}/undo`, { commit: true }),
+  addPointClass: (label: string, parent: string) =>
+    post<EditResult>("/api/point-classes", { label, parent, commit: true }),
+  // a loop or a system (0.8.1): what equipment is fed with, Brick's way
+  addCollection: (body: {
+    name: string;
+    brick_class: string;
+    part_of?: string | null;
+    located_in?: string | null;
+  }) => post<EditResult>("/api/mechanical/collections", body),
+  addEquipment: (body: {
+    name: string;
+    brick_class: string;
+    part_of?: string | null;
+    fed_by?: string | null;
+    located_in?: string | null;
+    on?: string[]; // the loops it is on
+    metered_only?: boolean; // what only a meter measures: made in Utilities
+  }) => post<EditResult>("/api/mechanical/equipment", body),
+  setEquipment: (
+    id: string,
+    body: { brick_class?: string; located_in?: string; clear_location?: boolean },
+  ) => call<EditResult>(`/api/mechanical/equipment/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  // Utilities (0.11.0): meters, what is under them, what they measure
+  utilities: (under?: string | null) => call<UtilitiesResult>("/api/utilities" + (under ? `?under=${encodeURIComponent(under)}` : "")),
+  meterLink: (meter: string, predicate: "hasSubMeter" | "meters", object: string, remove = false) =>
+    post<EditResult>("/api/utilities/links", { meter, predicate, object, remove }),
+  // a second meter like this one: same kind, place, parent and what it measures
+  duplicateMeter: (meter: string) => post<EditResult>(`/api/utilities/meters/${meter}/duplicate`, {}),
+  setMeterIdentifier: (meter: string, body: { meter_id?: string; account?: string }) =>
+    call<EditResult>(`/api/utilities/meters/${meter}/identifiers`, { method: "PUT", body: JSON.stringify(body) }),
+  setMeterVirtual: (meter: string, virtual: boolean) =>
+    call<EditResult>(`/api/utilities/meters/${meter}/virtual`, { method: "PUT", body: JSON.stringify({ virtual }) }),
+  // the facts a class is expected to have (an equipment's: maker, model, asset tag, control)
+  attributeDefs: (curie: string) => call<{ defs: AttributeDef[] }>(`/api/attribute-defs${q({ curie })}`),
+  // an equipment's record id where its history is today; "" takes it off
+  setHistorianId: (equipment: string, value: string) =>
+    call<EditResult>(`/api/equipment/${equipment}/historian-id`, { method: "PUT", body: JSON.stringify({ value }) }),
+  // an equipment type Brick does not have, under the class it is a kind of
+  addEquipmentClass: (label: string, parent: string) => post<EditResult>("/api/equipment-classes", { label, parent }),
+  // where the boxes of one picture were put (0.10.0); empty positions resets it
+  diagramPositions: (view: string) =>
+    call<{ view: string; positions: Record<string, [number, number]> }>(`/api/diagram/positions?view=${encodeURIComponent(view)}`),
+  saveDiagramPositions: (view: string, positions: Record<string, [number, number]>) =>
+    call<{ view: string; positions: Record<string, [number, number]>; problems: string[] }>("/api/diagram/positions", {
+      method: "PUT",
+      body: JSON.stringify({ view, positions }),
+    }),
+  // a zone from a supply box and its exhaust partner: it takes over their rooms
+  addZone: (body: { name?: string | null; supply: string[]; exhaust: string[] }) =>
+    post<EditResult>("/api/mechanical/zones", body),
+  // the boxes get their rooms back: no link is lost
+  removeZone: (id: string) => call<EditResult>(`/api/mechanical/zones/${id}`, { method: "DELETE" }),
+  link: (subject: string, object: string, predicate: "feeds" | "hasPart" = "feeds", remove = false) =>
+    post<EditResult>("/api/mechanical/links", { subject, object, predicate, remove }),
+};
+
+// --- Mechanical ----------------------------------------------------------
+
+// The other end of a link: enough to show it and jump to it.
+export type MechRef = {
+  id: string;
+  name: string;
+  curie: string;
+  kind: "equipment" | "location" | "collection";
+  label: string; // the class in words: "Chiller Plant"
+};
+
+export type ClassKind = "Equipment" | "Point" | "Location" | "Collection";
+
+// A loop (the equipment on one circuit) or a system (what loops belong to).
+export type MechCollection = {
+  id: string;
+  name: string;
+  curie: string;
+  label: string;
+  is_loop: boolean;
+  located_in: MechRef | null;
+  building: MechRef | null;
+  part_of: MechRef | null; // a loop's system
+  loops: MechRef[]; // a system's loops
+  members: MechRef[]; // the equipment on a loop
+  carries: Medium | null; // a loop's medium, from its Brick class: the colour the diagram draws it in
+};
+
+export type MechEquipment = {
+  id: string;
+  name: string;
+  curie: string;
+  label: string;
+  located_in: MechRef | null; // where it physically is — not what it serves
+  building: MechRef | null; // the building that is, or is in: tells two VAV-101s apart
+  part_of: MechRef | null;
+  parts: MechRef[];
+  feeds: MechRef[]; // equipment first, then locations
+  fed_by: MechRef[]; // equipment, or a space (an exhaust box is fed by its room)
+  loops: MechRef[]; // the loops it is on: what it is fed with
+  points: number;
+  historian_id: string | null; // its record id in the system that holds its history today
+  aliases?: string[]; // the other names it goes by (0.14.6)
+  attributes?: Record<string, EquipmentFact>; // the facts on it, by key (0.17.9)
+};
+// A fact on an equipment (0.17.9): its maker, model, asset tag, how it is
+// controlled. `source` is whose value is in force: "operator", or the system
+// or document a table of equipment was said to come from.
+export type EquipmentFact = { value: unknown; unit: string | null; source: string };
+// An HVAC zone (0.12.0): Brick's and REC's. The supply boxes feed it, it feeds
+// the exhaust boxes, and it holds the rooms — once, for both sides.
+export type MechZone = {
+  id: string;
+  name: string;
+  curie: string;
+  label: string;
+  located_in: MechRef | null; // its floor; the building, when its rooms span floors
+  building: MechRef | null;
+  supply: MechRef[];
+  exhaust: MechRef[];
+  rooms: MechRef[];
+};
+export type Medium = "chilled_water" | "hot_water" | "condenser_water" | "air";
+
+// Utilities (0.11.0)
+export type Meter = {
+  id: string;
+  name: string;
+  curie: string;
+  label: string;
+  utility: string; // the utility-level Brick class, by local name; "" when the class does not say
+  utility_label: string;
+  located_in: MechRef | null;
+  building: MechRef | null;
+  submeter_of: MechRef | null;
+  submeters: MechRef[];
+  meters: MechRef[]; // what it measures: buildings, spaces, equipment, loops and systems
+  virtual: boolean;
+  building_meter: boolean; // typed as a Building … Meter: read for the building's total
+  meter_id: string | null;
+  account: string | null;
+  account_shared_with: MechRef[]; // the other meters on the same utility account
+  historian_id: string | null;
+  points: number;
+  aliases?: string[]; // the other names it goes by (0.14.6)
+};
+export type UtilitiesResult = {
+  scope: MechRef | null;
+  meters: Meter[];
+  utilities: { key: string; label: string; meters: number }[];
+  measured: MechRef[]; // what the meters shown measure, each once
+  custom: CustomItem[]; // what only a meter knows, measured or not
+  totals: UtilityTotal[]; // each building's total per utility, as it would be published
+};
+// How a building's total for one utility stands (0.14.3). Several counted
+// meters are added together; a note says so in words.
+export type UtilityTotal = {
+  building: MechRef;
+  utility: string;
+  utility_label: string;
+  status: "total" | "shared";
+  counted: MechRef[];
+  not_counted: MechRef[];
+  note: string | null;
+};
+// What a meter measures that Mechanical does not build (0.11.8): an
+// MRI, a transformer, a breaker panel. Equipment, made and listed here.
+export type CustomItem = {
+  id: string;
+  name: string;
+  curie: string;
+  label: string;
+  located_in: MechRef | null;
+  building: MechRef | null;
+  historian_id: string | null;
+  metered_by: MechRef[]; // none: not measured yet
+  aliases?: string[]; // the other names it goes by (0.14.6)
+};
+
+// a model point as the mechanical tree lists it, under its owner (0.8.6)
+export type MechPoint = {
+  id: string;
+  name: string;
+  curie: string;
+  label: string;
+  owner: string;
+  owner_kind: "equipment" | "location" | "collection";
+  source_name: string | null;
+  connection: string | null;
+  unit: string | null;
+  located_in: MechRef | null;
+};
+
+export type MechanicalResult = {
+  scope: MechRef | null;
+  equipment: MechEquipment[];
+  roots: string[]; // where a top-down tree starts
+  collections: MechCollection[]; // systems, then loops
+  zones: MechZone[]; // the HVAC zones, by name
+  points: MechPoint[]; // of that equipment, and the ones spaces own
+};
+
+export type ClassOption = { curie: string; label: string; parent: string | null; own?: boolean };
+// a learned point about to be named (0.8.4): what the device calls it, and the
+// name remembered for that, if one was given before
+export type PointToName = {
+  id: string;
+  device_name: string;
+  connection: string;
+  kind: string | null;
+  unit: string | null;
+  bound_to: string | null;
+  suggestion: ClassOption | null;
+  object: string | null; // the object on the device, short: AV1, BI3
+};
+
+// --- agent panel ------------------------------------------------------------
+
+export type AgentConfig = {
+  provider: string;
+  model: string;
+  base_url: string | null;
+  region: string | null;
+  configured: boolean;
+  reason: string;
+};
+
+export type AgentEvent =
+  | { type: "conversation"; id: string }
+  | { type: "text"; text: string }
+  | { type: "tool_use"; name: string; input: Record<string, unknown> }
+  | { type: "tool_result"; name: string; ok: boolean; preview: string }
+  | { type: "done"; stop: string }
+  | { type: "error"; text: string };
+
+export const agentApi = {
+  config: () => call<AgentConfig>("/api/agent/config"),
+  // Streams server-sent events; `onEvent` is called for each one.
+  chat: async (
+    conversationId: string | null,
+    message: string,
+    onEvent: (e: AgentEvent) => void,
+    context?: Record<string, string | undefined>,
+    extra?: { allow_commit?: boolean; files?: string[] },
+  ) => {
+    const res = await fetch("/api/agent/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ conversation_id: conversationId, message, context, ...extra }),
+    });
+    checkSignedIn(res);
+    if (!res.ok || !res.body) {
+      let detail = res.statusText;
+      try {
+        detail = (await res.json()).detail ?? detail;
+      } catch {
+        /* not json */
+      }
+      throw new ApiError(String(detail));
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        for (const line of chunk.split("\n")) if (line.startsWith("data: ")) onEvent(JSON.parse(line.slice(6)));
+      }
+    }
+  },
+};
+
+// Pages listen for this to refetch after the agent (or another tab) wrote.
+// Home's "ask the agent" box hands its text to the agent panel (0.17.5)
+export const ASK_AGENT = "plenum:ask-agent";
+
+// The home page (0.17.5): mirrors plenum.ops.home
+export type HomeBuilding = {
+  id: string;
+  name: string;
+  code: string | null;
+  site: string | null;
+  hidden: boolean;
+  spatial: number;
+  mechanical: number;
+  utilities: number;
+  points: number;
+  bound: number;
+  devices: number;
+  devices_failing: number;
+  last_sample_at: string | null;
+  sampling: boolean;
+  published: "never" | "unpublished" | "changed" | "current";
+  published_at: string | null;
+};
+export type HomeAttention = {
+  about: "model" | "point data";
+  count: number;
+  text: string;
+  detail: string | null;
+  page: string | null;
+  blocking: boolean;
+};
+export type HomeResult = {
+  owner: string | null;
+  version: string;
+  totals: {
+    sites: number;
+    buildings: number;
+    spatial: number;
+    mechanical: number;
+    utilities: number;
+    points: number;
+    bound: number;
+    devices: number;
+  };
+  buildings: HomeBuilding[];
+  attention: HomeAttention[];
+  nodes: { code: string; label: string; devices: number; bound_points: number; last_sample_at: string | null; sampling: boolean }[];
+  store_configured: boolean;
+  migrations_pending: number;
+};
+
+export const CHANGED = "plenum:changed";
+export const notifyChanged = () => window.dispatchEvent(new Event(CHANGED));
+
+// --- settings ----------------------------------------------------------------
+
+export type SettingField = {
+  key: string;
+  secret: boolean;
+  source: "server" | "app" | null;
+  value: string | null;
+  length: number;
+};
+
+export type Owner = { owner_name: string | null };
+
+export type Role = "admin" | "operator" | "viewer";
+export type Me = { username: string; role: Role; idle_hours?: number }; // idle_hours: signed out after this long without activity
+export type AppUser = {
+  username: string;
+  display_name: string | null;
+  role: Role;
+  created_at: string;
+  last_login_at: string | null;
+  disabled: boolean;
+  sessions: number;
+};
+export type UserWrite = { action: string; username: string; committed: boolean; problems: string[] };
+
+export const authApi = {
+  me: () => call<Me>("/api/auth/me"),
+  login: (username: string, password: string) => post<Me>("/api/auth/login", { username, password }),
+  logout: () => post<{ ok: boolean }>("/api/auth/logout", {}),
+  changePassword: (current_password: string, new_password: string) =>
+    post<UserWrite>("/api/auth/password", { current_password, new_password }),
+};
+
+// Access tokens (0.13.0): the sign-in for the MCP endpoint over HTTP (/mcp).
+export type AccessToken = {
+  id: string;
+  username: string;
+  name: string;
+  prefix: string;
+  created_at: string;
+  expires_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  revoked_by: string | null;
+  active: boolean;
+};
+export type TokenWrite = {
+  ok: boolean;
+  committed: boolean;
+  token: AccessToken | null;
+  secret: string | null; // the token itself: only in the answer that made it
+  problems: string[];
+};
+// For someone connecting a client (0.17.3): can the host's certificate
+// authority be downloaded, and why were recent connections refused.
+export type Refusal = { at: string; ip: string | null; reason: string };
+export type ConnectInfo = { ca: boolean; refused: Refusal[] };
+
+export const tokensApi = {
+  connect: () => call<ConnectInfo>("/api/auth/connect"),
+  list: (everyone = false) =>
+    call<{ tokens: AccessToken[] }>(`/api/auth/tokens${everyone ? "?everyone=true" : ""}`),
+  create: (name: string, days: number) => post<TokenWrite>("/api/auth/tokens", { name, days }),
+  revoke: (id: string) => post<TokenWrite>(`/api/auth/tokens/${encodeURIComponent(id)}/revoke`, {}),
+};
+
+export const usersApi = {
+  list: () => call<{ users: AppUser[] }>("/api/users"),
+  add: (body: { username: string; password: string; role: Role; display_name?: string }) =>
+    post<UserWrite>("/api/users", body),
+  update: (username: string, body: { role?: Role; disabled?: boolean; password?: string }) =>
+    call<UserWrite>(`/api/users/${encodeURIComponent(username)}`, { method: "PUT", body: JSON.stringify(body) }),
+  endSessions: (username: string) =>
+    call<UserWrite>(`/api/users/${encodeURIComponent(username)}/sessions`, { method: "DELETE" }),
+};
+
+// The credential store (decisions 2026-11-09). Write-only: no call returns a
+// secret. Node tokens are issued on the host (`plenum node token`), never here.
+export type StoredCredential = {
+  name: string;
+  kind: "login" | "token" | "certificate";
+  username: string | null;
+  description: string | null;
+  set_by: string | null;
+  updated_at: string | null;
+  used_by: number;
+  nodes: string[];
+  last_used_at: string | null;
+  source_kind: string; // the kind of data source it logs in to
+  ref: string;
+};
+export type KeyStatus = { ok: boolean; path: string; sealed: boolean; kid?: string; store_kid: string | null; problem?: string };
+export type CredentialWrite = { action: string; name: string; committed: boolean; problems: string[] };
+export type NodeToken = {
+  id: string;
+  node: string;
+  prefix: string;
+  created_by: string | null;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+};
+export type CredentialEvent = {
+  at: string;
+  action: string;
+  credential: string | null;
+  node: string | null;
+  actor: string | null;
+  detail: string | null;
+};
+
+export const credentialsApi = {
+  list: (source?: string) =>
+    call<{ credentials: StoredCredential[]; key: KeyStatus }>(
+      "/api/credentials" + (source ? `?source=${encodeURIComponent(source)}` : ""),
+    ),
+  create: (body: { name: string; secret: string; kind: string; username?: string; description?: string; source_kind?: string }) =>
+    post<CredentialWrite>("/api/credentials", body),
+  update: (name: string, body: { secret?: string; username?: string; description?: string }) =>
+    call<CredentialWrite>(`/api/credentials/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify(body) }),
+  remove: (name: string) =>
+    call<CredentialWrite>(`/api/credentials/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  events: (source?: string, limit = 50) =>
+    call<{ events: CredentialEvent[] }>(
+      `/api/credentials/events?limit=${limit}` + (source ? `&source=${encodeURIComponent(source)}` : ""),
+    ),
+  tokens: (node: string) => call<{ tokens: NodeToken[] }>(`/api/nodes/${encodeURIComponent(node)}/tokens`),
+  revokeTokens: (node: string) =>
+    call<CredentialWrite>(`/api/nodes/${encodeURIComponent(node)}/tokens`, { method: "DELETE" }),
+};
+
+// Publish (0.14.0): what of the model is in the analytics store.
+export type PublishArea = "buildings" | "spatial" | "mechanical" | "utilities" | "wiki" | "points";
+export type AreaState = {
+  status: "never" | "changed" | "current";
+  publish_no: number | null;
+  published_at: string | null;
+  published_by: string | null;
+  items: number | null; // what the last publish wrote
+  blocked: string | null; // why it cannot be published yet
+  count: number; // what the model holds now: floors and rooms, or equipment, zones and loops
+};
+// A building's point data (0.19.0). `status` is its points as published:
+// never (not started), current, or changed (a point bound, changed or removed
+// since, which waits for a person). `streaming` is whether its samples are
+// being copied to the store now.
+export type PointsState = AreaState & {
+  streaming: boolean;
+  started_at: string | null;
+  started_by: string | null;
+  stopped_at: string | null;
+  stopped_by: string | null;
+  newest_sent: string | null; // the newest sample in the store
+  last_run_at: string | null;
+  last_error: string | null; // why the last run sent nothing
+  flowing: number; // points whose samples are being sent
+  waiting: number; // bound points held for a person
+  removed: number; // published points gone from the model; their samples stay
+};
+// A sampling rule (0.19.1): which samples of a group of points are kept in the
+// analytics store. Set by asking the agent; read here.
+export type SamplingRule = {
+  id: string;
+  target: "all" | "kind" | "class";
+  group: string; // how it is asked for: all | kind:bool | brick:Energy_Sensor
+  group_words: string;
+  default: boolean; // by kind of value, or for any other point: not a rule for a class
+  keep: "every" | "interval" | "change";
+  words: string; // "every 15 minutes, on the clock"
+  set_by: string | null;
+  set_at: string | null;
+  points: number; // bound points it decides for now
+  problem: string | null; // why it decides nothing
+};
+// read_every: how often the devices are read, which is what "every sample" comes to
+export type SamplingRules = { rules: SamplingRule[]; points: number; read_every: string | null };
+export type PublishStore = {
+  host: string | null;
+  port: number;
+  database: string;
+  username: string | null;
+  secure: boolean;
+  password_set: boolean;
+  sample_days: number; // how long Plenum keeps a sample once it is in the store
+  configured: boolean;
+  problems: string[];
+};
+export type PublishBuilding = {
+  id: string;
+  name: string;
+  code: string | null;
+  site: string | null;
+  hidden: boolean;
+  spatial: AreaState;
+  mechanical: AreaState;
+  utilities: AreaState;
+  wiki: AreaState; // its wiki page (0.15.0): count is 1 when it has one
+  points: PointsState; // its point data (0.19.0): count is its bound points
+};
+export type PublishStatus = {
+  store: PublishStore;
+  design_version: number;
+  building_list: AreaState;
+  building_count: number;
+  buildings: PublishBuilding[];
+  unplaced: Record<string, string[]>; // equipment, zones, loops, meters in no building
+  added: string[];
+  records_changed: number; // buildings whose own record the store does not hold as the model has it // building totals that are several meters added together, in words
+  log: {
+    publish_no: number;
+    published_at: string;
+    published_by: string | null;
+    building: string | null;
+    area: string;
+    rows: number;
+  }[];
+};
+export type PublishResult = {
+  action?: string;
+  area: string;
+  target: { id: string; name: string } | null;
+  committed: boolean;
+  publish_no: number | null;
+  changed: boolean;
+  items: number;
+  rows: Record<string, number>;
+  dropped: string[];
+  record: boolean; // a spatial or wiki publish that also sends the building's own record
+  withdrawn?: boolean; // a wiki publish of a page that was taken down: it leaves the store
+  problems: string[];
+};
+// Every area published before and changed since, published again in one step (0.14.5).
+export type PublishChangedResult = {
+  committed: boolean;
+  areas: { building: string; code: string | null; area: string; first: boolean }[];
+  problems: string[];
+};
+export type PublishStoreIn = {
+  host: string;
+  username: string;
+  port: number;
+  database: string;
+  secure: boolean;
+  password?: string;
+  sample_days?: number;
+};
+
+// A building's wiki page (0.15.0): conventions, history and quirks, in Markdown.
+export type WikiLine = {
+  id: string;
+  name: string;
+  code: string | null;
+  site: string | null;
+  hidden: boolean;
+  has_page: boolean;
+  chars: number;
+  revision: number | null;
+  updated_at: string | null;
+  updated_by: string | null;
+};
+export type WikiRevision = {
+  revision: number;
+  saved_at: string | null;
+  saved_by: string | null;
+  note: string | null;
+  chars: number; // 0: the page was taken down by that save
+};
+export type WikiPage = {
+  building: { id: string; name: string; curie: string } | null;
+  code: string | null;
+  text: string | null; // Markdown; null: no page (or no such revision)
+  revision: number | null;
+  current_revision: number | null;
+  updated_at: string | null;
+  updated_by: string | null;
+  history: WikiRevision[];
+  buildings: WikiLine[];
+  max_chars: number;
+  problems: string[];
+};
+export type WikiEditResult = {
+  committed: boolean;
+  changed: boolean;
+  before: { revision: number | null; chars: number };
+  after: { revision: number | null; chars: number };
+  problems: string[];
+  notes: string[];
+};
+export const wikiApi = {
+  list: (hidden = false) => call<WikiPage>(`/api/wiki${hidden ? "?hidden=true" : ""}`),
+  get: (building: string, revision?: number) =>
+    call<WikiPage>(`/api/wiki/${encodeURIComponent(building)}${revision ? `?revision=${revision}` : ""}`),
+  save: (building: string, text: string, note: string | null) =>
+    call<WikiEditResult>(`/api/wiki/${encodeURIComponent(building)}`, {
+      method: "PUT",
+      body: JSON.stringify({ text, note, commit: true }),
+    }),
+};
+
+// Data quality (0.20.0): what the checks found in a building's samples, and
+// device health. Times are UTC with no zone (`utc()` below reads them).
+export type QualityKind = "missing" | "flatline" | "range" | "spike" | "counter" | "custom";
+export type Health = {
+  delivery: number | null; // percent of the samples due that arrived
+  data: number | null; // percent of the samples that arrived with no finding
+  colour: "green" | "yellow" | "red" | "none";
+  expected: number;
+  received: number;
+  flagged: number;
+  days: number;
+};
+export type QualityFinding = {
+  id: string;
+  kind: QualityKind;
+  point_id: string;
+  point: string;
+  owner: string;
+  unit: string | null;
+  started_at: string;
+  ended_at: string | null; // null: still going on
+  samples: number;
+  words: string;
+  area: QualityArea;
+  outcome: QualityOutcome | "fill" | null; // null: nobody has said what happens to it
+  outcome_words: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  note: string | null;
+  correction: string | null; // a fill or an exclusion in the store, to undo it by
+  method: string | null; // how it was filled, in words
+};
+// what a person said happens to a finding (0.20.3)
+export type QualityOutcome = "source" | "exclude" | "dismiss";
+export type QualityArea = "utility" | "mechanical"; // utility: the point is a meter's
+// devices of one node that went quiet together: one finding, not one a point
+export type QualityOutage = {
+  node: string;
+  started_at: string;
+  ended_at: string | null;
+  devices: number;
+  points: number;
+  words: string;
+  labels: string[];
+  ids: string[]; // the findings it stands for: decided together
+  outcome: QualityOutcome | "fill" | "mixed" | null;
+};
+export type QualityGroup = {
+  kind: QualityKind;
+  kind_words: string;
+  started_at: string;
+  ended_at: string | null;
+  points: number;
+  words: string;
+  findings: QualityFinding[];
+  area: QualityArea;
+  outcome: QualityOutcome | "fill" | "mixed" | null; // the findings' when they agree
+};
+export type QualityDevice = {
+  id: string | null;
+  label: string;
+  health: Health;
+  points: number;
+  now: number;
+  groups: QualityGroup[];
+};
+export type QualityFindings = {
+  target: { id: string; name: string } | null;
+  streaming: boolean;
+  look_back_from: string | null;
+  checked_through: string | null;
+  last_error: string | null;
+  since: string | null;
+  total: number;
+  now: number;
+  utility: number;
+  mechanical: number;
+  undecided: number; // of them, nobody has said what happens to it
+  truncated: boolean; // more matched than are listed; those going on now come first
+  listed: number;
+  outages: QualityOutage[];
+  devices: QualityDevice[];
+  problems: string[];
+};
+export type DeviceHealth = {
+  id: string | null;
+  label: string;
+  building_id: string | null;
+  points: number;
+  now: number;
+  health: Health;
+};
+// Trends (0.22.0). A value is [time (UTC), value, lowest, highest, mark]:
+// lowest and highest only with an interval; mark says a person filled it
+// ("estimated") or took its value out ("excluded").
+export type TrendValue = [string, number | null, number | null, number | null, "estimated" | "excluded" | null];
+export type TrendFinding = {
+  id: string;
+  kind: string;
+  started_at: string;
+  ended_at: string | null;
+  words: string;
+  outcome: string | null;
+  outcome_words: string;
+};
+export type TrendPoint = {
+  id: string;
+  name: string;
+  owner: string;
+  owner_kind: string;
+  building: string;
+  class_label: string;
+  unit: string | null;
+  kind: string; // "number" or "bool"
+  virtual: boolean;
+  samples: number;
+  values: TrendValue[];
+  findings: TrendFinding[];
+  problem: string | null; // why it has nothing to show
+};
+export type TrendResult = {
+  start: string;
+  end: string;
+  interval_s: number; // 0: every sample
+  interval: string;
+  time_zone: string;
+  points: TrendPoint[];
+  problems: string[];
+};
+export type QualitySeries = {
+  point: { id: string; name: string } | null;
+  kind: string;
+  unit: string | null;
+  start: string;
+  end: string;
+  bucket_s: number; // 0: every sample; else each value is an interval's mean, with its low and high
+  samples: number;
+  rolls_over_at: number | null; // a counter seen to roll over here: not a fault
+  values: [string, number | null, number | null, number | null][];
+  // ranges a person corrected in the store: first, last, "estimated" or "excluded"
+  corrected: [string, string, "estimated" | "excluded"][];
+  findings: QualityFinding[];
+  problems: string[];
+};
+// Fills (0.20.5): what each way to fill would put in a finding's range,
+// seen on the graph before one is chosen.
+export type QualityFillMethod = {
+  method: "manual" | "hold" | "line" | "spread";
+  words: string;
+  usable: boolean;
+  why_not: string | null;
+  suggested: boolean;
+  first: number | null;
+  last: number | null;
+  values: [string, number][]; // thinned for the graph
+};
+export type QualityPreview = {
+  finding: string | null;
+  unit: string | null;
+  samples: number;
+  added: boolean; // samples are added to a gap, not put over measured ones
+  methods: QualityFillMethod[];
+  suggested: string | null;
+  note: string;
+  problems: string[];
+};
+export type QualityFixed = { correction: string | null; samples: number; note: string; committed: boolean; problems: string[] };
+export type QualityCorrection = {
+  id: string;
+  finding_id: string;
+  point: string;
+  outcome: "fill" | "exclude";
+  words: string;
+  samples: number;
+  added: boolean;
+  first_ts: string;
+  last_ts: string;
+  state: "writing" | "done" | "undone" | "failed";
+  made_by: string | null;
+  made_at: string | null;
+  undone_by: string | null;
+  undone_at: string | null;
+  error: string | null;
+};
+export type QualityRange = {
+  points: number;
+  found: number;
+  committed: boolean;
+  more: boolean;
+  checked_through: string | null;
+  problems: string[];
+};
+export type QualityDecided = {
+  outcome: QualityOutcome | null;
+  outcome_words: string;
+  decided: number;
+  rules: string[]; // checks turned off for a point, in words
+  note: string;
+  committed: boolean;
+  problems: string[];
+};
+// A sensitivity rule (0.20.3): what a check takes for a finding, for a group
+// of points. Set by asking the agent; read in Settings.
+export type QualityRule = {
+  id: string;
+  check: QualityKind;
+  target: "kind" | "class" | "point";
+  group: string;
+  group_words: string;
+  unit: string | null;
+  off: boolean;
+  words: string;
+  set_by: string | null;
+  set_at: string | null;
+  points: number; // points in the store its group has
+  problem: string | null;
+};
+// A saved custom check (0.20.6): a condition, true of a bad sample, for a
+// group of points. Set by asking the agent; read in Settings.
+export type QualityCheck = {
+  id: string;
+  name: string;
+  group_words: string;
+  words: string; // the condition, and how long it must hold
+  off: boolean;
+  set_by: string | null;
+  points: number; // points in the store its group has
+  checked: number; // of them, how many it can check
+  problem: string | null;
+};
+export type QualityRules = {
+  rules: QualityRule[];
+  defaults: { group: string; group_words: string; unit: string | null; check: QualityKind; words: string }[];
+};
+// a time the API gives without a zone is UTC
+export const utc = (t: string) => new Date(/[zZ]|[+-]\d\d:\d\d$/.test(t) ? t : t + "Z");
+
+export const qualityApi = {
+  findings: (building: string, opts: { kind?: string; state?: string; since?: string; area?: string; outcome?: string } = {}) =>
+    call<QualityFindings>(`/api/quality${q({ building, ...opts })}`),
+  health: (building?: string) =>
+    call<{ days: number; green: number; yellow: number; devices: DeviceHealth[] }>(`/api/quality/health${q({ building })}`),
+  series: (point: string, start: string, end: string) =>
+    call<QualitySeries>(`/api/quality/series${q({ point, start, end })}`),
+  check: (building: string, start: string, end: string, commit: boolean) =>
+    call<QualityRange>("/api/quality/check", { method: "POST", body: JSON.stringify({ building, start, end, commit }) }),
+  // outcome "open" takes a decision back; again: with dismiss, the check goes off for the point
+  decide: (ids: string[], outcome: QualityOutcome | "open", note?: string, again = false) =>
+    call<QualityDecided>("/api/quality/decide", { method: "POST", body: JSON.stringify({ ids, outcome, note, again, commit: true }) }),
+  rules: () => call<QualityRules>("/api/quality/rules"),
+  checks: () => call<{ checks: QualityCheck[] }>("/api/quality/checks"),
+  preview: (finding: string, value?: number) => call<QualityPreview>(`/api/quality/preview${q({ finding, value })}`),
+  fill: (finding: string, method: string, value?: number, note?: string) =>
+    call<QualityFixed>("/api/quality/fill", { method: "POST", body: JSON.stringify({ finding, method, value, note, commit: true }) }),
+  undo: (correction: string) =>
+    call<{ samples: number; note: string; committed: boolean; problems: string[] }>("/api/quality/undo", {
+      method: "POST",
+      body: JSON.stringify({ correction, commit: true }),
+    }),
+  corrections: (building: string) => call<{ corrections: QualityCorrection[]; problems: string[] }>(`/api/quality/corrections${q({ building })}`),
+};
+
+export const publishApi = {
+  status: () => call<PublishStatus>("/api/publish"),
+  publish: (area: PublishArea, building: string | null, commit: boolean) =>
+    call<PublishResult>("/api/publish", { method: "POST", body: JSON.stringify({ area, building, commit }) }),
+  // everything that needs a publish: changed since, and (first) built and never published
+  changed: (commit: boolean, first = true) =>
+    call<PublishChangedResult>("/api/publish/changed", { method: "POST", body: JSON.stringify({ commit, first }) }),
+  // Point data: start (publishes the building's points, then its samples flow) or stop
+  stream: (building: string, on: boolean, commit: boolean) =>
+    call<PublishResult>("/api/publish/stream", { method: "POST", body: JSON.stringify({ building, on, commit }) }),
+  sampling: () => call<SamplingRules>("/api/sampling"),
+  store: () => call<PublishStore>("/api/settings/publish"),
+  saveStore: (body: PublishStoreIn) =>
+    call<PublishStore>("/api/settings/publish", { method: "PUT", body: JSON.stringify(body) }),
+  testStore: () =>
+    call<{ ok: boolean; version: string | null; database: string | null; problems: string[] }>(
+      "/api/settings/publish/test",
+      { method: "POST" },
+    ),
+};
+
+export const settingsApi = {
+  owner: () => call<Owner>("/api/settings/owner"),
+  saveOwner: (owner_name: string | null) =>
+    call<Owner>("/api/settings/owner", { method: "PUT", body: JSON.stringify({ owner_name }) }),
+  mcp: () => call<{ allow_builds: boolean }>("/api/settings/mcp"),
+  saveMcp: (allow_builds: boolean) =>
+    call<{ allow_builds: boolean }>("/api/settings/mcp", { method: "PUT", body: JSON.stringify({ allow_builds }) }),
+  agent: () => call<{ fields: SettingField[]; config: AgentConfig }>("/api/settings/agent"),
+  save: (changes: Record<string, string | null>) =>
+    call<{ fields: SettingField[]; config: AgentConfig }>("/api/settings/agent", {
+      method: "PUT",
+      body: JSON.stringify(changes),
+    }),
+  test: () =>
+    call<{ ok: boolean; model?: string; reply?: string; error?: string }>("/api/settings/agent/test", {
+      method: "POST",
+    }),
+};
+
+export type Recommendation = { column: string; role: string; reason: string };
+export const recommendRoles = (file: string, columns: ColumnInfo[]) =>
+  post<{ recommendations: Recommendation[]; model?: string; error?: string }>("/api/agent/recommend-roles", {
+    file,
+    columns,
+  });
+
+// What the operator is looking at, for the agent panel. Pages publish it;
+// the panel sends it with each message so "this file" means the one on screen.
+export const screenContext: Record<string, string | undefined> = {};
+export function setScreenContext(ctx: Record<string, string | undefined>) {
+  for (const k of Object.keys(screenContext)) delete screenContext[k];
+  Object.assign(screenContext, ctx);
+}
+
+// Alerts (0.25.0, docs/alerts.md): where a Diagnostics warning is sent.
+export type AlertField = { key: string; secret: boolean; source: "server" | "app" | null; value: string | null; length: number };
+export type AlertRow = { warning_id: string; text: string; first_seen: string; closed_at: string | null; state: "held" | "standing" | "ended"; told: string; error: string | null };
+export type Alerts = {
+  webhook: string | null; // the webhook's host, never its address
+  email_to: string[];
+  mail_server: string | null;
+  hold_minutes: number;
+  problems: string[];
+  recent: AlertRow[];
+  fields: AlertField[];
+};
+export const alertsApi = {
+  read: () => call<Alerts>("/api/diagnostics/alerts"),
+  save: (changes: Record<string, string | null>) => call<Alerts>("/api/diagnostics/alerts", { method: "PUT", body: JSON.stringify(changes) }),
+  test: () => call<{ ok: boolean; sent_to: string[]; problems: string[] }>("/api/diagnostics/alerts/test", { method: "POST" }),
+};
+
+// Activity (0.26.0, docs/activity.md): who changed what, and when.
+export type ActivityLine = { area: string; text: string };
+export type ActivityEntry = { at: string; who: string; via: string; lines: ActivityLine[] };
+export type ActivityDoc = { entries: ActivityEntry[]; older: string | null; people: string[]; areas: string[]; kept_since: string | null };
+export const activityApi = {
+  read: (p: { before?: string; who?: string; area?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(p)) if (v) qs.set(k, v);
+    const tail = qs.toString();
+    return call<ActivityDoc>(`/api/activity${tail ? `?${tail}` : ""}`);
+  },
+};

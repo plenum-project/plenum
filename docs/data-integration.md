@@ -1,0 +1,614 @@
+# Data integration and virtual points
+
+Designed 2026-12-05 for 0.21.0. **Not built.** The owner answered the ten
+questions at the end the same day; `decisions.md` gets its entry with the
+release. Scaling and unit conversion (below) were added at the owner's
+asking and agreed the same day.
+
+Two things, shipped as one release (the owner's call, 2026-12-05):
+
+- a **Data integration page**, where points are joined to the model, so
+  that Mechanical is only for building the model;
+- **virtual points**: a point whose value Plenum works out from other
+  points by a written formula.
+
+`data-quality.md` calls virtual points "generated points" and says what was
+settled about them on 2026-12-04: their own feature, formulas before
+anything else, the same formula language as saved custom checks, a value
+worked out from an `estimated` input is itself `estimated`, and the virtual
+meter totals of 0.18.5 become virtual points.
+
+## What it waits for
+
+0.20.6 builds the formula language for custom checks. Virtual points use
+that language and add nothing beside it. No code for 0.21.0 is written
+until 0.20.6 is merged. What virtual points need of the language:
+
+1. an expression that gives a number at each step of time, not only a
+   condition that is true or false;
+2. several points in one formula, held by point id whatever name is shown;
+3. inputs lined up on one grid of times;
+4. a formula turned into a query the store runs;
+5. the list of points a formula reads, for the checks on dependency below;
+6. each input's `quality` at each step.
+
+What 0.20.6 is expected to give, from its author on 2026-12-05 (it is in
+progress and may shift), and what 0.21.0 then adds on top of its parser,
+not beside it:
+
+| Need | 0.20.6 | 0.21.0 adds |
+|---|---|---|
+| 1. A number | Yes: a formula can be parsed as a number or as a condition. | Nothing. |
+| 2. Several points | Other points are written `[Name or class]`, at most three, and the caller finds the point each means. | A higher limit. Each name is fixed to a point id when the formula is saved, so renaming an input does not change what is read. |
+| 3. A grid of times | An input is its last sample at or before the checked point's own sample. No grid, no limit on age. | The grid and the limit (Lining the inputs up). |
+| 4. A store query | The expression only; the select around it is shaped for a check. | Its own select, which reads and writes `point_data`. |
+| 5. The points read | Yes. | Nothing. |
+| 6. Input quality | No: inputs are read where `quality` is empty. | Each input's `quality` at each step. |
+
+A check's formula has a "this point" (`value`, `previous`, `change`). A
+virtual point has none, so its formulas are parsed in a mode where those
+names are refused.
+
+## The Data integration page
+
+In the page menu between Data sources and Data quality: where the data
+comes from, how it is joined to the model, how good it is, what is
+published.
+
+The line between the three pages that touch a point:
+
+| Page | What is done there |
+|---|---|
+| Data sources | Devices and connections: adding them, learning what points a device has, Modbus registers. |
+| **Data integration** | Joining a device's points to the model: binding, naming, class, unit, where it is; and making virtual points. |
+| Mechanical | The model: equipment, what feeds what, loops, zones. Points are shown under their equipment and are not changed there. |
+
+Three tabs, with the building picker in the heading as on Data quality.
+
+### Bind
+
+What Mechanical does today with the Devices panel, moved whole.
+
+- Left: the building's devices and the points each was found to have,
+  with the ones not yet bound first.
+- Right: the model as a tree (spaces, equipment), read only. Points are
+  dragged onto an equipment or a space, as now.
+- The panel of a point (name, class, unit, located in, read from, Historian
+  ID) opens here.
+- Suggested names, binding by table and the bind table template are
+  reached from here.
+
+Nothing about binding changes in 0.21.0 except where it is done. The
+operations and the agent's tools (`bind_point`, `bind_points`,
+`bind_table`, `set_point`, `suggest_point_names` and the rest) keep their
+names and behaviour, so an assistant or a script that binds points today
+is not broken.
+
+On Mechanical, a point under an equipment stays listed. Choosing it shows
+what it has, to read, with a link that opens the same point on Data
+integration, where it is changed. The Devices view on Mechanical's right
+side is removed (the owner, 2026-12-05): devices are seen on Data sources
+and bound here.
+
+### Points
+
+Every point of the building in one table: name, class, unit, the equipment
+or space it belongs to, where it is read from (a device, or "virtual"), and
+whether it is published. Filters by device, equipment class, point class,
+and "no unit", "no class". Several rows can be chosen and given a class or a
+unit together.
+
+This is new. Today a point can only be reached through its equipment, and
+there is nowhere to see that forty points have no unit.
+
+### Virtual points
+
+- A list of the building's virtual points: name, formula, what it belongs
+  to, the state of its calculation (up to date, calculating, held, or the
+  error).
+- **New virtual point**: choose what it belongs to (equipment, space or
+  meter), its name, class and unit, and write the formula. Points are put
+  into the formula by choosing them from the model, not by typing ids.
+- **The graph** (the one Data quality uses) draws the result over a chosen
+  range before anything is saved, with the inputs beneath it. A formula
+  that does not parse, reads a point that does not exist, or reads itself
+  says so in words and cannot be saved.
+- **Save** asks to confirm, as Publish does.
+
+Everything on the page is also an MCP tool and a shell command, as
+everywhere in Plenum.
+
+## Virtual points
+
+### What one is
+
+A virtual point is a point. It has a name, a class, a unit, a kind and an
+owner like any other, is exported to Brick like any other, and its samples
+are in `point_data` under its `point_id`. What differs is where its samples
+come from: a formula, not a device.
+
+- In Postgres it is a `point` row with no device point behind it, and a
+  row in a new table that holds its formula, the points the formula reads,
+  its step, who wrote it and when. Every earlier formula of the point is
+  kept with the dates it applied.
+- In 0.21.0 a virtual point is a **number**. True/false and state results
+  wait until something needs them.
+- A virtual point may read another virtual point. A formula that would
+  read itself, directly or through others, is refused when saved. The
+  chain is at most five deep.
+
+### When it is calculated
+
+- **After each run of the stream**, for the times its inputs have gained
+  since the last calculation. The stream runs every five minutes, so a
+  virtual point is at most one run behind its inputs.
+- **Once over history when it is made**, from the first time all of its
+  inputs have samples. A long history is done in pieces and the page shows
+  how far it has got.
+- **Again over a range when an input changes there**: a fill, an
+  exclusion, an undo, or samples that arrive late. The rows of that range
+  are replaced the way a correction replaces rows (`data-quality.md`, As
+  built in 0.20.5), so a reader never sees two rows for one time.
+
+The calculation is done by the store, on the store's samples: the formula
+is turned into one query that reads `point_data` and writes `point_data`.
+Samples are not brought back to Plenum to be worked on. Postgres keeps
+only a window of raw samples, so it could not be done there for history at
+all.
+
+### Lining the inputs up
+
+Inputs do not report at the same moments, and some report only on change.
+
+- A virtual point has a **step**: by default the longest interval among
+  its inputs' sampling rules, and five minutes when none has one. A person
+  can set it.
+- At each step every input gives its **latest value at or before that
+  time**, if that value is no older than a limit (by default three steps,
+  or the input's heartbeat when it is sent on change).
+- An input with nothing inside the limit has no value at that step.
+
+Counters are summed as counters: a total of three energy counters is a
+counter. Turning a counter into a rate is a function of the language, if
+0.20.6 has one, and otherwise comes later.
+
+### What it carries from its inputs
+
+| Inputs at a step | The virtual point's row |
+|---|---|
+| All measured | a value, `quality` empty |
+| Any `estimated`, none missing | a value, `quality` = `estimated` |
+| Any `excluded`, or any with no value | no row |
+
+`source` is `calculated` on every row, so a reader can tell a virtual
+point's sample from a filled one (`generated`).
+
+**No row, not a guess.** When an input is missing the virtual point has a
+gap at that time. The finding is on the input, where it can be fixed, and
+when the input is filled the gap in the virtual point closes by itself.
+
+The data quality checks do not run on a virtual point's samples in 0.21.0.
+Every fault in one is a fault in an input or in the formula, and a finding
+on both would be the same problem twice. Device health does not count
+them: no device delivered them.
+
+### Publishing
+
+A virtual point reaches the store only when a person publishes the
+building's points, as for any point. Its formula is part of what was
+published (`publish_points.setup_hash`): if the formula, step or unit is
+changed afterwards the point is **held**, as a rebound point is, until the
+points are published again.
+
+In the store, `point` gains two columns: whether the point is virtual, and
+its formula as written with point names, so a reader can see what a number
+is made of without asking Plenum. The store's design goes up one version.
+
+### Changing and removing
+
+- **Changing a formula** recalculates the point's whole history, after
+  the new result is seen on the graph. The earlier formula stays in the
+  point's history with its dates.
+- **Removing a virtual point** removes it from the model. Its samples stay
+  in the store, as a removed point's do.
+- **Removing or unbinding an input** is refused while a formula reads it,
+  and says which virtual points do.
+
+### Units
+
+The person says what unit the result is in. Plenum does not convert
+inside a formula in 0.21.0. It warns, and does not refuse, when inputs
+that are added or subtracted have different units.
+
+### Building totals
+
+0.18.5 lets a meter be marked virtual: a sum of the meters under it. Until
+now that is a mark and nothing is calculated. In 0.21.0, for each virtual
+meter Plenum **proposes** a virtual point for each measure the meters under
+it share (energy, power, flow), with the sum as its formula. A person
+confirms it, and may change it first. A meter added under the virtual
+meter later raises a new proposal; the formula is not changed without a
+person.
+
+### Who
+
+Whoever may bind a point may make a virtual point. Publishing stays its
+own permission.
+
+## Scaling and unit conversion
+
+Asked by the owner, 2026-12-05: a value that has to be divided by ten to
+read right, or a point reported in one unit and wanted in another.
+Agreed by the owner the same day, with putting right what is already in
+the store.
+
+This is **not a virtual point**. A second point beside the wrong one would
+leave the wrong one in the store for a reader to pick. It is a setting of
+the bound point itself, in its panel on Data integration:
+
+- **Adjust**: multiply or divide by a number, then add or subtract one.
+  "Divide by 10" is this. Today only a Modbus register has a scale; this
+  gives every point one, whatever its device.
+- **Convert**: the unit the device reports and the unit to keep. Plenum
+  converts between units of the same measure that it knows (°F and °C, W
+  and kW, and so on) and refuses a pair that is not the same measure.
+- The panel shows the latest raw value and the finished one side by side,
+  so the effect is seen before it is saved.
+
+It is applied where a sample is already made into its finished value, as
+it is sent to the store (`ops.stream`). What the device sent stays as it
+was in Postgres for the window. The adjustment is part of what was
+published, so changing it holds the point until the building's points are
+published again, as changing its unit does now.
+
+**Samples already in the store** were sent under the old setting. Once the
+changed point is published, its panel says that earlier samples do not
+read as it does now and offers to correct them, from a date the person
+chooses or from the first sample. The rewritten rows are not marked
+`estimated`: they are the measured value, read correctly.
+
+As built (`ops/adjust_history.py`, migration 0059):
+
+- Every publish of a building's points records, per point, from which
+  sample on a new adjustment holds (`point_value_setting`). So Plenum knows
+  which setting each stretch of a point's samples was sent under, and a
+  correction rewrites only the stretches that differ from the present one.
+- Every adjustment is a straight line (a x value + b), so one line takes a
+  stretch from its old setting to the present one and the store does the
+  arithmetic: the rows as they are go to `point_data_measured` unless the
+  sample already has a row there, the rewritten rows are added with one
+  `sent_at`, the rows they replace are deleted. Each step is safe to do
+  again.
+- The record (`point_history_correction`) is written to Postgres before
+  the store is touched. A correction that stopped part way is finished the
+  next time the point is corrected, with nothing scaled twice.
+- Undo works back along the same line, newest correction first, and leaves
+  the record marked undone.
+
+Limits, said in the help too:
+
+- A stretch holding samples that were filled or excluded is refused until
+  those are undone: their measured copies are in the old setting.
+- A value taken back by undo went through the arithmetic twice, so it can
+  differ from what was sent in its last digit. What was first sent is in
+  `point_data_measured`, exactly.
+- Findings are not judged again after a correction.
+- 5,000,000 samples a correction.
+- `point_data_measured` now also holds rows a correction of this kind
+  replaced; its description in the store still speaks only of fills.
+
+## Python
+
+`plan.md` (road to version 1, step 6) has: formulas for computed values,
+and scripts as files on the Plenum host, reviewed like code, listed and run
+from a page by an admin. No Python typed into a web page, because that is
+letting anyone with a login run code on the server.
+
+This design keeps to that. 0.21.0 has formulas only. Where a formula is
+not enough (a lookup table, a model of a chiller), the later answer is a
+script on the host that reads named points and returns a series, which an
+admin approves and a virtual point is then pointed at. It is not designed
+here.
+
+## Not in 0.21.0
+
+- One formula used on many equipment of a kind (the same virtual point on
+  two hundred terminal units). It needs formulas that name a point by its
+  place ("this unit's supply temperature") and belongs with templates.
+  Proposed as 0.21.1; designed below as 0.22.1 (Templates).
+- True/false and state results.
+- Unit conversion inside a formula (a bound point's own unit is converted:
+  Scaling and unit conversion).
+- Python scripts.
+- Data quality checks on a virtual point's own samples.
+
+## The order it is built in
+
+One release, 0.21.0, in this order, each step tested before the next:
+
+1. The page and the Bind tab: binding moved off Mechanical. No migration.
+2. The Points tab.
+3. Virtual points: the table and migration, the calculation in the store,
+   the recalculation when an input changes, publishing, the tab with its
+   graph, the shell and the agent's tools.
+4. Building totals proposed from virtual meters.
+5. Help, runbook, release notes.
+
+Steps 1 and 2 need nothing from 0.20.6. Step 3 starts when 0.20.6 is
+merged.
+
+## The owner's questions
+
+Asked and answered 2026-12-05: yes to each as written, with the additions
+marked.
+
+1. **The name.** "Virtual points" in the product, not "generated points".
+2. **Mechanical** shows points under their equipment, read only, with a
+   link to Data integration; everything that changes a point moves.
+   *The owner added: the Devices view on Mechanical is removed.*
+3. **"Coding"**, in "binding, virtual point creation, coding", is read as
+   giving points their class and name, and writing formulas.
+4. **Python**: formulas in the page for 0.21.0; Python later, as approved
+   scripts on the host, never typed into the page. *"Yes for now": to be
+   looked at again.*
+5. **A missing or excluded input** leaves a gap in the virtual point, and
+   the finding stays on the input.
+6. **Changing a formula** recalculates the whole history; the old formula
+   is kept on record.
+7. **Building totals** are proposed by Plenum and confirmed by a person.
+8. **One formula on many units** waits for 0.21.1.
+9. **Who**: anyone who may bind points; publishing is still its own step.
+10. **The page** has three tabs: Bind, Points, Virtual points.
+
+## As built in 0.21.0
+
+`ops/virtual.py` (the model), `ops/virtual_calc.py` (the calculation),
+`ops/adjust.py` and `ops/adjust_history.py` (scaling and conversion),
+`ops/point_list.py` (the Points tab); migrations 0059 and 0060. Where
+this differs from the design above, this is what was built.
+
+- **Names in a formula.** `[Point name]` is a point of the virtual point's
+  own owner; `[Owner: Point name]` is another owner's, the building's own
+  first when the name is in several; a point id in the brackets is taken
+  too. The ids are fixed when the formula is saved and the formula is
+  written out again from the points' present names. At most 12 points.
+- **The language** is 0.20.6's parser with two options added
+  (`formula.parse(..., max_refs=, this_point=False)`): nothing beside it.
+- **The step** defaults to the longest published interval among the
+  inputs, else five minutes. **The limit** on an input's age is the
+  largest of three steps, twice the input's own interval, and its
+  heartbeat (and a little) when it is kept on change.
+- **How far it is worked out**: to what the stream has sent of each
+  input's building, not to each input's own newest sample, so one dead
+  input makes gaps and does not stop the point.
+- **Late samples** of an input, arriving after the virtual point passed
+  that time, were not picked up in 0.21.0; they are since 0.22.2 (Late
+  samples, below). A fill, an exclusion, an adjustment correction, and
+  the undo of each, always were.
+- **Replacing rows**: each piece is added under one `sent_at`, then what
+  the point had in that stretch before is deleted. A reader sees the old
+  values until the new are there, never a gap, for the moment between.
+- **`source` is `calculated`**, `point.origin` is `generated` (the word
+  the store already had), and the store's `point` gains `formula` only.
+  Design version 10; no area's version moves, so nothing reads as changed.
+- **A virtual point's name** is free, defaulting to its class's name.
+- **Building totals** are proposed where every meter under a virtual
+  meter has exactly one number point of a class, in one unit, and the
+  virtual meter has none of that class.
+- **Not built**: the graph of Data quality is not reused (the tab draws
+  its own, with the inputs beneath); the page shows where a calculation
+  stands but not a percentage; a virtual point is not offered on a
+  point's own panel; Brick export carries the point, not its formula.
+
+## Not settled
+
+- Whether Brick has a way to say a point is calculated. It has one for
+  meters (`isVirtualMeter`). To be checked against the Brick release
+  Plenum loads before the export is written; until then the formula is
+  carried in the store and in Plenum, not in the Brick export.
+- How long a full recalculation takes on a real building's history. To be
+  measured on the first one before a default for the piece size is chosen.
+- What a reader should see while a history is being recalculated. As
+  built it is replaced piece by piece, oldest first, so a reader sees new
+  values up to a time and old ones after it for the minutes it takes.
+
+## Late samples (0.22.2)
+
+A virtual point is worked out to what the stream has sent of the
+building, so it does not stop for an input that has gone quiet. When that
+input's samples then arrive (its node was down and delivers what it kept,
+the point was held and is published again, or a sample was slow on its
+way) the virtual point had already passed those times: it had gaps there,
+or a value made from the input's last sample before them.
+
+Since 0.22.2 the stream tells it. In the transaction that records a batch
+as sent, every virtual point that reads a point of the batch, and is
+worked out past the oldest sample just sent of it, is marked to be worked
+out again from that sample to where it stands
+(`virtual_calc.mark_late`). The run of the calculation that follows the
+stream replaces that stretch, as it does after a fill. A virtual point
+that reads it follows on the next run.
+
+- **Exact, not a look back.** Nothing is worked out again unless a sample
+  really came late, and there is no limit on how late: a week delivered
+  after an outage is a week worked out again, in pieces, a run carrying
+  on where the last stopped.
+- **The ordinary case costs one statement in Postgres a batch** and marks
+  nothing: a new sample is newer than what the virtual point has reached.
+- **One stretch a point.** Two late stretches far apart are worked out
+  again as one, with what is between them.
+- `plenum store stream` says for how many virtual points samples came
+  late; the JSON has it as `late` on each building.
+- **Not covered**: a sample older than its own point's newest in the
+  store. The stream does not send it at all (`publish.md`, Point data),
+  so no reader has it, virtual point or not. And the mark trusts that the
+  stream and the calculation do not run at once, which the one timer
+  service sees to; `plenum virtual run` by hand during a late batch could
+  pass those samples by until the next late one.
+
+## Templates
+
+Designed 2026-12-06 for 0.22.1 (planned as 0.21.1; Trends took 0.22.0
+first). The owner said yes to the six questions at the end on 2026-12-07,
+and it was built that day: As built in 0.22.1, below.
+
+A template is a virtual point written once for a kind of equipment and
+made on every equipment of that kind: the temperature difference across
+every air handler, the load of every chiller. Without it the same formula
+is typed two hundred times, and a correction to it two hundred times
+again.
+
+### What one is
+
+A template holds:
+
+- a **name**, to find it by;
+- what it is **for**: a Brick equipment class, which takes in the classes
+  under it (Air Handling Unit takes in every kind of air handler). Meters
+  are equipment, so a template can be for a meter class;
+- the point it makes: **class**, **name** (the class's name unless given),
+  **unit**, **step**;
+- the **formula**, in the same language, naming points by what they are:
+
+      [Return Air Temperature Sensor] - [Supply Air Temperature Sensor]
+
+In a template a `[name]` is read on each equipment in turn: first as a
+point of that equipment with that name, then as the one point of that
+equipment of that Brick class, or of a class under it. A template's
+formula names only points of the equipment itself.
+
+### What it makes
+
+Each point a template makes is an ordinary virtual point: its own row,
+its inputs fixed to point ids, worked out, published, held and removed by
+everything 0.21.0 built. It also records which template made it. Nothing
+in the calculation or the store changes, and a reader of the store cannot
+tell a templated point from a hand-written one, nor needs to.
+
+### Applying one
+
+Plenum never makes a point without a person (as with building totals).
+
+- **Apply** shows every equipment the template is for, in one building or
+  in all, in three groups: **will get the point**; **has it already**;
+  **cannot**, with why in words (no Supply Air Temperature Sensor; two
+  points are a Return Air Temperature Sensor, name one; it already has a
+  point of that name).
+- The person may untick any, then confirms. The points are made together.
+- An equipment added later, or one that gains the missing point, is not
+  given the point by itself. The template's row says "3 more equipment
+  can have this" and Apply is run again.
+- A unit the template skips is never an error: it is listed, so the gap
+  in the model is seen and fixed at its source (bind the point, give it
+  its class), not worked around.
+
+### Changing and removing
+
+- **Changing a template's** formula, step, unit or class changes every
+  point it made, after the result is drawn for one of them and the count
+  is confirmed. Each is then held until its building's points are
+  published, and its history worked out again, as for any changed virtual
+  point. An equipment the new formula cannot be read on keeps its point
+  as it was, and is listed.
+- **A point made by a template is not changed by hand.** Its panel says
+  which template it is from. **Detach** makes it an ordinary virtual
+  point, which the template no longer touches.
+- **Removing a template** leaves its points as ordinary virtual points,
+  unless the person ticks to remove them too.
+
+### Where
+
+On Data integration, the Virtual points tab gains a **Templates** list
+above the points: name, what it is for, formula, how many points it has
+made and how many more it could. Templates are not of a building: one
+serves every building. Also `plenum virtual template list|set|apply|
+detach|remove` and the agent's tools of the same names.
+
+### Not in 0.22.1
+
+- **Sums over what is under an equipment** (a building total over however
+  many meters there are). 0.21.0 already proposes those for virtual
+  meters; a template's formula has a fixed number of names.
+- **Points of other equipment** ("the air handler that feeds this box").
+  It needs the formula to follow `feeds`, and a rule for when there are
+  two. Wanted, and next after this.
+- **A shipped library** of templates. A template depends on which classes
+  a site binds and in what unit; one written here would be a guess about
+  someone else's building. The help gives three worked examples to copy.
+
+### The owner's questions
+
+Asked 2026-12-06, answered 2026-12-07: yes to each as written.
+
+1. **Matching by Brick class**, with classes under it taken in, and by
+   name first when a point of that name is there.
+2. **Apply is confirmed by a person**, and new equipment is offered, not
+   filled in by itself.
+3. **A change to a template changes all its points**; a single point is
+   changed only after Detach.
+4. **Sums over submeters and points of the feeding equipment** wait.
+5. **No shipped library**, examples in the help.
+6. **The version** is 0.22.1.
+
+### As built in 0.22.1
+
+`ops/virtual_template.py`, migration 0061 (`virtual_template`, and
+`virtual_point.template_id`). Where this differs from the design above,
+this is what was built.
+
+- **A class in a formula** is written by its curie, its Brick name or its
+  name in words (`[Supply Air Temperature Sensor]`). A name that is no
+  point's name and no class is "it has no ...", on every equipment.
+- **A point id in a template's formula is refused**: an id is one
+  equipment's point.
+- **Equipment is refused as what a template is for**: it is everything.
+- **The step** may be left to each point, which then takes the longest
+  interval among its own inputs, as a hand-written one does.
+- **Apply** takes one building or all, and a list of equipment to keep it
+  to. The page starts with the building chosen in the heading.
+- **Draw** is for one equipment: the first that can have the point, in
+  the chosen building when there is one.
+- **Changing a template** is tried first without saving, and the page
+  says how many points change and how many cannot follow before it asks.
+  A point whose equipment is no longer of the template's class keeps its
+  point as it was.
+- **Remove** asks whether the points go too, and with them is refused
+  while another formula reads one.
+- **Not built**: a template edit is not in the edit log (a template is no
+  entity; its row holds who made and last changed it); the class and
+  unit pickers of a templated point's panel are not greyed, the save is
+  refused instead; a template cannot be for a space, a loop or a system.
+
+## Finding the owner and the points (0.25.1)
+
+Tried on a real building, the form for a new virtual point was slow in
+two places: **Belongs to** was one drop-down of every equipment, loop and
+space in the building, and **Add a point** was the browser's own
+suggestion list of every point, matched on "owner: name" alone. Neither
+could be searched by kind, and meters were missing from the first unless
+one was marked virtual with a total to suggest.
+
+Both are now one component (`ui/src/FindPicker.tsx`): a box that filters
+a list already in the page as it is typed. Every word typed must be
+somewhere in the row (its name, its kind, and for a point its owner, class,
+unit and device name), so "ahu 3 supply" finds what it says. Buttons above
+the list narrow it by kind, and say how many of each match.
+
+- **Belongs to** lists equipment, meters, loops and systems, and spaces.
+  Meters come from Utilities (`/api/utilities`), every one of them.
+- **Add a point** opens on the owner's own points, because a formula most
+  often reads those, and they are written by name alone. **Whole building**
+  widens it; with no point of its own, the owner gets the whole building at
+  once. A row says the owner, the unit, and *held* or *not published*: a
+  point that is not going to the store gives the formula nothing to read.
+  The list stays open after a choice. The point goes where the cursor was
+  in the formula when the box was entered.
+- **Templates** read points by class or name on each equipment, so their
+  box lists those (`ops.virtual_template.template_points`,
+  `GET /api/virtual-templates/points`): each class and each name the
+  equipment of the kind have, with how many of them have exactly one. A
+  class comes before a name, since a name can differ between equipment.
+
+Nothing stored changes: a formula is the same text it was, and the server
+checks it as before. At most 150 rows are drawn at once; past that the
+list says how many more there are and asks for a few letters.

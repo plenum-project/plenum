@@ -1,0 +1,6 @@
+Volttron Point Name,Units,Unit Details,Object Type,Instance,Property,Writable,Write Priority,Notes
+DuctStaticPressure,inH2O,,analogInput,105,,FALSE,,
+SupplyAirTemp,degF,,analogInput,5021,,FALSE,,
+ZoneTempSetpoint,degF,,analogValue,7,,TRUE,10,writes need write_enabled on the device
+Occupied,,,binaryValue,3,,FALSE,,
+Mode,,,multiStateValue,2,,FALSE,,

@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "plenum-node-distech"
+version = "0.28.3"
+description = "Eclipse VOLTTRON platform-driver interface for Distech ECLYPSE controllers over the REST API (v1 and v2)"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10,<4.0"
+authors = [{ name = "Plenum project" }]
+keywords = ["volttron", "distech", "eclypse", "bacnet", "building-automation"]
+classifiers = [
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Home Automation",
+]
+dependencies = [
+    "volttron-lib-base-driver>=2.0.0rc7",
+    "requests>=2.31",
+]
+
+[project.optional-dependencies]
+# Logins referenced as secret://plenum/<name> are fetched with plenum-node-credentials
+# (../credentials; its wheel is on the same release page as this one).
+plenum = ["plenum-node-credentials>=0.16"]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+distech-registry = "volttron.driver.interfaces.distech.registry:main"
+
+[project.urls]
+Homepage = "https://github.com/plenum-project/plenum"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["volttron*"]
+namespaces = true
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

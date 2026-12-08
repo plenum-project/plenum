@@ -1,0 +1,75 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "plenum"
+version = "0.28.3"
+description = "Plenum GDF, the Grounded Data Foundation for Buildings: ingest, normalize and model building data sources."
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+authors = [{ name = "Gabe Sandoval" }]
+keywords = ["building automation", "bacnet", "brick", "haystack", "postgres", "clickhouse", "ingestion"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Database",
+  "Topic :: Scientific/Engineering",
+]
+dependencies = [
+  "psycopg[binary]>=3.2",
+  "rdflib>=7.0",
+  "mcp>=2.3",
+  "tomli-w>=1.0",
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "anthropic[bedrock]>=0.40",
+  "cryptography>=42",
+  "argon2-cffi>=23.1",
+  # the analytics store the model is published to (ClickHouse, over HTTP)
+  "clickhouse-connect>=0.8",
+]
+
+[project.optional-dependencies]
+brick = ["brickschema>=0.8"]
+bacnet = ["bacpypes3>=0.0.98"]
+# Distech REST learn uses the driver's client (node/distech, installed --no-deps; runbook §8.7), which needs requests
+distech = ["requests>=2.31"]
+# Modbus live reads (the node polls with volttron-lib-modbus-driver; tests hold the two decodings equal)
+modbus = ["modbus-tk>=1.1"]
+# the agent reads a maker's register list when it is a spreadsheet
+xlsx = ["openpyxl>=3.1"]
+dev = ["pytest>=8", "ruff>=0.6", "pip-audit>=2.7", "detect-secrets>=1.5", "brickschema>=0.8", "httpx>=0.27", "bacpypes3>=0.1", "modbus-tk>=1.1", "pymodbus>=3.13", "openpyxl>=3.1"]
+
+[project.scripts]
+plenum = "plenum.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/plenum-project/plenum"
+Issues = "https://github.com/plenum-project/plenum/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/plenum"]
+artifacts = ["src/plenum/ui_dist/**"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+# "S" is the flake8-bandit security rule set: SQL built from strings, weak
+# hashes, hardcoded secrets, unsafe deserialisation, shell injection.
+# Every `# noqa: S608` in src was read (2026-11-10): the text put into the
+# statement is a module constant or a fixed table or column name, and every
+# value is a bound parameter. New SQL built from a string fails the lint
+# until someone has looked at it.
+select = ["E", "F", "I", "UP", "B", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+# tests assert, and use made-up passwords, temp paths and a seeded random
+"tests/**" = ["S101", "S105", "S106", "S108", "S311", "S608"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
