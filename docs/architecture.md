@@ -84,8 +84,10 @@ are in `publish.md`.
 
 ## The model
 
-Brick is the ontology; Haystack tags are the field vocabulary; ASHRAE 223 is
-the migration target we watch but don't build on yet.
+Brick is the ontology; Haystack tags are the field vocabulary. ASHRAE
+Standard 223 (published as 223-2026; its ontology is free under Apache 2.0)
+is the standard we watch but don't export to yet: `decisions.md`, 2026-12-09,
+says what Plenum already holds for it and what it lacks.
 
 "Brick-modeled" is structural, not a column name: the tables export to an RDF
 graph (`plenum export-brick`) that validates against Brick's SHACL shapes
