@@ -140,7 +140,7 @@ admin resets that user's password.
 ## Other ways in
 
 - **On the Plenum host itself,** a client can start `plenum serve` directly
-  (`README.md`, "Using it from an agent").
+  (`docs/tour.md`, "Using it from an agent").
 - **Over SSH,** with no token and nothing opened in the proxy
   (`runbook.md`, section 6b). Everyone who connects this way acts as the
   same database login, so prefer a token where people should be told apart.
