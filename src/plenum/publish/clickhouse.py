@@ -37,6 +37,7 @@ from plenum.publish.design import Column, Table
 TYPES = {
     "id": "UUID",
     "text": "String",
+    "word": "LowCardinality(String)",  # text with few different values (a unit, a sender)
     "number": "Float64",
     "int": "Int64",
     "bool": "Bool",
@@ -124,8 +125,9 @@ def _lit(text: str) -> str:
 def column_sql(c: Column) -> str:
     t = TYPES[c.type]
     if c.nullable:
-        t = f"Nullable({t})"
-    return f"{_q(c.name)} {t} COMMENT {_lit(c.description)}"
+        t = "LowCardinality(Nullable(String))" if c.type == "word" else f"Nullable({t})"
+    default = f" DEFAULT {c.default}" if c.default else ""
+    return f"{_q(c.name)} {t}{default} COMMENT {_lit(c.description)}"
 
 
 def create_sql(database: str, table: Table, name: str | None = None) -> str:

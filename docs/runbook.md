@@ -1294,6 +1294,47 @@ needs a ClickHouse that has the `non_replicated_deduplication_window` table
 setting; a server without it refuses the start and
 says so.
 
+### 9.2 History import: a building's past samples (0.29.0)
+
+A building that streams has its samples from the day it was started. What
+another system held before that is brought in once, through a landing
+table in the store (`publish.md`, History import). On the *Publish* page it
+is **Import history…** in the Point data column. From the shell, after
+`set -a; . /opt/plenum/plenum.env; set +a`:
+
+```bash
+/opt/plenum/venv/bin/plenum history status "Building 1"           # points with a historian id, months waiting
+/opt/plenum/venv/bin/plenum history template > history.csv        # the file's columns, with three example rows
+/opt/plenum/venv/bin/plenum history load history.csv              # dry run: reads the file and counts
+/opt/plenum/venv/bin/plenum history load history.csv --commit     # to the landing table; nothing in point data yet
+/opt/plenum/venv/bin/plenum history copy "Building 1"             # dry run: which months, which points are left out
+/opt/plenum/venv/bin/plenum history copy "Building 1" --commit    # into point data, a month at a time
+/opt/plenum/venv/bin/plenum history clear "Building 1" --commit   # delete its landing rows, once it looks right
+```
+
+A row finds its point by the point's **historian id**, as last published:
+a building whose points carry none imports nothing, and `status` says how
+many do. `copy --month 2025-03` copies one month; `copy --again` copies
+every month that still has rows, for after a historian id was put right.
+`plenum history remove <point> --commit` takes a wrongly matched point's
+imported samples out again, and `plenum history start <point> 2024-06-01
+--commit` takes a point's history only from a date on.
+
+`history_landing` is made by Plenum the first time any of these runs. To
+send history from somewhere other than a file, insert into it with any
+ClickHouse client: `source_id`, `ts` (UTC), one of `val_num`, `val_bool`,
+`val_str`, and `unit` where a number is not in the point's unit. `sender`
+and `loaded_at` may be left out. Use an account that may insert into that
+table and nothing else, which the store's administrator makes:
+
+```sql
+CREATE USER history_sender IDENTIFIED BY '...';
+GRANT INSERT ON plenum.history_landing TO history_sender;
+```
+
+Until a building's landing rows are cleared the store holds its history
+twice: allow the disk for it.
+
 ## 10. Diagnostics: is the install keeping up
 
 Nothing to set up. From 0.24.0 `plenum-web` takes the install's own figures
@@ -1613,6 +1654,7 @@ A fresh install needs none of this table.
 | 0.28.1 | 0065 | **Home, Data sources and the node list no longer slow down as samples pile up.** A device's newest sample was found by reading every stored sample of its points on each load; it is now read from the index, one entry a point. Same values, seconds faster on an install holding days of samples (Diagnostics, **Pages**, shows the before and after). Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
 | 0.28.2 | 0066 | **Home and Publish open in well under a second.** Whether each building has changed since it was published is worked out once and kept until the model changes (a count in the database, `model_change`, goes up with every saved change), Postgres no longer compiles Plenum's lists before running them (`jit = off` on Plenum's own connections), and Home reads whether a node is sampling from its newest sample instead of counting a day of them. In `overview`, a node's `samples_24h` is now `sampling`. Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
 | 0.28.3 | 0067 | **0.28.2's speed-up now holds on a running install.** A token being used, a sign-in, the send recording its run and the virtual points job recording its progress no longer count as changes to the model, so what Home and Publish keep is no longer thrown away within minutes. Diagnostics, System, **Model last changed** says when the model last changed and which table it was. Settings, Nodes shows first and fills in its count of a day's samples afterwards. Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
+| 0.29.0 | 0068 | **History import: a building's past samples, copied into point data.** On **Publish**, a building whose point data has been started has **Import history…** in its Point data column. Past samples are sent to a landing table Plenum makes in the analytics store (`history_landing`: source id, time, value), by **Send a file…** or `plenum history load`, or by anything that can insert there. **Copy into point data** then copies them a month at a time, each row under the published point that carries its source id as its historian id, marked `source = historian`. A point's history stops at its first sample from Plenum; a number in another unit is converted or the point is left out and named; copying twice adds nothing. Source ids no point claims are listed. `plenum history status`, `load`, `copy`, `clear`, `start` and `remove`, with matching tools for a connected assistant. A model point can now be given a historian id after it is bound (`set_historian_id`). Data quality checks do not yet run over imported history. Run `plenum migrate`, restart `plenum-web`. Needs the analytics store; the node packages are unchanged but for the version number. See runbook 9.2 and `publish.md`, History import. |
 
 **Swapping the node packages at 0.16.0.** The old and the new Distech
 package hold the same files, so take the old one out first. On the Plenum

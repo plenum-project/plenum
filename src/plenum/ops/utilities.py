@@ -714,7 +714,10 @@ def set_meter_identifier(
         return _finish(conn, result, commit)
     with conn.cursor() as cur:
         try:
-            mid, name, curie = _resolve(cur, meter, kinds=_EQ)
+            # a point carries a historian id too (0.29.0): it is how a row of
+            # imported history finds its point (ops/history.py)
+            kinds = (*_EQ, "point") if system == HISTORIAN else _EQ
+            mid, name, curie = _resolve(cur, meter, kinds=kinds)
         except ValueError as exc:
             result.problems.append(str(exc))
             return _finish(conn, result, commit)
@@ -763,11 +766,12 @@ def set_historian_id(
     note: str | None = None,
     commit: bool = False,
 ) -> EditResult:
-    """An equipment's record id in the system that holds its history today —
-    the historian or analytics platform Plenum is being brought in beside.
-    Plenum's own id stays the equipment's identity; this is what a published
-    model is joined to existing time series by. On one equipment only; an
-    empty value takes it off."""
+    """An equipment's or a point's record id in the system that holds its
+    history today — the historian or analytics platform Plenum is being
+    brought in beside. Plenum's own id stays its identity; this is what a
+    published model is joined to existing time series by, and for a point,
+    how a row of imported history finds it (0.29.0, ops/history.py). On one
+    thing only; an empty value takes it off."""
     return set_meter_identifier(conn, equipment, HISTORIAN, value, by=by, note=note, commit=commit)
 
 

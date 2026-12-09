@@ -277,6 +277,24 @@ class PublishChangedIn(BaseModel):
     first: bool = False  # also the areas that hold something and were never published
 
 
+class HistoryLoadIn(BaseModel):
+    """A file of past samples for the landing table (ops.history)."""
+
+    file: str  # a path /api/upload returned
+    commit: bool = False
+
+
+class HistoryCopyIn(BaseModel):
+    month: str | None = None  # 2025-03; None: every month that is waiting
+    again: bool = False
+    commit: bool = False
+
+
+class HistoryStartIn(BaseModel):
+    since: dt.datetime | None = None  # None: from its first sample
+    commit: bool = False
+
+
 class StreamIn(BaseModel):
     building: str
     on: bool  # true: Start streaming; false: Stop streaming
@@ -2478,6 +2496,56 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             ).to_dict()
 
         return run(switch)
+
+    # History import (0.29.0; docs/publish.md): past samples wait in a landing
+    # table in the store and a person copies them into point data, a month at
+    # a time. Reading is anyone's; the rest is an operator's.
+    @app.get("/api/history")
+    def history_status(building: str | None = None):
+        return run(lambda c: ops.history_status(c, building).to_dict())
+
+    @app.get("/api/history/template")
+    def history_template():
+        return ops.history_file_template()
+
+    @app.post("/api/history/load")
+    def history_load(body: HistoryLoadIn, request: Request):
+        return run(
+            lambda c: ops.load_history(c, body.file, by=_who(request), commit=body.commit).to_dict()
+        )
+
+    @app.post("/api/history/{building}/copy")
+    def history_copy(building: str, body: HistoryCopyIn, request: Request):
+        return run(
+            lambda c: ops.copy_history(
+                c,
+                building,
+                month=body.month,
+                again=body.again,
+                by=_who(request),
+                commit=body.commit,
+            ).to_dict()
+        )
+
+    @app.post("/api/history/{building}/clear")
+    def history_clear(building: str, body: CommitIn, request: Request):
+        return run(
+            lambda c: ops.clear_history(c, building, by=_who(request), commit=body.commit).to_dict()
+        )
+
+    @app.post("/api/points/{point}/history/start")
+    def point_history_start(point: str, body: HistoryStartIn, request: Request):
+        return run(
+            lambda c: ops.set_history_start(
+                c, point, body.since, by=_who(request), commit=body.commit
+            ).to_dict()
+        )
+
+    @app.post("/api/points/{point}/history/remove")
+    def point_history_remove(point: str, body: CommitIn, request: Request):
+        return run(
+            lambda c: ops.remove_history(c, point, by=_who(request), commit=body.commit).to_dict()
+        )
 
     @app.get("/api/settings/publish")
     def settings_publish():

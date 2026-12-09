@@ -111,6 +111,15 @@ from plenum.ops.equipment_table import (
     import_equipment,
 )
 from plenum.ops.help import HelpResult, help
+from plenum.ops.history import (
+    clear_history,
+    copy_history,
+    history_file_template,
+    history_status,
+    load_history,
+    remove_history,
+    set_history_start,
+)
 from plenum.ops.home import HomeResult, home
 from plenum.ops.mech_read import (
     CollectionsResult,
@@ -264,7 +273,14 @@ __all__ = [
     "trend",
     "trend_points",
     "virtual_points",
+    "clear_history",
+    "copy_history",
     "correct_history",
+    "history_file_template",
+    "history_status",
+    "load_history",
+    "remove_history",
+    "set_history_start",
     "point_history",
     "undo_history",
     "MissingResult",

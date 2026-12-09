@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { can, useMe } from "../auth";
 import { publishApi, type AreaState, type PointsState, type PublishArea, type PublishBuilding, type PublishChangedResult, type PublishResult, type PublishStatus } from "../api";
 import { Loading } from "../States";
+import { ImportHistory } from "../ImportHistory";
 
 // Publish (0.14.0; docs/publish.md): what readers of the analytics store
 // see. A person publishes, one building's area at a time, after a look at
@@ -25,6 +26,10 @@ import { Loading } from "../States";
 // copied to the store with nobody pressing anything. A point bound or
 // changed afterwards waits: the column reads changed until a person
 // publishes it.
+//
+// 0.29.0: Import history, in the Point data cell of a building whose points
+// are published: past samples from the system that held them, sent to a
+// landing table in the store and copied into point data a month at a time.
 
 const TABLE_WORDS: Record<string, [string, string]> = {
   building: ["building", "buildings"],
@@ -371,6 +376,7 @@ export default function Publish() {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [askChanged, setAskChanged] = useState(false);
   const [askStream, setAskStream] = useState<AskStream | null>(null);
+  const [askHistory, setAskHistory] = useState<PublishBuilding | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [find, setFind] = useState("");
   const [hidden, setHidden] = useState(false);
@@ -555,14 +561,24 @@ export default function Publish() {
               {line}
             </div>
           </div>
-          {canPublish ? (
+          {canPublish || started ? (
             <span className="row" style={{ gap: 6 }}>
-              {started && s.status === "changed" ? (
+              {started ? (
+                <button
+                  className="small"
+                  disabled={!ready}
+                  data-tip="this building's past samples, from the system that held them: sent to a landing table in the store, then copied into point data"
+                  onClick={() => setAskHistory(b)}
+                >
+                  Import history…
+                </button>
+              ) : null}
+              {canPublish && started && s.status === "changed" ? (
                 <button className="small" disabled={!ready} onClick={() => setAsk({ area: "points", building: b })}>
                   Publish…
                 </button>
               ) : null}
-              {s.streaming ? (
+              {!canPublish ? null : s.streaming ? (
                 <button className="small pub-again" disabled={!ready} onClick={() => setAskStream({ building: b, on: false })}>
                   Stop streaming…
                 </button>
@@ -828,6 +844,7 @@ export default function Publish() {
           }}
         />
       ) : null}
+      {askHistory ? <ImportHistory building={askHistory} canEdit={canPublish} onClose={() => setAskHistory(null)} /> : null}
       {askStream ? (
         <ConfirmStream
           ask={askStream}

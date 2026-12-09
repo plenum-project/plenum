@@ -63,6 +63,29 @@ Every sample is sent unless a sampling rule says to keep fewer for a group of po
 
 Plenum keeps a sample for 90 days after it is in the store, then deletes its own copy. A sample that was not sent is never deleted by age. An admin changes the number of days in **Settings**, under **Analytics store**.
 
+## Import history
+
+A building that starts streaming has its samples from that day on. **Import history…**, in the Point data column of a building that has been started, brings in the years before, from the system that held them. It is done once per building.
+
+The history does not go straight into point data. It waits first in a **landing table** in the analytics store, under the ids of the system it came from. You then copy it across, and Plenum puts each row under the point that carries that id as its **historian id**.
+
+1. Check the first line: how many of the building's published points carry a historian id. A point with none takes no history. Give a point its id in the points table when you bind it, or ask the agent to set it, then publish the building's points again.
+2. **Send a file…** sends a CSV to the landing table: one row a sample, with columns `source_id`, `ts`, `value` and, where a number is not in the point's unit, `unit`. A time with no offset is read as UTC. Nothing is in point data yet. A large site's history is sent to the landing table by other means; the months then appear here the same way.
+3. The table lists each month that has rows, and whether it is **waiting**, **copied** or **failed**.
+4. **Copy into point data** copies every waiting month, one after another. **Run again** on a failed month copies that month alone. Copying twice is safe: only what a point does not already have is added.
+5. Read what was left out. A point whose history is in a unit that cannot be converted to the point's is not copied, and the box says why. Source ids that no published point claims are listed at the foot: an id there that should be a point's is a historian id that is missing, misspelled or not published.
+6. Look at the building in **Trends**. When it is right, **Clear landing rows…** deletes the building's rows from the landing table, so the store does not hold the history twice. This cannot be undone.
+
+Three rules decide what is copied:
+
+- A point's history stops at its first sample from Plenum. The two never cover the same time.
+- A number in another unit is converted. One that cannot be is left out.
+- Imported samples are marked as imported (`source = historian`) and carry no alarm or fault flags.
+
+If a point was given the wrong historian id, its history is another point's. Ask the agent to take the point's imported samples out (`remove_history`), put the id right, publish the points, and copy again. Where an id meant something else before a certain date, the agent can set the date that point's history starts from (`set_history_start`).
+
+Data quality checks do not yet run over imported history.
+
 ## Many buildings at once
 
 If you build one building at a time, you never need this part.
@@ -82,6 +105,6 @@ If the store cannot be reached, nothing is published and the state stays as it w
 
 ## What is not here yet
 
-A meter's unit is not filled in yet. Values worked out from other points (a total of several meters, consumption from a running total) and the history another system holds are not here yet.
+A meter's unit is not filled in yet. A sender that reads an existing historian's history in bulk, and points that only that historian holds, are not here yet.
 
-The model is always published by a person: Plenum never publishes it on a schedule, and the agent cannot publish, or start or stop point data. Point data is started by a person and then sent on its own. The agent can tell you what is published, what has changed since, and whether a building's point data is streaming.
+The model is always published by a person: Plenum never publishes it on a schedule, and the agent cannot publish, or start or stop point data. Point data is started by a person and then sent on its own. The agent can tell you what is published, what has changed since, and whether a building's point data is streaming. It can run the steps of Import history when builds over MCP are allowed, and shows you what each would do first.

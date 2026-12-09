@@ -840,6 +840,131 @@ def cmd_sampling(args: argparse.Namespace) -> int:
         return 0 if r.ok else 1
 
 
+def cmd_history(args: argparse.Namespace) -> int:
+    """History import: past samples from a landing table in the store into
+    point data (docs/publish.md, History import)."""
+    with connect(args.database_url) as conn:
+        a = args.action
+        verb = lambda r: "committed" if r.committed else "dry run (add --commit)"  # noqa: E731
+        if a == "status":
+            r = ops.history_status(conn, args.building)
+            lines = []
+            if r.target:
+                lines.append(
+                    f"{r.target.name}: {r.with_id:,} of {r.points:,} published points carry a "
+                    f"historian id; {r.landed:,} rows wait in the landing table for "
+                    f"{r.sources:,} of them"
+                )
+                if r.why_not:
+                    lines.append(f"  {r.why_not}")
+                for m in r.months:
+                    was = (
+                        f", {m.copied:,} samples copied {m.copied_at:%Y-%m-%d} "
+                        f"by {m.copied_by or '?'}"
+                        if m.copied_at
+                        else ""
+                    )
+                    gone = ", landing rows cleared" if m.cleared_at else ""
+                    err = f"  ({m.error})" if m.error and m.state == "failed" else ""
+                    lines.append(f"  {m.month}  {m.state:<8} {m.landed:>12,} rows{was}{gone}{err}")
+                for x in r.left_out:
+                    lines.append(f"  left out: {x.point}: {x.why}")
+                if r.no_history_count:
+                    lines.append(
+                        f"  {r.no_history_count:,} points with a historian id have nothing in "
+                        f"the landing table: {', '.join(r.no_history[:10])}"
+                        + (", …" if r.no_history_count > 10 else "")
+                    )
+            else:
+                for b in r.buildings:
+                    lines.append(
+                        f"{b.name}: {b.with_id:,} of {b.points:,} published points carry a "
+                        "historian id"
+                    )
+                if not r.buildings and r.ok:
+                    lines.append("no building's point data has been started")
+            if r.unclaimed_count:
+                lines.append(
+                    f"{r.unclaimed_count:,} source ids in the landing table "
+                    f"({r.unclaimed_samples:,} rows) are claimed by no published point:"
+                )
+                lines += [
+                    f"  {u.source_id}  {u.samples:,} rows  {u.first:%Y-%m-%d} to {u.last:%Y-%m-%d}"
+                    for u in r.unclaimed[:20]
+                ]
+            _emit(args, r, "\n".join(lines), r.problems)
+            return 0 if r.ok else 1
+        if a == "template":
+            t = ops.history_file_template()
+            if args.json:
+                print(json.dumps(t, indent=2))
+            else:
+                print(t["example_csv"], end="")
+            return 0
+        if a == "load":
+            r = ops.load_history(conn, args.file, by=_cli_actor(), commit=args.commit)
+            span = f", {r.first:%Y-%m-%d} to {r.last:%Y-%m-%d}" if r.first and r.last else ""
+            text = (
+                f"{r.file}: {r.samples:,} samples of {r.sources:,} source ids{span}"
+                + (f", {r.skipped:,} rows skipped (no id, time or value)" if r.skipped else "")
+                + f" [{verb(r)}]"
+            )
+            _emit(args, r, text if r.ok else "", r.problems)
+            return 0 if r.ok else 1
+        if a == "copy":
+            r = ops.copy_history(
+                conn,
+                args.building,
+                month=args.month,
+                again=args.again,
+                by=_cli_actor(),
+                commit=args.commit,
+            )
+            lines = []
+            if r.target and r.months:
+                lines.append(
+                    f"{r.target.name}: {len(r.months)} "
+                    f"{'month' if len(r.months) == 1 else 'months'}, {r.landed:,} landing rows, "
+                    f"for {r.points:,} points [{verb(r)}]"
+                )
+                lines += [
+                    f"  {m.month}  {m.state:<8} {m.landed:>12,} rows"
+                    + (f"  ({m.error})" if m.state == "failed" and m.error else "")
+                    for m in r.months
+                ]
+                lines += [f"  left out: {x.point}: {x.why}" for x in r.left_out]
+                if r.no_history_count:
+                    lines.append(
+                        f"  {r.no_history_count:,} points with a historian id have nothing in "
+                        "the landing table (plenum history status names them)"
+                    )
+                if r.note:
+                    lines.append("  " + r.note)
+            _emit(args, r, "\n".join(lines), r.problems)
+            return 0 if r.ok else 1
+        if a == "clear":
+            r = ops.clear_history(conn, args.building, by=_cli_actor(), commit=args.commit)
+            text = f"{r.target.name}: {r.samples:,} landing rows [{verb(r)}]" if r.target else ""
+            if r.note:
+                text += "\n  " + r.note
+            _emit(args, r, text if r.ok else "", r.problems)
+            return 0 if r.ok else 1
+        if a == "start":
+            since = None
+            if args.since and args.since != "first":
+                since = dt.datetime.fromisoformat(args.since)
+            r = ops.set_history_start(conn, args.point, since, by=_cli_actor(), commit=args.commit)
+            when = f"{r.since:%Y-%m-%d %H:%M} UTC" if r.since else "its first sample"
+            _emit(args, r, f"{r.point}: history is taken from {when} [{verb(r)}]", r.problems)
+            return 0 if r.ok else 1
+        r = ops.remove_history(conn, args.point, by=_cli_actor(), commit=args.commit)
+        text = f"{r.point}: {r.samples:,} imported samples [{verb(r)}]"
+        if r.note:
+            text += "\n  " + r.note
+        _emit(args, r, text if r.ok else "", r.problems)
+        return 0 if r.ok else 1
+
+
 def cmd_publish(args: argparse.Namespace) -> int:
     with connect(args.database_url) as conn:
         a = args.action
@@ -2461,6 +2586,51 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--secure", action="store_true", help="connect over https")
     ps.add_parser("test", help="can Plenum publish with the saved settings")
     s.set_defaults(func=cmd_publish)
+
+    s = sub.add_parser(
+        "history",
+        help="history import: a building's past samples, from a landing table in the "
+        "analytics store into point data (docs/publish.md)",
+    )
+    hs = s.add_subparsers(dest="action", required=True)
+    x = hs.add_parser(
+        "status", help="what waits in the landing table, by month, and what was copied"
+    )
+    x.add_argument("building", nargs="?", help="a building: name, code or id (else every one)")
+    hs.add_parser("template", help="print an example of the file `history load` takes")
+    x = hs.add_parser(
+        "load", help="send a CSV file of past samples (source_id, ts, value, unit) to landing"
+    )
+    x.add_argument("file", help="the file, on this host")
+    x.add_argument("--commit", action="store_true", help="send; the default reads and counts")
+    x = hs.add_parser(
+        "copy", help="copy a building's waiting months from the landing table into point data"
+    )
+    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("--month", help="only this month, as 2025-03")
+    x.add_argument(
+        "--again",
+        action="store_true",
+        help="every month that has rows, copied before or not (after a historian id was put right)",
+    )
+    x.add_argument("--commit", action="store_true", help="copy; the default is a dry run")
+    x = hs.add_parser(
+        "clear", help="delete a building's landing rows once every month of them is copied"
+    )
+    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("--commit", action="store_true", help="delete; the default is a dry run")
+    x = hs.add_parser(
+        "start", help="take a point's history only from a date on (its id meant something else)"
+    )
+    x.add_argument("point", help="the point: id, or name where it is the only one")
+    x.add_argument("since", help="a UTC date or time (2024-06-01), or `first` to take all of it")
+    x.add_argument("--commit", action="store_true", help="save; the default is a dry run")
+    x = hs.add_parser(
+        "remove", help="take a point's imported samples out again (it was matched to a wrong id)"
+    )
+    x.add_argument("point", help="the point: id, or name where it is the only one")
+    x.add_argument("--commit", action="store_true", help="delete; the default counts")
+    s.set_defaults(func=cmd_history)
 
     s = sub.add_parser(
         "sampling",

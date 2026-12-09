@@ -3824,3 +3824,42 @@ got there.
     0.28.2 measured it at 0.1 s for 1.2 million and left it; the real
     install takes 4.2 million a day and it took 3.9 s. Settings shows the
     block and asks for the count afterwards. Kept exact, not estimated.
+
+- **History import: a landing table, and a copy inside the store (0.29.0,
+  2026-12-09).** The 2026-12-03 design copied history from "the owner's
+  existing time-series table". Most owners have no such table in the
+  store, so the question was where the rows come from.
+  - **Not through Plenum.** One owner's history is near 100 billion rows.
+    It cannot pass through the web service or Postgres. A sender writes to
+    one narrow table in the store and Plenum copies from there, in the
+    store.
+  - **The landing table names nothing.** Source id, time, value, unit. No
+    site, equipment or tags: those are the sending system's model, and
+    Plenum's model is the one readers get. It also keeps the table the
+    same for every sender, so the core names no vendor.
+  - **Two kinds of data source.** A *timestamp* source is read by Plenum,
+    which stamps the time (BACnet, Modbus). A *sync* source already holds
+    the time (an existing historian). History import is the past of
+    either; a sync source's new data is a later release, and goes through
+    Plenum like any source's so that every page sees it.
+  - **Insert only what is missing; never replace.** The first draft
+    deleted a month's imported rows and wrote them again. A second, partial
+    send of a month already copied and cleared would then have deleted
+    history it could not put back. A repeat now adds the times a point
+    does not have, and taking a point's history out is its own act
+    (`remove_history`), for the wrong match.
+  - **The map is a table in the store** (`history_map`), swapped at the
+    start of a copy, not a list in the text of a query: a building has
+    thousands of points, and a statement that inserts cannot carry them.
+    One copy runs at a time because of it.
+  - **A point may carry a historian id.** The copy matches on it, so it
+    has to be settable after a point is bound. Bringing ids with you is
+    still the owner's work in this release; proposing matches (by device
+    address, then by name) and confirming a match by comparing the two
+    systems' recent values is designed and not built.
+  - **A history correction leaves imported samples alone.** They arrive
+    in the point's unit and never went through its adjustment.
+  - **Left for later, and said on the Help page:** data quality over
+    imported ranges, virtual points over them, reading an existing table
+    in place, clearing unclaimed rows from Plenum. Not measured: a real
+    building's month.

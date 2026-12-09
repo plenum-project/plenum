@@ -8,9 +8,11 @@ brought is in [`CHANGELOG.md`](CHANGELOG.md); how the plan got here is in
 
 ## Next
 
-- **Importing past history.** A site that already has years of trends in
-  another system brings them into Plenum once, so a point is one continuous
-  series from before Plenum to after it.
+- **Importing past history, the rest of it.** 0.29.0 copies past samples
+  from a landing table in the store into point data, with a file as the
+  sender. Next: a sender that runs inside an existing historian and reads
+  its history in bulk, that historian as a data source for the points only
+  it holds, and proposing which of its points is which of Plenum's.
 - **A Niagara connector.** Today it is a placeholder. The contract a
   connector implements is [`docs/connector-interface.md`](docs/connector-interface.md).
 - **An easier first run.** One command that starts Plenum, Postgres and the
