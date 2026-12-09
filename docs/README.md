@@ -5,7 +5,10 @@ An AI assistant reading the repository starts at
 
 ## To understand what Plenum is
 
-1. [`../README.md`](../README.md) — the idea, the workflows, a quick start.
+1. [`../README.md`](../README.md) — the idea, what it looks like, a quick start.
+   [`tour.md`](tour.md) — every page of the web app, devices and points,
+   using it from an agent, the map of the source, the model in brief.
+   [`../ROADMAP.md`](../ROADMAP.md) — what comes next.
 2. [`architecture.md`](architecture.md) — the three parts (model, ingestion,
    storage) and the rules that keep them apart. Short.
 3. [`publish.md`](publish.md) — what a reader of the analytics store gets:

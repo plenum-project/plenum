@@ -1,0 +1,41 @@
+# Roadmap
+
+Plenum is alpha. This page says what comes next, in rough order, and what
+has to be true before it leaves alpha. It is a statement of intent, not a
+schedule: the order moves with what the first sites find. What each release
+brought is in [`CHANGELOG.md`](CHANGELOG.md); how the plan got here is in
+[`docs/plan.md`](docs/plan.md).
+
+## Next
+
+- **Importing past history.** A site that already has years of trends in
+  another system brings them into Plenum once, so a point is one continuous
+  series from before Plenum to after it.
+- **A Niagara connector.** Today it is a placeholder. The contract a
+  connector implements is [`docs/connector-interface.md`](docs/connector-interface.md).
+- **An easier first run.** One command that starts Plenum, Postgres and the
+  sample building in containers, and a package on PyPI.
+- **More data sources.** Utility data that arrives as files or from a
+  utility's own service, and further live sources as sites ask for them.
+- **A faster test suite**, so that a contributor's pull request is checked
+  in minutes.
+
+## Before Plenum leaves alpha
+
+- It runs at a second site, on buildings and systems its first site does
+  not have.
+- Upgrading from one release to the next is tested and boring.
+- The connector and adapter contracts have been implemented by someone
+  other than the maintainers, and have stopped changing.
+
+## Where help is most wanted
+
+- **Connectors** for the building systems you run (Niagara first).
+- **Adapters** for the space-management system you run.
+- **Corrections to the model** where it does not fit your buildings: open
+  an issue and say what your building has that Plenum cannot say.
+- **A first install on your own host**, and a note of every step that did
+  not work as written.
+
+[`CONTRIBUTING.md`](CONTRIBUTING.md) has the ground rules and the setup.
+Before a large change, open an issue so the approach is agreed first.

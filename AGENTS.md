@@ -22,7 +22,7 @@ your task needs; you do not need all of it.
 | Publish to the analytics store | `docs/runbook.md` section 9, `docs/publish.md` |
 | Work in a running Plenum as its user's assistant | `docs/connect-an-assistant.md`, then call the `help` tool once connected |
 | Use one screen | `src/plenum/help/<screen>.md`: the same text as the app's Help button |
-| Change the code | `CONTRIBUTING.md`, then the README's "What's here" table |
+| Change the code | `CONTRIBUTING.md`, then the "What's here" table in `docs/tour.md` |
 | Find why something is the way it is | search `docs/decisions.md` (long, dated; do not read it through) |
 
 `docs/README.md` is the full reading order for a person.

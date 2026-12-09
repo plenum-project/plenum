@@ -86,8 +86,9 @@ its own folder (`node/credentials/README.md`, `node/distech/README.md`). CI
 runs both on Python 3.10 to 3.12. All three packages carry one version
 number; change it in all of them together (`tests/test_versions.py` checks).
 
-New to the code? `docs/README.md` is the reading order, and the README's
-"What's here" table is the map of the source.
+New to the code? `docs/README.md` is the reading order, and the
+"What's here" table in `docs/tour.md` is the map of the source.
+`ROADMAP.md` says what is planned and where help is most wanted.
 
 ## Adding an adapter
 
