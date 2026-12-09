@@ -3824,3 +3824,39 @@ got there.
     0.28.2 measured it at 0.1 s for 1.2 million and left it; the real
     install takes 4.2 million a day and it took 3.9 s. Settings shows the
     block and asks for the count afterwards. Kept exact, not estimated.
+
+## 2026-12-09
+
+- **ASHRAE 223 is published; Brick stays the ontology, and no 223 export
+  yet.** ANSI/ASHRAE Standard 223-2026 (Semantic Data Model for Analytics
+  and Automation Applications in Buildings) is on sale from ASHRAE. Earlier
+  entries here call it 223P and a draft; they are left as written.
+  - **The ontology is free.** One Turtle file at
+    `https://data.ashrae.org/standard223/` holds the classes and the SHACL
+    rules, under Apache 2.0 (Plenum's licence), with QUDT for units. The
+    standard's text is what is paid for. So an export, and validation
+    against the rules, need nothing bought.
+  - **What Plenum already holds for it.** Equipment and its parts, the
+    location tree, loops and systems, and points with a unit (and the
+    unit's QUDT name) and a BACnet address: 223's Equipment, PhysicalSpace,
+    System, Property and BACnet external reference.
+  - **What it lacks is the centre of 223.** 223 joins equipment through
+    ports (connection points) and the duct, pipe or conductor between
+    them, each with its medium. Plenum's `feeds` says that one thing
+    serves another and no more. Also missing: a sensor as its own
+    equipment (Plenum has the point), domain spaces, and a quantity kind
+    on every property. (Plenum's `connection_point` table is a device's
+    address, not a 223 connection point.)
+  - **Not generated.** Ports and connections worked out from `feeds`
+    would be facts nobody recorded. An export writes what the model
+    holds, so this waits until the model holds it.
+  - **Meters fit poorly.** 223's one meter class is the electricity
+    meter, and its rules want a voltage sensor and a current sensor
+    inside each. Water, gas and steam meters have no class.
+  - **Read from the ontology file** (stamped 2026-10-06, still named
+    `223p.ttl`) and the store's listing; the standard's text was not
+    read. Not checked: whether a model may say two things are connected
+    without ports and still conform.
+  - **When to come back to it:** an owner wants a tool that reads 223, or
+    a contributor asks for the export. The first step then is the medium
+    on each `feeds` link, which is useful to Plenum without 223.
