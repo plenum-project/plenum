@@ -58,8 +58,8 @@ their history in one.
 plenumHistoryPoints()
 ```
 
-Every record matching `pointFilter` (`point and his` unless changed) is
-sent: its id, name, kind, unit, the name of its equip, and its site's name
+Every record matching `pointFilter` (`point and his` unless changed) that
+has stored history is sent: its id, name, kind, unit, the name of its equip, and its site's name
 as its group. In Plenum the points now show on Data sources under Sync
 sources, one row a site. Bind the ones that are wanted on Data integration,
 as a device's learned points are bound.
@@ -148,6 +148,11 @@ It is a public certificate, not a key. Only the connection to Plenum
 trusts it; nothing else in SkySpark changes.
 
 ## Things to know
+
+- **Only stored history is sent.** A point whose history SkySpark works
+  out when it is read (it carries `hisFunc`) stores nothing, so it is left
+  out of the point list and of past data. A computed point whose values
+  are written to its history is sent like any other.
 
 - **A site's name is its group's identity in Plenum.** Rename a site in
   SkySpark and its points arrive as a new group; the old one is marked

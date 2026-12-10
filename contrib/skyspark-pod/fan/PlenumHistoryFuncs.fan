@@ -126,7 +126,7 @@ const class PlenumHistoryFuncs
     if (end <= start) throw Err("plenumHistoryPast: end must be after start")
     span := Span.makeAbs(start.midnight(TimeZone.utc), end.midnight(TimeZone.utc))
 
-    base := Filter(cfg.pointFilter).and(Filter.has("his"))
+    base := PlenumPoints.filter(cfg)
     Dict[]? recs
     if (points == null) recs = cx.db.readAllList(base, null)
     else if (points is Str) recs = cx.db.readAllList(base.and(Filter((Str)points)), null)
@@ -135,6 +135,7 @@ const class PlenumHistoryFuncs
       rec := cx.db.readById((Ref)points)
       if (rec.has("site")) recs = cx.db.readAllList(base.and(Filter.eq("siteRef", rec.id)), null)
       else if (rec.has("equip")) recs = cx.db.readAllList(base.and(Filter.eq("equipRef", rec.id)), null)
+      else if (rec.has("hisFunc")) throw Err("plenumHistoryPast: ${rec.dis} stores no history (it has hisFunc)")
       else recs = [rec]
     }
     else throw Err("plenumHistoryPast: points is null, a filter, or the id of a site, an equip or a point")

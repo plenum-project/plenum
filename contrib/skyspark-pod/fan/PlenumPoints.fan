@@ -21,6 +21,17 @@ class PlenumPoints
     return PlenumPoints(cx, cfg).doSend
   }
 
+  **
+  ** Which records are sent: those of `pointFilter` that have stored
+  ** history.  A point whose history is worked out when it is read (it
+  ** carries `hisFunc`) stores none, so it has nothing to send and is left
+  ** out, rather than listed in Plenum as a point that never reports.
+  **
+  static Filter filter(PlenumConfig cfg)
+  {
+    Filter(cfg.pointFilter).and(Filter.has("his")).and(Filter.missing("hisFunc"))
+  }
+
   ** The id of a point as it is sent everywhere: to Plenum's point list,
   ** with its samples, and in the landing table.
   static Str idOf(Dict pt) { pt.id.toStr }
@@ -37,7 +48,7 @@ class PlenumPoints
 
   private Str doSend()
   {
-    pts := cx.db.readAllList(Filter(cfg.pointFilter), null)
+    pts := cx.db.readAllList(filter(cfg), null)
     run := "run-" + DateTime.nowUnique.toStr
     sent := 0; added := 0; changed := 0; invalid := 0; missing := 0
     units := Str[,]

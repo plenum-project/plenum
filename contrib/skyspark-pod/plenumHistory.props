@@ -12,7 +12,9 @@ plenumToken =
 # certificate).  Forward slashes work on Windows too: C:/Skyspark/etc/plenum-ca.crt
 plenumCertFile =
 
-# Which records are this project's points.  Any filter.
+# Which records are this project's points.  Any filter.  Of these, only
+# points with stored history are sent: one whose history is worked out when
+# it is read (it has hisFunc) stores none and is left out.
 pointFilter = point and his
 
 # --- The analytics store (past data only) ---
