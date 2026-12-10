@@ -78,7 +78,7 @@ it. `plenumHistorySync(true)` runs now whatever the pace. The point list is
 sent again once a day, so new and renamed points reach Plenum.
 
 Plenum takes samples here only as far back as it keeps them in Postgres
-(seven days unless changed). Anything older is past data.
+(Settings, "Keep samples in Plenum"). Anything older is past data.
 
 **Send past data.**
 

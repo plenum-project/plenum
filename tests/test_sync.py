@@ -188,6 +188,29 @@ def test_the_marks_are_plenums_and_a_repeat_adds_nothing(source):
     assert (s.samples, s.refused, s.bound_points) == (5, 0, 1)
 
 
+def test_a_source_that_only_asks_or_sends_is_seen(source):
+    """Asking what is wanted and sending samples both count as hearing from the
+    source: its status must not go quiet while it is syncing (0.30.0 lost this)."""
+    db, token = source["db"], source["token"]
+
+    def seen():
+        return sync.sync_sources(db).sources[0].seen_at
+
+    with db.cursor() as cur:
+        cur.execute("update sync_contact set seen_at = now() - interval '2 hours'")
+    db.commit()
+    before = seen()
+    sync.wanted(db, token)
+    after_wanted = seen()
+    assert after_wanted > before
+    with db.cursor() as cur:
+        cur.execute("update sync_contact set seen_at = now() - interval '2 hours'")
+    db.commit()
+    sync.receive_samples(db, token, {"points": []})
+    assert seen() > before
+    assert sync.sync_sources(db).sources[0].status == "ok"
+
+
 def test_what_is_not_taken_is_counted_by_reason(source):
     db, token = source["db"], source["token"]
     point = _bind(source)

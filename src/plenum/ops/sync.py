@@ -489,9 +489,16 @@ def _iso(ts: dt.datetime | None) -> str | None:
 def _keep_from(cur: psycopg.Cursor) -> dt.datetime:
     """The oldest sample that is taken: the start of the first day Postgres
     still keeps (`stream.expire` drops the days before it)."""
-    from plenum.ops.stream import sample_days
+    from plenum.ops.stream import DEFAULT_SAMPLE_DAYS, SAMPLE_DAYS
 
-    cur.execute("select (current_date - %s::int)::timestamp", (sample_days(cur.connection),))
+    # Read here, on this cursor: `sample_days` ends the transaction it is called in,
+    # which threw away what the call had already written (0.30.0: a source that
+    # only asked what was wanted, or sent samples, was not marked as seen).
+    cur.execute("select value from setting where key = %s", (SAMPLE_DAYS,))
+    row = cur.fetchone()
+    text = (row[0] if row else None) or ""
+    days = int(text) if text.isdigit() and int(text) > 0 else DEFAULT_SAMPLE_DAYS
+    cur.execute("select (current_date - %s::int)::timestamp", (days,))
     return cur.fetchone()[0]
 
 
