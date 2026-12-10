@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { SplitPanes } from "../Split";
 import { BuildingScope } from "../BuildingScope";
 import { Empty, Loading } from "../States";
@@ -12,6 +12,10 @@ import {
   type ClassOption,
   type EditResult,
   type MechPoint,
+  type MechCollection,
+  type MechEquipment,
+  type AttributeDef,
+  type EquipmentFact,
   type Meter,
   type MechRef,
   type MechanicalResult,
@@ -78,6 +82,7 @@ function TargetRow({
   droppable,
   onSelect,
   onDrop,
+  below,
 }: {
   t: Target;
   count: number;
@@ -85,9 +90,11 @@ function TargetRow({
   droppable: boolean;
   onSelect: () => void;
   onDrop: (ids: string[]) => void;
+  below: ReactNode; // its bound points, when it is the one opened
 }) {
   const [over, setOver] = useState(false);
   return (
+    <>
     <div
       className={"tnode" + (selected ? " sel" : "") + (over ? " over" : "")}
       style={{ paddingLeft: 8 + t.depth * 16 }}
@@ -109,6 +116,7 @@ function TargetRow({
         }
       }}
     >
+      <span className="twist" aria-hidden="true">{below ? "▾" : "▸"}</span>
       <ClassIcon curie={t.curie} kind={t.kind === "location" ? "location" : "equipment"} />
       <span>{t.name}</span>
       {t.label ? <span className="cls">{t.label}</span> : null}
@@ -118,6 +126,48 @@ function TargetRow({
         </span>
       ) : null}
     </div>
+    {below}
+    </>
+  );
+}
+
+// An equipment's facts (maker, model, how it is controlled), to read: they are
+// changed on Mechanical.
+function ReadFacts({ curie, attributes }: { curie: string; attributes: Record<string, EquipmentFact> | undefined }) {
+  const [defs, setDefs] = useState<AttributeDef[]>([]);
+  useEffect(() => {
+    let live = true;
+    api
+      .attributeDefs(curie)
+      .then((r) => live && setDefs(r.defs))
+      .catch(() => live && setDefs([]));
+    return () => {
+      live = false;
+    };
+  }, [curie]);
+  const have = attributes ?? {};
+  const keys = Object.keys(have);
+  if (keys.length === 0) return null;
+  const label = new Map(defs.map((d) => [d.key, d.label]));
+  const order = new Map(defs.map((d, i) => [d.key, i]));
+  keys.sort((a, b) => (order.get(a) ?? 999) - (order.get(b) ?? 999) || a.localeCompare(b));
+  return (
+    <>
+      <h3>Facts</h3>
+      <table>
+        <tbody>
+          {keys.map((k) => (
+            <tr key={k}>
+              <th>{label.get(k) ?? k}</th>
+              <td>
+                {String(have[k].value)}
+                {have[k].unit ? ` ${have[k].unit}` : ""}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
   );
 }
 
@@ -291,73 +341,210 @@ export default function DataIntegration() {
     setNaming({ target: { id: t.id, name: t.name }, ids });
   };
 
-  // --- Bind: what is selected, and its points -----------------------------------
+  // --- Bind: what is selected -------------------------------------------------
+  // The middle says what the selected thing is (0.30.4): its points are under
+  // its row on the left. Read only: the model is changed on Utilities,
+  // Mechanical and Spatial.
+  const known = useMemo(
+    () => new Set([...(data?.equipment ?? []).map((e) => e.id), ...(data?.collections ?? []).map((c) => c.id), ...meters.map((m) => m.id), ...spaces.map((sp) => sp.id)]),
+    [data, meters, spaces],
+  );
+  const go = (id: string) => {
+    setFind("");
+    setOnly(null);
+    setTarget(id);
+    setPt(null);
+  };
+  const ref = (r: MechRef) =>
+    known.has(r.id) ? (
+      <a
+        href="#"
+        data-tip="select it here"
+        onClick={(e) => {
+          e.preventDefault();
+          go(r.id);
+        }}
+      >
+        {r.name}
+      </a>
+    ) : (
+      <span>{r.name}</span>
+    );
+  const refList = (rs: MechRef[]) =>
+    rs.length
+      ? rs.map((r, i) => (
+          <span key={r.id}>
+            {i ? ", " : ""}
+            {ref(r)}
+            {r.label ? <span className="muted"> {r.label}</span> : null}
+          </span>
+        ))
+      : null;
+  const line = (label: string, value: ReactNode, tip?: string) =>
+    value === null || value === undefined || value === "" ? null : (
+      <tr>
+        <th data-tip={tip}>{label}</th>
+        <td>{value}</td>
+      </tr>
+    );
+  const notSet = <span className="muted">not set</span>;
+
+  function meterLines(m: Meter) {
+    return (
+      <>
+        {line("Type", m.label)}
+        {line("Utility", m.utility_label)}
+        {line("Building", m.building ? ref(m.building) : null)}
+        {line("Located in", m.located_in && m.located_in.id !== m.building?.id ? ref(m.located_in) : null)}
+        {line("Meter ID", m.meter_id ?? notSet, "your own number for this meter")}
+        {line("Utility account", m.account ?? notSet, "the utility's account for this meter")}
+        {line("Also on this account", refList(m.account_shared_with))}
+        {line("Historian ID", m.historian_id ?? notSet, "its record id in the system that holds its history today")}
+        {line("Under", m.submeter_of ? ref(m.submeter_of) : <span className="muted">no meter: a main meter</span>, "the meter it is a submeter of")}
+        {line("Submeters", refList(m.submeters))}
+        {line("Measures", refList(m.meters), "what it measures: buildings, spaces, equipment, loops and systems")}
+        {line("Building meter", m.building_meter ? "yes: the building's total is read from this meter" : null)}
+        {line("Virtual", m.virtual ? "yes: calculated from other meters, not read from a device" : null)}
+        {line("Other names", m.aliases?.length ? m.aliases.join(", ") : null)}
+      </>
+    );
+  }
+  function equipmentLines(e: MechEquipment) {
+    return (
+      <>
+        {line("Type", e.label)}
+        {line("Building", e.building ? ref(e.building) : null)}
+        {line("Located in", e.located_in && e.located_in.id !== e.building?.id ? ref(e.located_in) : null)}
+        {line("Part of", e.part_of ? ref(e.part_of) : null)}
+        {line("Parts", refList(e.parts))}
+        {line("Fed by", refList(e.fed_by))}
+        {line("Feeds", refList(e.feeds))}
+        {line("Loops", refList(e.loops))}
+        {line("Historian ID", e.historian_id, "its record id in the system that holds its history today")}
+        {line("Other names", e.aliases?.length ? e.aliases.join(", ") : null)}
+      </>
+    );
+  }
+  function collectionLines(c: MechCollection) {
+    return (
+      <>
+        {line("Type", c.label)}
+        {line("Building", c.building ? ref(c.building) : null)}
+        {line("Located in", c.located_in && c.located_in.id !== c.building?.id ? ref(c.located_in) : null)}
+        {line("Part of", c.part_of ? ref(c.part_of) : null)}
+        {line("Loops", refList(c.loops))}
+        {line("Equipment on it", refList(c.members))}
+      </>
+    );
+  }
+  function spaceLines(t: Target) {
+    // the space above it: the nearest row before it that is less indented
+    const at = spaces.findIndex((sp) => sp.id === t.id);
+    let above: Target | null = null;
+    for (let i = at - 1; i >= 0 && at >= 0; i--)
+      if (spaces[i].depth < spaces[at].depth) {
+        above = spaces[i];
+        break;
+      }
+    return (
+      <>
+        {line("Type", t.label)}
+        {line("In", above ? ref({ id: above.id, name: above.name, curie: above.curie, kind: "location", label: above.label }) : null)}
+      </>
+    );
+  }
+
   function ownerPanel(t: Target) {
     const points = pointsOf.get(t.id) ?? [];
+    const m = t.kind === "meter" ? meters.find((x) => x.id === t.id) : undefined;
+    const e = t.kind === "equipment" ? byId.get(t.id) : undefined;
+    const c = t.kind === "collection" ? data?.collections.find((x) => x.id === t.id) : undefined;
     return (
-      <div className="panel">
-        <div className="detail">
+      <div
+        className="panel"
+        onDragOver={(ev) => {
+          if (canEdit && ev.dataTransfer.types.includes(DRAG_MIME)) {
+            ev.preventDefault();
+            ev.dataTransfer.dropEffect = "link";
+          }
+        }}
+        onDrop={(ev) => {
+          const p = canEdit ? readDrag(ev) : null;
+          if (p) {
+            ev.preventDefault();
+            drop(t, p.ids);
+          }
+        }}
+      >
+        <div className="detail bind-detail">
           <h2>
             <ClassIcon curie={t.curie} kind={t.kind === "location" ? "location" : "equipment"} size={18} /> {t.name}
           </h2>
-          <div className="muted">{t.label}</div>
-          <div
-            className={"points-list" + (canEdit ? " droppable" : "")}
-            onDragOver={(ev) => {
-              if (canEdit && ev.dataTransfer.types.includes(DRAG_MIME)) {
-                ev.preventDefault();
-                ev.dataTransfer.dropEffect = "link";
-              }
-            }}
-            onDrop={(ev) => {
-              const p = canEdit ? readDrag(ev) : null;
-              if (p) {
-                ev.preventDefault();
-                drop(t, p.ids);
-              }
-            }}
-          >
-            <h3 data-tip="drag them here from a device on the right">Points</h3>
-            {points.length === 0 ? <div className="muted small">none yet: drag them here from a device</div> : null}
-            {points.map((p) => (
-              <div key={p.id} className="row link-row">
-                <ClassIcon curie="brick:Point" kind="point" />
-                <a
-                  href="#"
-                  data-tip="what it has: name, unit, how its value is adjusted, where it is read from"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    setPt(p.id);
-                  }}
-                >
-                  {p.name}
-                </a>
-                <span className="cls" data-tip="the device it is read from, and its name there">
-                  {p.connection ?? ""}
-                  {p.source_name ? ` · ${p.source_name}` : ""}
-                  {p.unit ? ` · ${p.unit}` : ""}
-                </span>
-                {rowById.get(p.id)?.adjustment ? (
-                  <span className="pill" data-tip="how its number is made from what the device sends">
-                    {rowById.get(p.id)!.adjustment}
-                  </span>
-                ) : null}
-                {canEdit ? (
-                  <button
-                    className="small"
-                    disabled={busy}
-                    data-tip={`take it off ${t.name}; it stays on its device`}
-                    onClick={() => void run(() => api.bindEdit({ action: "unbind", point: p.id, commit: true }) as unknown as Promise<EditResult>)}
-                  >
-                    Remove
-                  </button>
-                ) : null}
-              </div>
-            ))}
+          <div className="muted">
+            {points.length} point{points.length === 1 ? "" : "s"} bound, listed under it on the left
           </div>
+          <table>
+            <tbody>{m ? meterLines(m) : e ? equipmentLines(e) : c ? collectionLines(c) : spaceLines(t)}</tbody>
+          </table>
+          {e ? <ReadFacts curie={e.curie} attributes={e.attributes} /> : null}
+          {m ? (
+            <p className="small">
+              <Link to={`/utilities?meter=${m.id}${m.building ? `&building=${m.building.id}` : ""}`} data-tip="where a meter's ID, account and links are changed">
+                Open on Utilities
+              </Link>
+            </p>
+          ) : null}
+          {canEdit ? <p className="muted small">To bind, drag points from the right onto its row, or onto this panel.</p> : null}
         </div>
       </div>
     );
+  }
+
+  // the points bound to the selected row, under it (0.30.4)
+  function boundRows(t: Target) {
+    const points = pointsOf.get(t.id) ?? [];
+    const pad = 8 + (t.depth + 1) * 16 + 6;
+    if (points.length === 0)
+      return (
+        <div className="muted small bound-none" style={{ paddingLeft: pad }}>
+          no points yet{canEdit ? ": drag them onto it from the right" : ""}
+        </div>
+      );
+    return points.map((p) => (
+      <div
+        key={p.id}
+        className={"tnode bound-point" + (p.id === pt ? " sel" : "")}
+        style={{ paddingLeft: pad }}
+        data-tip="what it has: name, unit, how its value is adjusted, where it is read from"
+        onClick={() => setPt(p.id)}
+      >
+        <ClassIcon curie="brick:Point" kind="point" />
+        <span className="bound-name">{p.name}</span>
+        <span className="cls" data-tip="the device it is read from, and its name there">
+          {p.connection ?? ""}
+          {p.source_name ? ` · ${p.source_name}` : ""}
+          {p.unit ? ` · ${p.unit}` : ""}
+        </span>
+        {rowById.get(p.id)?.adjustment ? (
+          <span className="pill" data-tip="how its number is made from what the device sends">
+            {rowById.get(p.id)!.adjustment}
+          </span>
+        ) : null}
+        {canEdit ? (
+          <button
+            className="small"
+            disabled={busy}
+            data-tip={`take it off ${t.name}; it stays on its device`}
+            onClick={(ev) => {
+              ev.stopPropagation();
+              void run(() => api.bindEdit({ action: "unbind", point: p.id, commit: true }) as unknown as Promise<EditResult>);
+            }}
+          >
+            Remove
+          </button>
+        ) : null}
+      </div>
+    ));
   }
 
   function bindTab() {
@@ -396,11 +583,13 @@ export default function DataIntegration() {
                     selected={t.id === target && !pt}
                     droppable={canEdit}
                     onSelect={() => {
-                      setTarget(t.id);
+                      // a second click on the open row closes it
+                      setTarget(t.id === target && !pt ? null : t.id);
                       setPt(null);
                       setErr(null);
                     }}
                     onDrop={(ids) => drop(t, ids)}
+                    below={t.id === target ? boundRows(t) : null}
                   />
                 ))}
               </div>
@@ -415,7 +604,7 @@ export default function DataIntegration() {
           ) : (
             <div className="panel">
               <Empty>
-                Choose an equipment, a meter, a loop or a space on the left to see its points. To bind points, open a device on the right and drag its points onto what they
+                Choose an equipment, a meter, a loop or a space on the left to see what it is; its points open under it. To bind points, open a device on the right and drag its points onto what they
                 belong to.
               </Empty>
             </div>

@@ -3662,3 +3662,38 @@ button.primary:disabled {
   padding: 6px 0;
   flex: none;
 }
+
+/* Bind: a row opens to its bound points; the middle says what it is (0.30.4) */
+.bind-targets .twist {
+  flex: none;
+  width: 10px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.bind-targets .bound-point {
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  min-width: 0;
+}
+.bind-targets .bound-point .bound-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bind-targets .bound-point .cls {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.bind-targets .bound-point button.small {
+  flex: none;
+  margin-left: auto;
+}
+.bind-targets .bound-none {
+  padding-top: 2px;
+  padding-bottom: 4px;
+}
+.bind-detail th {
+  width: 1%;
+  padding-right: 16px;
+}
