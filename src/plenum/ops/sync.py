@@ -112,6 +112,44 @@ class SyncSourceWrite(Result):
         return not self.problems
 
 
+@dataclass
+class SyncTreeResult(Result):
+    """One level of a source's points, as a tree: its sites, a site's
+    equipment, or an equipment's points."""
+
+    source: str = ""
+    label: str = ""
+    level: str = "sites"  # sites | equips | points
+    # {"id": the group's connection id, "name", "enabled", "points", "bound", "equips"}
+    sites: list[dict[str, Any]] = field(default_factory=list)
+    # {"name" ("" for points on no equipment), "points", "bound"}
+    equips: list[dict[str, Any]] = field(default_factory=list)
+    points: list[Any] = field(default_factory=list)  # acquisition.LearnedPoint
+    truncated: bool = False  # more points than are shown: narrow with `find`
+
+
+@dataclass
+class SyncBoundPoint:
+    id: str  # the point in the model
+    name: str  # its name in the model
+    on: str | None  # the equipment, space, or loop it is on
+    source_name: str  # what the source calls it
+    site: str
+    equip: str
+    kind: str | None
+    unit: str | None
+    received_through: dt.datetime | None  # the time of its newest sample
+    samples: int = 0
+    missing: bool = False  # the source no longer lists it
+
+
+@dataclass
+class SyncPointsResult(Result):
+    source: str = ""
+    label: str = ""
+    points: list[SyncBoundPoint] = field(default_factory=list)
+
+
 # --- a person's side ------------------------------------------------------------
 
 
@@ -236,6 +274,144 @@ def sync_sources(conn: psycopg.Connection) -> SyncSourcesResult:
                 quiet = (now - s.seen_at).total_seconds() > QUIET_AFTER_INTERVALS * s.interval_s
                 s.status = "quiet" if quiet else "ok"
             out.sources.append(s)
+    conn.rollback()
+    return out
+
+
+TREE_POINTS = 2000  # points shown under one equipment before `find` is needed
+
+
+def _like(find: str) -> str:
+    text = find.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{text}%"
+
+
+def sync_tree(
+    conn: psycopg.Connection,
+    source: str,
+    site: str | None = None,
+    equip: str | None = None,
+    find: str | None = None,
+    unbound: bool = False,
+) -> SyncTreeResult:
+    """A source's points as a tree, one level a call, so that a source with a
+    hundred thousand points opens at once. With nothing: its sites (the
+    groups the sender keeps its points in), each with how many points it
+    lists, how many are bound and how many equipment it has. With `site` (a
+    site's id from the first call): that site's equipment, as the sender
+    named it for each point; "" is the points on no equipment. With `site`
+    and `equip`: the points, as `learned_points` gives a device's, ready for
+    `bind_points`. `find` keeps the points whose name, id or equipment
+    contains the text, at every level; `unbound` keeps those not yet in the
+    model. Points the source no longer lists are left out."""
+    out = SyncTreeResult()
+    where = ["cp.missing_since is null"]
+    args: list[Any] = []
+    if find and find.strip():
+        where.append(
+            "(cp.name ilike %s or cp.external_id ilike %s "
+            "or coalesce(cp.attributes ->> 'equip', '') ilike %s)"
+        )
+        args += [_like(find)] * 3
+    if unbound:
+        where.append("p.id is null")
+    cond = " and ".join(where)
+    narrowed = len(where) > 1
+    with conn.cursor() as cur:
+        nid, out.source, out.label = _source_row(cur, source)
+        if site is None:
+            cur.execute(
+                f"""
+                select c.id::text, c.label, c.enabled, count(cp.id), count(p.id),
+                       count(distinct coalesce(cp.attributes ->> 'equip', ''))
+                         filter (where cp.id is not null)
+                from connection c
+                left join (connection_point cp
+                           left join point p on p.connection_point_id = cp.id)
+                       on cp.connection_id = c.id and {cond}
+                where c.node_id = %s
+                group by c.id
+                order by c.label
+                """,  # noqa: S608 - `cond` is built from constants above
+                (*args, nid),
+            )
+            out.sites = [
+                {"id": i, "name": n, "enabled": on, "points": pts, "bound": b, "equips": eq}
+                for i, n, on, pts, b, eq in cur.fetchall()
+                if pts or not narrowed
+            ]
+        else:
+            cur.execute(
+                "select id::text from connection where node_id = %s and id::text = %s",
+                (nid, site),
+            )
+            if cur.fetchone() is None:
+                raise LookupError(f"{out.source} has no site {site!r}")
+            if equip is None:
+                out.level = "equips"
+                cur.execute(
+                    f"""
+                    select coalesce(cp.attributes ->> 'equip', ''), count(*), count(p.id)
+                    from connection_point cp
+                    left join point p on p.connection_point_id = cp.id
+                    where cp.connection_id = %s and {cond}
+                    group by 1
+                    order by 1
+                    """,  # noqa: S608
+                    (site, *args),
+                )
+                out.equips = [
+                    {"name": n, "points": pts, "bound": b} for n, pts, b in cur.fetchall()
+                ]
+            else:
+                from plenum.ops.acquisition import LearnedPoint
+
+                out.level = "points"
+                cur.execute(
+                    f"""
+                    select cp.id::text, cp.external_id, cp.name, cp.kind, cp.unit, cp.writable,
+                           cp.description, p.id::text, false, cp.unit_raw
+                    from connection_point cp
+                    left join point p on p.connection_point_id = cp.id
+                    where cp.connection_id = %s and {cond}
+                      and coalesce(cp.attributes ->> 'equip', '') = %s
+                    order by cp.name, cp.external_id
+                    limit %s
+                    """,  # noqa: S608
+                    (site, *args, equip, TREE_POINTS + 1),
+                )
+                rows = cur.fetchall()
+                out.truncated = len(rows) > TREE_POINTS
+                out.points = [LearnedPoint(*row) for row in rows[:TREE_POINTS]]
+    conn.rollback()
+    return out
+
+
+def sync_points(conn: psycopg.Connection, source: str) -> SyncPointsResult:
+    """The points of a source that are in the model: each with its name
+    there and what it is on, what the source calls it, its site and
+    equipment at the source, and how far its samples have been received."""
+    out = SyncPointsResult()
+    with conn.cursor() as cur:
+        nid, out.source, out.label = _source_row(cur, source)
+        cur.execute(
+            """
+            select p.id::text, e.name, o.name, cp.name, c.label,
+                   coalesce(cp.attributes ->> 'equip', ''), p.kind, p.unit,
+                   m.received_through at time zone 'UTC', coalesce(m.samples, 0),
+                   cp.missing_since is not null
+            from connection c
+            join connection_point cp on cp.connection_id = c.id
+            join point p on p.connection_point_id = cp.id
+            join entity e on e.id = p.id
+            left join entity o on o.id = coalesce(p.equipment_id, p.location_id, p.collection_id)
+            left join sync_mark m on m.connection_point_id = cp.id
+            where c.node_id = %s
+            order by c.label, 6, cp.name
+            """,
+            (nid,),
+        )
+        out.points = [SyncBoundPoint(*row) for row in cur.fetchall()]
     conn.rollback()
     return out
 

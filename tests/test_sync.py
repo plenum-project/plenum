@@ -211,6 +211,70 @@ def test_a_source_that_only_asks_or_sends_is_seen(source):
     assert sync.sync_sources(db).sources[0].status == "ok"
 
 
+def test_a_source_opens_as_a_tree_of_sites_equipment_and_points(source):
+    db, token = source["db"], source["token"]
+    sync.receive_points(
+        db,
+        token,
+        {
+            "points": [
+                {"id": "p:1", "name": "Main kW", "group": "North Site", "unit": "kW",
+                 "attributes": {"equip": "Main Meter"}},
+                {"id": "p:2", "name": "Main kWh", "group": "North Site", "unit": "kWh",
+                 "attributes": {"equip": "Main Meter"}},
+                {"id": "p:4", "name": "Supply temp", "group": "North Site",
+                 "attributes": {"equip": "AHU-1"}},
+                {"id": "p:5", "name": "Outside temp", "group": "North Site"},
+                {"id": "p:3", "name": "Gate open", "group": "South Site", "kind": "bool"},
+            ]
+        },
+    )  # fmt: skip
+    _bind(source)  # Main kW
+
+    top = sync.sync_tree(db, "hist")
+    assert top.level == "sites"
+    sites = {s["name"]: s for s in top.sites}
+    assert (sites["North Site"]["points"], sites["North Site"]["bound"]) == (4, 1)
+    assert sites["North Site"]["equips"] == 3  # Main Meter, AHU-1, and none
+    assert sites["South Site"]["points"] == 1
+
+    north = sites["North Site"]["id"]
+    equips = {e["name"]: e for e in sync.sync_tree(db, "hist", site=north).equips}
+    assert set(equips) == {"Main Meter", "AHU-1", ""}
+    assert (equips["Main Meter"]["points"], equips["Main Meter"]["bound"]) == (2, 1)
+
+    pts = sync.sync_tree(db, "hist", site=north, equip="Main Meter").points
+    assert [p.name for p in pts] == ["Main kW", "Main kWh"]
+    assert [bool(p.bound_to) for p in pts] == [True, False]
+    # the ids are the ones bind_points takes
+    assert {p.id for p in pts} <= {p.id for p in ops.learned_points(db, "North Site").points}
+
+    # find narrows every level; unbound leaves out what is in the model
+    found = sync.sync_tree(db, "hist", find="kw")
+    assert [(s["name"], s["points"]) for s in found.sites] == [("North Site", 2)]
+    left = sync.sync_tree(db, "hist", site=north, equip="Main Meter", unbound=True).points
+    assert [p.name for p in left] == ["Main kWh"]
+    assert sync.sync_tree(db, "hist", find="100%").sites == []
+
+    with pytest.raises(LookupError):
+        sync.sync_tree(db, "hist", site="00000000-0000-0000-0000-000000000000")
+
+
+def test_a_sources_bound_points_are_listed_with_where_they_are(source):
+    db, token = source["db"], source["token"]
+    assert sync.sync_points(db, "hist").points == []
+    pid = _bind(source)
+    sync.receive_samples(
+        db,
+        token,
+        {"points": [{"group": "North Site", "id": "p:1", "samples": [[_z(_now()), 4.5]]}]},
+    )
+    (p,) = sync.sync_points(db, "hist").points
+    assert (p.id, p.source_name, p.site, p.equip) == (pid, "Main kW", "North Site", "")
+    assert p.on and p.samples == 1 and p.received_through is not None
+    assert p.received_through.tzinfo is not None
+
+
 def test_what_is_not_taken_is_counted_by_reason(source):
     db, token = source["db"], source["token"]
     point = _bind(source)
