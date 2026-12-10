@@ -6,7 +6,7 @@ This is where a device's points are joined to the model: put on the equipment or
 
 - **Building**, beside the page's name: the building everything below is for.
 - **Bind**, **Points** and **Virtual points** (top right): the three tabs.
-  - **Bind** has the model on the left, the devices on the right, and what is selected in the middle.
+  - **Bind** has the model on the left, the devices on the right, and in the middle what the selected thing is.
   - **Points** is every point of the building in one table.
   - **Virtual points** is the points Plenum works out from other points.
 
@@ -15,7 +15,7 @@ This is where a device's points are joined to the model: put on the equipment or
 A controller is not an equipment. One controller often carries the points of several equipment, so points are put on equipment one equipment at a time.
 
 1. On the right, under **Devices**, click a device to see its points. (A sync source opens as a tree instead: see Sync sources below.) Beside each point's name is its object on the device, in the short form: AV1, BI3, MSV2 (for a Modbus point, its register: HR100). Hover it for the full identifier.
-2. Drag a point onto a row on the left, or onto the **Points** list of what is selected. To move several at once, click each one to pick it, then drag any of them.
+2. Drag a point onto a row on the left, or onto the middle panel when that row is selected. To move several at once, click each one to pick it, then drag any of them.
 3. A dialog lists each point with the name it has on the device. For each, type a few letters of what it is and choose from the list: "zone air temp" finds Zone Air Temperature Sensor. The list is Brick's point names.
 4. Click **Add point**.
 
@@ -26,6 +26,11 @@ The left side lists what a point can go on, in four groups, with how many points
 - **Loops and systems**: a point that is no single equipment's goes on its loop or system: the duct pressure two exhaust fans hold together, a chilled water loop's differential pressure and its setpoint.
 - **Spaces**: a point that measures a space itself goes on the space: building pressure, or a room sensor that belongs to no equipment. A point goes on one equipment, loop or space, never two.
 
+Click a row on the left and two things happen.
+
+- Its points open under it, each with the device it is read from and its name there. Click the row again to close it.
+- The middle says what it is. For a meter: its type and utility, its building, its meter ID and utility account (and the other meters on that account), its Historian ID, the meter it is under and its submeters, what it measures, and whether it is the building meter or a virtual one. For an equipment: its type, where it is, what feeds it and what it feeds, its loops and its facts. For a loop or a system: the equipment on it. For a space: what it is in. Check these before you bind, above all for a meter, where two meters can have nearly the same name. A name shown as a link selects that thing on the left. **Open on Utilities** opens the meter where its ID and account are changed.
+
 The model is not changed here. To add an equipment, a loop or a room, use Mechanical or Spatial; to add a meter, use Utilities.
 
 The point is named in full for what it is (Zone Air Temperature Sensor), not for what the controller calls it (ZN-T). The device's own name stays visible beside it.
@@ -33,11 +38,11 @@ The point is named in full for what it is (Zone Air Temperature Sensor), not for
 - **Remembered names.** After you name ZN-T once, the dialog offers the same name the next time a device has a ZN-T. It is offered, not applied: check it. Nothing is offered for a device name you have not named before.
 - **Qualifier.** An equipment cannot have two points with the same name. If it has two of the same thing, give each a qualifier: North and South, or 1 and 2. The name becomes Mixed Air Temperature Sensor North. Leave it empty otherwise.
 - **New name…** If Brick has no name for the point, add your own: type the name, and choose the Brick name it is a kind of (for example Pressure Sensor). Your name is then in the list for every later point, and is exported as a subclass of the Brick name.
-- **Remove** takes a point off what it is on. It stays on its device and can be dragged again.
+- **Remove**, on a point's line under its row, takes the point off what it is on. It stays on its device and can be dragged again.
 
 ## A point
 
-Click a point, in the **Points** list of what is selected or in the table, to see what it has. Click the owner's name under the title to go back.
+Click a point, under its row on Bind or in the table, to see what it has. Click the owner's name under the title to go back.
 
 - **Change name…** changes what the point is, from the same list, and its qualifier. The point is renamed. The new name is the one offered the next time a device has a point of that device name.
 - **Unit**: type a few letters and choose from the units list. A unit set here is kept when the device is learned again. **Use the device's** goes back to the unit the device reports. The unit is a label: changing it does not convert the value. A point that reads 22 in °C still reads 22 if you relabel it °F. To convert, use **Adjust value…**.

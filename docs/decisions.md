@@ -3993,3 +3993,14 @@ got there.
   - **One list with a kind choice, not a tab for each kind.** The find box
     and the counts work across kinds, and a point is still dragged the
     same way whatever it lands on.
+
+- **2026-12-10, 0.30.4: on Bind, the middle says what is selected.** With
+  meters on Bind the owner found he could not tell which meter he had
+  selected well enough to bind to it: the middle listed its points and
+  nothing about it.
+  - **A row's points open under the row.** They are part of the thing, so
+    they are shown with it, and the middle is free.
+  - **The middle is the thing's details, read only.** A meter's ID,
+    account and what it measures are what decide a binding. They are
+    changed where the model is changed (Utilities, Mechanical), and a
+    meter links there.

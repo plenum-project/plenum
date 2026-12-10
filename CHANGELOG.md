@@ -5,6 +5,31 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.30.4
+
+### Bind: points open under what they are on, and the middle says what it is
+
+On Data integration, Bind, selecting something on the left listed its points
+in the middle, and nothing said what the thing was. To bind a meter's data
+you need to see the meter: its ID, its utility account, what it measures.
+
+- **Its points open under its row.** Click an equipment, a meter, a loop or
+  a space on the left and its bound points are listed beneath it, each with
+  where it is read from and **Remove**. Click the row again to close it.
+  Click a point to open the point's own panel, as before.
+- **The middle shows what is selected.** A meter: its type and utility,
+  building, meter ID, utility account and the other meters on it, Historian
+  ID, the meter it is under and its submeters, what it measures, whether it
+  is the building meter or virtual, its other names. An equipment: its
+  type, where it is, what it is part of, what feeds it and what it feeds,
+  its loops and its facts. A loop or system: its type, its loops and the
+  equipment on it. A space: its type and what it is in. A name there that
+  is also on the left is a link that selects it.
+- It is to read. **Open on Utilities** on a meter opens that meter on
+  Utilities, where its ID, account and links are changed.
+- Points are dragged onto a row as before, or onto the middle panel.
+- Web only. No migration, nothing for a node or a sender.
+
 ## 0.30.3
 
 ### Meters on Bind, and one kind at a time

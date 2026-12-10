@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { SplitPanes } from "../Split";
 import { X } from "lucide-react";
 import ClassPicker from "../ClassPicker";
@@ -46,9 +47,12 @@ export default function Utilities() {
   const [data, setData] = useState<UtilitiesResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [scope, setScope] = useState(() => localStorage.getItem(SCOPE_KEY) ?? "");
-  const [utility, setUtility] = useState(() => localStorage.getItem(UTILITY_KEY) ?? ALL);
-  const [selected, setSelected] = useState<string | null>(null); // a meter, or a custom item
+  // a link from Data integration names the meter to open, and its building (0.30.4)
+  const [params] = useSearchParams();
+  const asked = params.get("meter");
+  const [scope, setScope] = useState(() => (asked ? (params.get("building") ?? "") : (localStorage.getItem(SCOPE_KEY) ?? "")));
+  const [utility, setUtility] = useState(() => (asked ? ALL : (localStorage.getItem(UTILITY_KEY) ?? ALL)));
+  const [selected, setSelected] = useState<string | null>(asked); // a meter, or a custom item
   const [back, setBack] = useState<string | null>(null); // what was selected before Add meter: Cancel goes back to it
   const [placeNew, setPlaceNew] = useState<string | null>(null); // a meter just made: the diagram puts it in view
   const [form, setForm] = useState<Form | null>(null);

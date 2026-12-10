@@ -92,6 +92,15 @@ Spaces), as the Virtual points picker does. Binding itself did not change:
 a meter is an equipment to `bind_points`, and a point on one is published
 with the meter as its owner.
 
+**What is selected (0.30.4).** The owner, binding the first meters: a
+selected row should open to its points where it is, and the middle should
+say what the thing is, because a meter cannot be bound with confidence
+without its ID, account and what it measures in view. So the left list is
+a tree one level deep (a row, its bound points, Remove on each), and the
+middle is the selected thing's details from what the page already reads
+(`utilities`, `mechanical`, the space tree): no new operation. The details
+are read only; a meter's link opens it on Utilities (`?meter=&building=`).
+
 On Mechanical, a point under an equipment stays listed. Choosing it shows
 what it has, to read, with a link that opens the same point on Data
 integration, where it is changed. The Devices view on Mechanical's right
