@@ -26,9 +26,9 @@ This is where you build the utility meters: which meter is under which, and what
 
 **Cancel** goes back to the meter you had selected.
 
-The list of types is Brick's, plus seven water meters by what the water is for, which Brick does not have: Irrigation, Domestic, Fire, Reclaimed and Makeup Water Meter, and Heating Hot Water and Domestic Hot Water Meter. Each is marked as an addition to Brick and counts as a water meter.
+The list of types is Brick's, plus nine Brick does not have. Seven are water meters by what the water is for: Irrigation, Domestic, Fire, Reclaimed and Makeup Water Meter, and Heating Hot Water and Domestic Hot Water Meter; each counts as a water meter. Two are for steam: Steam Meter, and Building Steam Meter for the meter a building's steam total is read from. Each is marked as an addition to Brick.
 
-If the kind of meter you need is still not in the list (steam, for example), click **New kind of meter…**, type its name, choose what it is a kind of, and click **Add kind**. It is then in the list for every meter.
+If the kind of meter you need is still not in the list (compressed air, for example), click **New kind of meter…**, type its name, choose what it is a kind of, and click **Add kind**. It is then in the list for every meter.
 
 **Duplicate** makes a second meter like the selected one: the same type and building, under the same meter, measuring the same things. Its name is the first one's with the number at the end raised (EM-1 gives EM-2). Meter ID, utility account and Historian ID are left empty; fill them in on the new meter.
 

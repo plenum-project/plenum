@@ -4004,3 +4004,17 @@ got there.
     account and what it measures are what decide a binding. They are
     changed where the model is changed (Utilities, Mechanical), and a
     meter links there.
+
+- **2026-12-10, 0.30.5: steam meters come with Plenum.** The decision of
+  2026-11-10 left steam to each owner to add. The first owner to need it
+  looked for it in the list and did not find it, and every owner adding it
+  by hand gives it a name of their own.
+  - **Steam Meter sits directly under Meter**, so steam is a utility in
+    its own right, as gas is. It is not a Thermal Power Meter: that is a
+    meter of heat flow in any medium, and an owner asks for steam by name.
+  - **Building Steam Meter has two parents**, Steam Meter and Brick's
+    Building Meter, as Brick's own Building meters have: being a Building
+    Meter is what makes a meter the one a building's total is read from.
+  - **Same identity as an owner's own.** The class has the IRI an owner's
+    hand-added "Steam Meter" has, so one already there is kept with its
+    meters and is not doubled.

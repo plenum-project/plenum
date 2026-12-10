@@ -5,6 +5,24 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.30.5
+
+### Steam meters come with Plenum
+
+Brick has no steam meter, so Add meter on Utilities had none, and each owner
+with district or plant steam added one by hand under a name of their own.
+
+- **Steam Meter** and **Building Steam Meter** are now in the list of meter
+  types in every install, marked as additions to Brick like the seven water
+  meters by use. Steam is a utility of its own beside electricity, gas and
+  water; a Building Steam Meter is the meter a building's steam total is
+  read from, as Brick's other Building meters are for theirs.
+- A Steam Meter you added yourself earlier is the same type and is kept,
+  with its meters. Nothing to redo.
+- In an export each is a subclass of its Brick parent (Meter; Steam Meter
+  and Building Meter), as every addition is.
+- Migration 0071. Run `plenum migrate`.
+
 ## 0.30.4
 
 ### Bind: points open under what they are on, and the middle says what it is
