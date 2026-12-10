@@ -1,7 +1,7 @@
 -- 0013_tuning_profiles
 --
 -- Tuning is a named profile per source kind, not a number on every device
--- (the operator, 2026-11-07, from SkySpark's tuning policies): "30 s",
+-- (the operator, 2026-11-07, from the tuning policies of the historian in use): "30 s",
 -- "1 min", "5 min" with the kind's knobs, and each connection points at
 -- one. Changing the profile changes every device on it. Existing
 -- connections keep their behaviour: a profile is made for each distinct

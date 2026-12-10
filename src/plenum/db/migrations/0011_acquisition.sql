@@ -4,7 +4,7 @@
 -- VOLTTRON acquires, Plenum models; the stock VOLTTRON Postgres historian
 -- writes into Plenum's own database; Plenum reads it through one view.
 --
--- Three layers, in the order an operator meets them (the SkySpark shape:
+-- Three layers, in the order an operator meets them (the shape operators know:
 -- Connectors app, then Builder):
 --
 --   acquisition_node  one VOLTTRON instance. Many nodes write to this one

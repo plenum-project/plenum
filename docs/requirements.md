@@ -51,7 +51,7 @@ The vendor platform becomes one replaceable source among several.
 ### Live sources (connectors)
 
 - **R-6 (M)** Discover devices and points from a BMS platform's API
-  (SkySpark via Haystack, first) and from controllers directly (Distech
+  (a historian via Haystack, first) and from controllers directly (Distech
   Eclypse REST, then BACnet/IP).
 - **R-7 (M)** Read current values and, where the source holds it, history,
   into a staging area with a watermark per source so reads are incremental
