@@ -43,6 +43,7 @@ NOT_WATCHED = {
     "sync_mark": "written by a sync source, with every batch of samples",
     "sync_contact": "written by a sync source, with every call",
     "sync_list": "written by a sync source, while its point list arrives",
+    "sync_setting": "which project a sync source is for and a learn asked of it: nothing published",
     "quality_building": "written by the data quality job, every five minutes",
     "quality_point": "written by the data quality job, every five minutes",
     "quality_point_day": "written by the data quality job, every five minutes",
