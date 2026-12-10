@@ -3635,3 +3635,24 @@ button.primary:disabled {
     grid-column: 1 / -1;
   }
 }
+
+/* a sync source's tree in the Devices pane (0.30.1) */
+.conn-points .twist {
+  width: 10px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.conn-points .conn-points {
+  margin-left: 10px;
+}
+.conn-points .tnode.pt .nm {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conn-points .tnode.pt .pill {
+  flex: none;
+  margin-left: auto;
+}

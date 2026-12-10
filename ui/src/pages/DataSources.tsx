@@ -10,6 +10,7 @@ import {
   credentialsApi,
   notifyChanged,
   qualityApi,
+  syncApi,
   type Health,
   type AcqNode,
   type Connection,
@@ -759,7 +760,7 @@ function PointsPanel({ c, onClose, onDone }: { c: Connection; onClose: () => voi
           {learned ? (
             <span className="muted small">
               {c.kind === "sync"
-                ? `· ${c.learned_points} sent by the source · ${c.bound_points} bound`
+                ? `· ${c.bound_points} bound of the ${c.learned_points} the source lists here`
                 : c.learned_at
                   ? `· ${c.learned_points} learned · ${c.bound_points} bound`
                   : "· not learned yet"}
@@ -785,9 +786,11 @@ function PointsPanel({ c, onClose, onDone }: { c: Connection; onClose: () => voi
       ) : points.length === 0 ? (
         <Empty>
           {c.kind === "sync"
-            ? "The source lists no points in this group now."
+            ? "The source lists no points at this site now."
             : "Nothing learned yet. Learn reads what the device has; nothing is polled until a point is bound."}
         </Empty>
+      ) : c.kind === "sync" && !points.some((p) => p.bound_to) ? (
+        <Empty>None of this site's points is bound yet. Bind them on Data integration, where the source opens as a tree.</Empty>
       ) : (
         <table className="checks thin points" style={{ marginTop: 6 }}>
           <thead>
@@ -800,7 +803,7 @@ function PointsPanel({ c, onClose, onDone }: { c: Connection; onClose: () => voi
             </tr>
           </thead>
           <tbody>
-            {points.map((p) => (
+            {(c.kind === "sync" ? points.filter((p) => p.bound_to) : points).map((p) => (
               <tr key={p.id} className={p.missing ? "missing" : ""}>
                 <td>
                   {p.name}
@@ -846,6 +849,7 @@ export default function DataSources() {
   const [tool, setTool] = useState<Tool>("devices");
   const [nodes, setNodes] = useState<AcqNode[]>([]);
   const [conns, setConns] = useState<Connection[]>([]);
+  const [syncCount, setSyncCount] = useState(0);
   const [profiles, setProfiles] = useState<TuningProfile[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
@@ -864,6 +868,7 @@ export default function DataSources() {
       .catch(() => {});
     api.nodes().then((r) => setNodes(r.nodes)).catch((e) => setErr(e.message));
     api.connections().then((r) => setConns(r.connections)).catch(() => {});
+    syncApi.sources().then((r) => setSyncCount(r.sources.length)).catch(() => {});
     api.tuning().then((r) => setProfiles(r.profiles)).catch(() => {});
   };
   useEffect(() => {
@@ -877,6 +882,7 @@ export default function DataSources() {
     setPointsId(null);
     if (!usesCredentials(kind)) setTool((t) => (t === "credentials" ? "devices" : t));
     if (kind !== "modbus") setTool((t) => (t === "templates" ? "devices" : t));
+    if (kind === "sync") setTool("add");
   }, [kind]);
 
   const kindProfiles = profiles.filter((t) => t.kind === kind);
@@ -899,6 +905,8 @@ export default function DataSources() {
   }, [only, pointsId]);
   const counts = new Map<string, number>();
   for (const c of conns) counts.set(c.kind, (counts.get(c.kind) ?? 0) + 1);
+  // sync sources are counted as sources, not as their sites
+  counts.set("sync", syncCount);
 
   async function applyBulk() {
     if (!bulkTuning || !selected.size) return;
@@ -995,8 +1003,8 @@ export default function DataSources() {
         <div className="ds-tools">
           {(
             [
-              ["devices", kind === "sync" ? "Groups" : "Devices"],
-              ["add", kind === "sync" ? "Sources" : "Add device"],
+              // a sync source is one data source: its sites are secondary
+              ...(kind === "sync" ? [["add", "Sources"], ["devices", "Sites"]] : [["devices", "Devices"], ["add", "Add device"]]),
               ["tuning", kind === "sync" ? "How often" : "Tuning"],
               ...(kind === "sync" ? [] : [["discovery", "Discovery"]]),
               ...(usesCredentials(kind) ? [["credentials", "Credentials"]] : []),
@@ -1027,7 +1035,7 @@ export default function DataSources() {
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <span>
                   <b>{rows.length}</b>{" "}
-                  <span className="muted">{kind === "sync" ? "groups of points, as the sources sent them" : `${KINDS.find((k) => k.kind === kind)?.label} devices`}</span>
+                  <span className="muted">{kind === "sync" ? "sites, as the sources sent them" : `${KINDS.find((k) => k.kind === kind)?.label} devices`}</span>
                   {selected.size ? (
                     <span className="row" style={{ display: "inline-flex", marginLeft: 12, gap: 4 }}>
                       <span className="muted">{selected.size} selected ·</span>
@@ -1081,7 +1089,7 @@ export default function DataSources() {
                     f ? (
                       "Nothing matches."
                     ) : (
-                      "No points from a sync source yet. Add a source under Sources and give its token to the sender; its point list appears here."
+                      "No points from a sync source yet. Add a source under Sources and give its token to the sender; its sites appear here."
                     )
                   ) : conns.length === 0 ? (
                     <>
@@ -1103,7 +1111,7 @@ export default function DataSources() {
                           onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((c) => c.id)) : new Set())}
                         />
                       </th>
-                      <th>{kind === "sync" ? "group" : "device"}</th>
+                      <th>{kind === "sync" ? "site" : "device"}</th>
                       <th>status</th>
                       <th>address</th>
                       {kind === "distech-rest" ? <th>credential</th> : null}

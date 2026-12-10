@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { can, useMe } from "./auth";
-import { syncApi, type SyncSource, type SyncSourceWrite } from "./api";
+import { CHANGED, syncApi, type SyncBoundPoint, type SyncSource, type SyncSourceWrite } from "./api";
 import { Empty, Loading } from "./States";
 
 // Sync sources (0.30.0; docs/data-integration.md, Sync sources). A sync
 // source is a system that already holds samples with their own times. It is
 // not read by a node: a sender on its side calls Plenum with a token. Here an
 // admin adds a source and is shown its token once; everyone sees what each
-// source last said and sent. Its points are on the Groups tool, and are
-// bound on Data integration like any learned point.
+// source last said and sent. A source is one data source (0.30.1): its Points
+// are the ones in the model; all it lists is the tree on Data integration,
+// where they are bound.
 
 const n = (v: number) => v.toLocaleString();
 function ago(ts: string | null): string {
@@ -68,6 +69,80 @@ function Token({ made, onClose }: { made: SyncSourceWrite; onClose: () => void }
   );
 }
 
+// The source's points that are in the model: what each is called there and
+// at the source, where it sits at the source, and how far it has been sent.
+function BoundPoints({ source, onClose }: { source: SyncSource; onClose: () => void }) {
+  const [points, setPoints] = useState<SyncBoundPoint[] | null>(null);
+  const [find, setFind] = useState("");
+  useEffect(() => {
+    setPoints(null);
+    const load = () =>
+      syncApi
+        .points(source.code)
+        .then((r) => setPoints(r.points))
+        .catch(() => setPoints([]));
+    void load();
+    window.addEventListener(CHANGED, load);
+    return () => window.removeEventListener(CHANGED, load);
+  }, [source.code]);
+  const f = find.trim().toLowerCase();
+  const shown = (points ?? []).filter(
+    (p) => !f || [p.name, p.source_name, p.site, p.equip ?? "", p.on ?? ""].some((v) => v.toLowerCase().includes(f)),
+  );
+  return (
+    <div className="panel" style={{ padding: "12px 16px", marginTop: 10 }}>
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <span>
+          <b>Points</b> <span className="muted">{source.label}</span>{" "}
+          <span className="muted small">
+            · {n(source.bound_points)} bound of the {n(source.points)} it lists
+          </span>
+        </span>
+        <span className="row" style={{ gap: 6 }}>
+          <input placeholder="filter" value={find} onChange={(e) => setFind(e.target.value)} />
+          <button onClick={onClose} title="close the points">
+            ×
+          </button>
+        </span>
+      </div>
+      {points === null ? (
+        <Loading />
+      ) : points.length === 0 ? (
+        <Empty>None of its points is bound yet. Bind them on Data integration, where the source opens as a tree of its sites and equipment.</Empty>
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table className="checks thin points" style={{ marginTop: 6, width: "100%" }}>
+            <thead>
+              <tr>
+                <th>point</th>
+                <th>on</th>
+                <th data-tip="where the source keeps it, and what the source calls it">at the source</th>
+                <th>unit</th>
+                <th data-tip="the time of the newest sample Plenum has taken for it">sent through</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((p) => (
+                <tr key={p.id} className={p.missing ? "missing" : ""}>
+                  <td>{p.name}</td>
+                  <td className="muted">{p.on ?? ""}</td>
+                  <td className="muted">
+                    {[p.site, p.equip, p.source_name].filter(Boolean).join(" › ")}
+                  </td>
+                  <td className="muted">{p.unit ?? ""}</td>
+                  <td className="muted">{p.received_through ? new Date(p.received_through).toLocaleString() : "nothing yet"}</td>
+                  <td>{p.missing ? <span className="pill" data-tip="the source no longer lists it">gone</span> : null}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
   const me = useMe();
   const admin = can(me, "admin");
@@ -77,6 +152,7 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState<SyncSourceWrite | null>(null);
+  const [pointsOf, setPointsOf] = useState<string | null>(null);
 
   const load = useCallback(() => {
     syncApi
@@ -109,6 +185,7 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
   }
 
   return (
+    <div style={{ overflow: "auto", minHeight: 0 }}>
     <div className="panel" style={{ padding: "12px 16px" }}>
       <h2 style={{ marginTop: 0 }}>Sync sources</h2>
       <p className="muted" style={{ marginTop: 0 }}>
@@ -130,7 +207,7 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
               <th>source</th>
               <th>status</th>
               <th data-tip="when its sender last called Plenum, and what the sender says it is">last heard</th>
-              <th data-tip="the points it lists, in how many groups, and how many of them a person has bound">points</th>
+              <th data-tip="the points it lists, at how many sites, and how many of them a person has bound">points</th>
               <th data-tip="samples taken since it was added. Not taken: samples of points nobody bound, older than Plenum keeps, or ahead of Plenum's clock">
                 samples
               </th>
@@ -140,7 +217,7 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
           </thead>
           <tbody>
             {list.map((s) => (
-              <tr key={s.code}>
+              <tr key={s.code} className={pointsOf === s.code ? "sel" : ""}>
                 <td>
                   {s.label} <span className="muted mono">{s.code}</span>
                 </td>
@@ -161,7 +238,10 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
                 <td data-tip={s.sender ? `its sender says it is: ${s.sender}` : undefined}>{ago(s.seen_at)}</td>
                 <td>
                   {n(s.bound_points)} bound of {n(s.points)}
-                  <span className="muted"> · {n(s.groups)} {s.groups === 1 ? "group" : "groups"}</span>
+                  <span className="muted"> · {n(s.groups)} {s.groups === 1 ? "site" : "sites"}</span>{" "}
+                  <button className="small" data-tip="its points that are in the model" onClick={() => setPointsOf(pointsOf === s.code ? null : s.code)}>
+                    Points
+                  </button>
                 </td>
                 <td>
                   {n(s.samples)} taken
@@ -217,10 +297,12 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
         </form>
       ) : null}
       <p className="muted small" style={{ marginTop: 10 }}>
-        The sender sends the source's point list, which appears under Groups. Bind the points you want on Data integration.
-        From then on the sender sends each bound point's new samples.
+        The sender sends the source's point list. On Data integration the source opens as a tree of its sites, equipment
+        and points: bind the points you want there. From then on the sender sends each bound point's new samples.
       </p>
       {made && made.token ? <Token made={made} onClose={() => setMade(null)} /> : null}
+    </div>
+    {list?.filter((s) => s.code === pointsOf).map((s) => <BoundPoints key={s.code} source={s} onClose={() => setPointsOf(null)} />)}
     </div>
   );
 }

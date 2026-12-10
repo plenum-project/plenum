@@ -2174,7 +2174,44 @@ export type SyncSourceWrite = {
   committed: boolean;
   problems: string[];
 };
+// One level of a source's points (0.30.1): its sites, a site's equipment, or
+// an equipment's points. "" is the points on no equipment.
+export type SyncSite = { id: string; name: string; enabled: boolean; points: number; bound: number; equips: number };
+export type SyncEquip = { name: string; points: number; bound: number };
+export type SyncTree = {
+  source: string;
+  label: string;
+  level: "sites" | "equips" | "points";
+  sites: SyncSite[];
+  equips: SyncEquip[];
+  points: LearnedPoint[];
+  truncated: boolean;
+};
+// A source's point that is in the model, and where it is.
+export type SyncBoundPoint = {
+  id: string;
+  name: string;
+  on: string | null;
+  source_name: string;
+  site: string;
+  equip: string | null;
+  kind: string | null;
+  unit: string | null;
+  received_through: string | null;
+  samples: number;
+  missing: boolean;
+};
 export const syncApi = {
+  tree: (code: string, p: { site?: string; equip?: string; find?: string; unbound?: boolean } = {}) => {
+    const qs = new URLSearchParams();
+    if (p.site) qs.set("site", p.site);
+    if (p.equip !== undefined) qs.set("equip", p.equip);
+    if (p.find) qs.set("find", p.find);
+    if (p.unbound) qs.set("unbound", "true");
+    const tail = qs.toString();
+    return call<SyncTree>(`/api/sync-sources/${encodeURIComponent(code)}/tree${tail ? `?${tail}` : ""}`);
+  },
+  points: (code: string) => call<{ source: string; label: string; points: SyncBoundPoint[] }>(`/api/sync-sources/${encodeURIComponent(code)}/points`),
   sources: () => call<{ sources: SyncSource[] }>("/api/sync-sources"),
   add: (code: string, label: string, commit: boolean) =>
     call<SyncSourceWrite>("/api/sync-sources", { method: "POST", body: JSON.stringify({ code, label: label || null, commit }) }),
