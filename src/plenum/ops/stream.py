@@ -286,6 +286,13 @@ def _send(
                 (ids,),
             )
             rules = {pid: [keep, at_, val] for pid, keep, at_, val in cur.fetchall()}
+            # the points a sync source sends (0.30.0): their rows say so
+            cur.execute(
+                "select point_id from point_stream where point_id = any(%s::uuid[]) "
+                "and row ->> 'origin' = 'sync'",
+                (ids,),
+            )
+            synced = {r[0] for r in cur.fetchall()}
             touched: set[uuid.UUID] = set()
             cur.execute(_FETCH, {"ids": ids, "after": after, "through": through})
             rows: list[tuple] = []
@@ -309,7 +316,17 @@ def _send(
                 if keep:
                     if not held:
                         rows.append(
-                            (pid, _utc(ts), num, flag, text, *flags, None, "device", sent_at)
+                            (
+                                pid,
+                                _utc(ts),
+                                num,
+                                flag,
+                                text,
+                                *flags,
+                                None,
+                                "sync" if pid in synced else "device",
+                                sent_at,
+                            )
                         )
                     kept_newest = ts if kept_newest is None or ts > kept_newest else kept_newest
                     if pid in span:

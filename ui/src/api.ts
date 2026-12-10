@@ -2144,3 +2144,40 @@ export const activityApi = {
     return call<ActivityDoc>(`/api/activity${tail ? `?${tail}` : ""}`);
   },
 };
+
+// Sync sources (0.30.0; docs/data-integration.md): systems that hold samples
+// with their own times and send them to Plenum. Their points show on Data
+// sources as groups, under the Sync sources kind.
+export type SyncSource = {
+  code: string;
+  label: string;
+  groups: number;
+  points: number;
+  bound_points: number;
+  seen_at: string | null;
+  sender: string | null;
+  points_at: string | null;
+  samples_at: string | null;
+  samples: number;
+  refused: number;
+  last_refusal: string | null;
+  token: string | null; // the active token's first characters, never the token
+  status: "never" | "ok" | "quiet";
+  interval_s: number | null;
+};
+export type SyncSourceWrite = {
+  code: string;
+  label: string;
+  token: string; // once, when committed
+  prefix: string;
+  revoked: number;
+  committed: boolean;
+  problems: string[];
+};
+export const syncApi = {
+  sources: () => call<{ sources: SyncSource[] }>("/api/sync-sources"),
+  add: (code: string, label: string, commit: boolean) =>
+    call<SyncSourceWrite>("/api/sync-sources", { method: "POST", body: JSON.stringify({ code, label: label || null, commit }) }),
+  renew: (code: string, commit: boolean) =>
+    call<SyncSourceWrite>(`/api/sync-sources/${encodeURIComponent(code)}/token`, { method: "POST", body: JSON.stringify({ commit }) }),
+};

@@ -579,6 +579,119 @@ this is what was built.
   unit pickers of a templated point's panel are not greyed, the save is
   refused instead; a template cannot be for a space, a loop or a system.
 
+## Sync sources (0.30.0)
+
+Plenum has two kinds of data source, and the difference is who stamps the
+time.
+
+| Kind | Who stamps the time | How the samples arrive |
+|---|---|---|
+| A device (BACnet, Modbus, a controller's REST API) | Plenum, when it reads the value | A node polls it |
+| A **sync source** | The source, which already holds the sample with its time | The source sends them |
+
+A sync source is another system that holds samples: an existing historian, a
+utility's interval data loaded into one, a feed. Plenum does not read it. A
+small program on the source's side, the **sender**, calls Plenum with a
+token. Nothing in Plenum knows which system it is; a sender is written for
+its system, and `examples/sync-sender/` has a reference one that reads CSV
+files and shows the whole protocol.
+
+A point has one live source. It is read from a device or bound to a sync
+source, never both.
+
+### What a person does
+
+1. **Add the source** (Data sources, Sync sources, Sources; or `plenum sync
+   add`). An admin's. Plenum shows a token once and keeps only its hash.
+2. **Give the sender the token and Plenum's address.**
+3. **The sender sends its point list.** The points show on Data sources
+   under Sync sources, in the groups the source keeps them in (a site, a
+   folder): one row a group, where a device has one row. Nothing is in the
+   model yet.
+4. **Bind the points that are wanted**, on Data integration, exactly as a
+   device's learned points are bound. A bound point is published and
+   streamed like any other.
+5. From then on the sender sends each bound point's new samples.
+
+### The three calls
+
+All three carry `Authorization: Bearer <token>` and nothing else: no
+session, no user.
+
+| Call | What it is |
+|---|---|
+| `POST /api/sync/points` | The source's point list: `id`, `name`, `group`, `kind` (number, bool, enum, string), `unit`, `description`, `attributes`. Up to 5,000 points a call; a longer list goes in parts under one `run`, the last part saying `"last": true`. A point that was in no part is then marked missing, never deleted |
+| `GET /api/sync/wanted` | The points a person bound, each with `received_through`: the time of its newest sample Plenum has. Also `interval_s` (how long to wait before asking again), `keep_from` (the oldest time taken) and `max_samples` |
+| `POST /api/sync/samples` | Samples of bound points: `{"points": [{"group", "id", "samples": [[time, value], ...]}]}`. A time is text with its zone (`2026-12-09T14:00:00Z`) or milliseconds since 1970. Up to 50,000 samples a call |
+
+**Plenum holds the marks.** The sender asks what is wanted and sends what
+is newer. It keeps no state, so it can be stopped, moved or reinstalled
+without losing or repeating a sample.
+
+**Plenum sets the pace.** How often a source is asked to send is the tuning
+of its groups (How often: 15 minutes unless changed), given to the sender as
+`interval_s`.
+
+### What is taken, and what is not
+
+- **Only a bound point takes samples.** A sample of a point nobody bound is
+  counted and dropped. Nothing unapproved lands.
+- **Nothing older than Postgres keeps** (Settings, "Keep samples in Plenum").
+  Years of history do not go through the web service: they go to the
+  landing table in the analytics store (`publish.md`, History import). The
+  sender is told `keep_from` and sends the rest there.
+- **Nothing from the future.** A sample more than five minutes ahead of
+  Plenum's clock is a wrong clock.
+- **A time with no zone is not guessed at.**
+- **A sample sent twice is kept once.** The same point and time again
+  replaces the value, so a correction that has not yet gone to the store
+  takes effect.
+- **A group switched off takes nothing**, and its points are not asked for.
+
+The answer to each call counts what was not taken, by reason, and Data
+sources shows the totals and the last reason for each source.
+
+### Where the samples go
+
+Into the tables a node's historian writes (`volttron.topics`, `volttron.data`),
+under a path that starts with the source's code. So `sample`, the stream to
+the store, Trends, Data quality, virtual points and alerts read a synced
+point like any other, and nothing downstream was changed for it. Three
+things do differ:
+
+- **The store says so.** A synced point's row in `point` has `origin =
+  sync`, and its rows in `point_data` have `source = sync`.
+- **No interval is promised.** `point.sample_interval_s` is null: the
+  samples come at the source's own spacing, which Plenum does not know.
+- **No status flags.** A source does not report alarm, fault, override or
+  out of service for each sample, so those are unknown, not clear.
+
+A group's status on Data sources is not judged by its newest sample, which
+carries the source's time and may run hours behind (utility data arrives a
+day late). It is **ok** while the sender keeps asking Plenum what to send,
+and **fail** when the sender has been quiet for three of its intervals.
+
+### Who
+
+Reading the sources is any signed-in user's. Binding is an operator's, as
+for a device. Adding a source and making a new token are an admin's: the
+token is what lets a system outside Plenum write samples. A token of a
+node that reads devices is refused on these calls, and a sync source's
+token gets nothing from a node's.
+
+### Not in 0.30.0
+
+- **A sender for a particular historian.** The reference sender reads files.
+  The first real one is the next release.
+- **A source's past data for its own points.** History import (0.29.0)
+  matches landing rows by historian id. Matching them by a synced point's
+  binding is not built yet, so for now a synced point's history before
+  `keep_from` needs its historian id set like any other point's.
+- **Data quality rules that know a source runs behind.** A synced point
+  that trails by a day can be found "stopped" by the checks as they are.
+- **Removing a source.** Its groups can be removed like devices and its
+  token revoked; the source itself stays listed.
+
 ## Finding the owner and the points (0.25.1)
 
 Tried on a real building, the form for a new virtual point was slow in

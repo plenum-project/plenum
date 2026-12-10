@@ -52,6 +52,7 @@ from plenum.ops import quality_fix as quality_fix_ops
 from plenum.ops import quality_rules as quality_rules_ops
 from plenum.ops import sampling as sampling_ops
 from plenum.ops import stream as stream_ops
+from plenum.ops import sync as sync_ops
 from plenum.ops import users as user_ops
 from plenum.ops.quick import summary as quick_summary
 from plenum.uploads import free_target, safe_name, upload_dir
@@ -161,6 +162,12 @@ class NodeIn(BaseModel):
     code: str
     label: str | None = None
     host: str | None = None
+
+
+class SyncSourceIn(BaseModel):
+    code: str
+    label: str | None = None
+    commit: bool = False
 
 
 class ConnectionIn(BaseModel):
@@ -475,7 +482,7 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # adds its logins; their activity is an operator's to read, not a viewer's.
 # Diagnostics names hosts, versions and disks: an admin's to read (0.24.0).
 ADMIN_ANY = ("/api/users", "/api/auth/events", "/api/diagnostics")
-ADMIN_WRITE = ("/api/settings", "/api/nodes", "/api/brick/upgrade")
+ADMIN_WRITE = ("/api/settings", "/api/nodes", "/api/brick/upgrade", "/api/sync-sources")
 OPERATOR_ANY = ("/api/credentials/events",)
 
 
@@ -512,6 +519,11 @@ def _me(who) -> dict:
     }
 
 
+# What a sync source's sender calls, with its own token (0.30.0, ops/sync.py).
+SYNC_ROUTES = ("/api/sync/wanted", "/api/sync/points", "/api/sync/samples")
+SYNC_BODY_MAX = 8 * 1024 * 1024  # one call of points or samples
+
+
 def required_role(method: str, path: str) -> str | None:
     """None: no session needed. Otherwise the least role that may call it:
     reading is for every signed-in user, changing the model and data sources
@@ -522,8 +534,9 @@ def required_role(method: str, path: str) -> str | None:
         path == "/api/auth/login"
         or path.startswith("/api/node/credentials/")
         or path in ("/api/node/config", "/api/node/status")
+        or path in SYNC_ROUTES
     ):
-        return None  # sign-in itself; the node routes check their own token
+        return None  # sign-in itself; the node and sync routes check their own token
     if path == "/api/ping":
         return None  # "is Plenum reachable?": says nothing, touches no session
     if path.startswith("/api/auth/") and path != "/api/auth/events":
@@ -2248,6 +2261,71 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             raise HTTPException(status_code=403, detail="not allowed") from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # --- Sync sources (0.30.0, docs/data-integration.md) ---------------------------
+    #
+    # A person's side: any signed-in user reads them, an admin adds one and
+    # renews its token (ADMIN_WRITE), since the token is what lets a system
+    # outside Plenum write samples.
+
+    @app.get("/api/sync-sources")
+    def sync_sources():
+        return run(lambda c: sync_ops.sync_sources(c).to_dict())
+
+    @app.post("/api/sync-sources")
+    def sync_sources_post(body: SyncSourceIn, request: Request):
+        return run(
+            lambda c: sync_ops.add_sync_source(
+                c, body.code, body.label, by=_who(request), commit=body.commit
+            ).to_dict()
+        )
+
+    @app.post("/api/sync-sources/{code}/token")
+    def sync_sources_token(code: str, body: CommitIn, request: Request):
+        return run(
+            lambda c: sync_ops.renew_sync_token(
+                c, code, by=_who(request), commit=body.commit
+            ).to_dict()
+        )
+
+    # The sender's side, with `Authorization: Bearer <the source's token>` and
+    # no session. A sender that is refused learns nothing of why.
+
+    async def _from_sender(request: Request, call):
+        raw = await request.body()
+        if len(raw) > SYNC_BODY_MAX:
+            raise HTTPException(status_code=413, detail="too large: send it in parts")
+        token, peer = _node_token(request), _actor(request)
+
+        def go(body):
+            with db() as conn:
+                return call(conn, token, body, peer)
+
+        try:
+            return await run_in_threadpool(go, json.loads(raw or b"{}"))
+        except credential_ops.Denied as exc:
+            raise HTTPException(status_code=403, detail="not allowed") from exc
+        except ValueError as exc:  # a body that is not JSON, or not the shape
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/sync/wanted")
+    async def sync_wanted(request: Request):
+        """Which of its points are bound, and how far each has been received."""
+        return await _from_sender(request, lambda c, t, _b, p: sync_ops.wanted(c, t, peer=p))
+
+    @app.post("/api/sync/points")
+    async def sync_points(request: Request):
+        """The sender's point list, or a part of it."""
+        return await _from_sender(
+            request, lambda c, t, b, p: sync_ops.receive_points(c, t, b, peer=p)
+        )
+
+    @app.post("/api/sync/samples")
+    async def sync_samples(request: Request):
+        """Samples of bound points, with the source's own times."""
+        return await _from_sender(
+            request, lambda c, t, b, p: sync_ops.receive_samples(c, t, b, peer=p)
+        )
 
     # --- Diagnostics (0.24.0, docs/diagnostics.md) --------------------------------
     #

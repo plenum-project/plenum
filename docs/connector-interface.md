@@ -6,6 +6,14 @@ this is the contract for a connector that would run inside Plenum instead.
 Comments and pull requests on this document are the way to change it before
 the first one lands.
 
+As built (0.30.0): a source that is not read at all. A **sync source** is a
+system that already holds samples with their own times and sends them to
+Plenum over HTTPS with a token (`data-integration.md`, Sync sources;
+`ops/sync.py`). Its points are held in `connection_point` like a learned
+device's and its samples go where the historian writes, so it is the same
+contract seen from the other side: discovery is a list it sends, a read is
+a batch it sends, and health is whether it still calls.
+
 ## What a connector is
 
 A connector talks to one kind of live source — BACnet/IP, a vendor's REST API,

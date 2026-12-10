@@ -21,6 +21,10 @@ PUBLIC = {
     "/api/node/credentials/{name}",
     "/api/node/config",
     "/api/node/status",
+    # a sync source's sender: these check its token (tests/test_sync.py)
+    "/api/sync/wanted",
+    "/api/sync/points",
+    "/api/sync/samples",
     "/api/ping",
 }
 

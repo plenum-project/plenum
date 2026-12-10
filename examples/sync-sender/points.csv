@@ -1,0 +1,5 @@
+id,name,group,kind,unit,description
+elec-main-kw,Main electric demand,North Site,number,kW,Utility interval data
+elec-main-kwh,Main electric energy,North Site,number,kWh,Utility interval data
+water-main-gal,Main water,North Site,number,gal,
+gate-open,Loading gate open,South Site,bool,,

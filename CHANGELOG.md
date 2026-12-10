@@ -5,6 +5,53 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.30.0
+
+### Sync sources: a system that already holds samples sends them to Plenum
+
+Until now every sample was read from a device by a node and stamped by
+Plenum. Some points are not on a device Plenum can read: they are held by
+another system that already has their samples, each with its own time. An
+existing historian, utility interval data, a vendor's feed. This release
+adds that as a second kind of data source.
+
+- **A sync source is not read. It sends.** A small program on its side,
+  the sender, calls Plenum with a token. Nothing in Plenum knows which
+  system it is.
+- **Add one on Data sources**, under the new **Sync sources** kind, or
+  with `plenum sync add`. An admin's. The token is shown once.
+- **Its points arrive as a list** and show in the groups the source keeps
+  them in. They are bound on Data integration exactly as a device's
+  learned points are.
+- **A bound point takes the source's new samples**, with the source's own
+  times. They can arrive hours late and still land at the right time.
+  Trends, Data quality, virtual points, alerts and the stream to the store
+  read them like any other point's.
+- **Plenum holds the marks.** The sender asks which points are bound and
+  how far each has been received, and sends what is newer. It keeps no
+  state, so it can be reinstalled without losing or repeating anything.
+- **The rules are in what is taken.** Only a bound point takes samples;
+  none older than Postgres keeps (those go by History import); none from
+  a clock that runs ahead; a repeat is kept once. What was not taken is
+  counted by reason and shown.
+- **The store says which points are synced**: `point.origin = sync`,
+  `point_data.source = sync`, and no sample interval is promised for them.
+- **A reference sender** is in `examples/sync-sender/`: about a hundred
+  lines of Python that read two CSV files and make the three calls.
+- `plenum sync list`, `add` and `token`, the same on the web API, and
+  tools for a connected assistant.
+
+Not in this release: a sender for a particular historian (the next step),
+a sync source's past data matched by its binding, and data quality rules
+that know a source runs behind.
+
+### Upgrading
+
+One migration (0069). Install the wheel, run `plenum migrate`, restart
+`plenum-web`. A proxy in front of Plenum must allow a request body of 8 MB
+on `/api/sync/`. The node packages are unchanged but for the version
+number.
+
 ## 0.29.0
 
 ### History import: a building's past samples, copied into point data

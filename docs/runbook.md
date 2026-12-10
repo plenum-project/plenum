@@ -1031,6 +1031,54 @@ that stopped asking, under what needs attention.
   Plenum. Use one or the other on a node, not both: a device stored by hand
   is one the service does not know it stored.
 
+### 8.10 Sync sources: a system that sends its own samples (0.30.0)
+
+Some points are held by a system that already has their samples with
+their own times, such as an existing historian. Plenum does not read it;
+a sender on that system calls Plenum. `data-integration.md` (Sync sources)
+has the design and the three calls. It needs no node and no VOLTTRON: only
+HTTPS from the sending system to Plenum.
+
+1. **Add the source**, as an admin. On the host:
+
+   ```
+   /opt/plenum/venv/bin/plenum sync add historian --label "Old historian" --commit
+   ```
+
+   or Data sources, Sync sources, Sources, **Add and show its token**. The
+   token is printed once. Plenum keeps only its hash; a lost token is
+   replaced with `plenum sync token historian --commit`, which stops the
+   old one at once.
+2. **Give the sender the token and Plenum's address.** The reference sender
+   in `examples/sync-sender/` takes them from `PLENUM_URL` and
+   `PLENUM_SYNC_TOKEN` and reads two CSV files; it is there to try the
+   path and to be read by whoever writes a sender for a real system.
+
+   ```
+   export PLENUM_URL=https://plenum.example.org
+   export PLENUM_SYNC_TOKEN=pln_...
+   python3 examples/sync-sender/sync_sender.py points.csv samples.csv --loop
+   ```
+3. **Bind its points** on Data integration. They are under Data sources,
+   Sync sources, Groups.
+4. **Check it**: `plenum sync list` says when each source was last heard,
+   how many points are bound, and how many samples were taken and not
+   taken, with the last reason.
+
+Things to know:
+
+- **Only bound points take samples**, and none older than Postgres keeps
+  (Settings, analytics store, "Keep samples in Plenum"). Older data goes by
+  History import (9.2).
+- **The sender keeps no state.** It asks Plenum what each point has and
+  sends what is newer, so it can be restarted or reinstalled freely.
+- **How often** it is asked to send is the tuning of its groups: 15
+  minutes unless changed on Data sources.
+- **A call is at most 8 MB**: 5,000 points or 50,000 samples. A sender
+  sends more in parts.
+- **A proxy in front of Plenum** must pass `/api/sync/` like the rest of
+  `/api/`, and allow a request body of 8 MB.
+
 ## 9. Publishing: the analytics store
 
 The model is published to ClickHouse by a person, from the *Publish* page
@@ -1655,6 +1703,7 @@ A fresh install needs none of this table.
 | 0.28.2 | 0066 | **Home and Publish open in well under a second.** Whether each building has changed since it was published is worked out once and kept until the model changes (a count in the database, `model_change`, goes up with every saved change), Postgres no longer compiles Plenum's lists before running them (`jit = off` on Plenum's own connections), and Home reads whether a node is sampling from its newest sample instead of counting a day of them. In `overview`, a node's `samples_24h` is now `sampling`. Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
 | 0.28.3 | 0067 | **0.28.2's speed-up now holds on a running install.** A token being used, a sign-in, the send recording its run and the virtual points job recording its progress no longer count as changes to the model, so what Home and Publish keep is no longer thrown away within minutes. Diagnostics, System, **Model last changed** says when the model last changed and which table it was. Settings, Nodes shows first and fills in its count of a day's samples afterwards. Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
 | 0.29.0 | 0068 | **History import: a building's past samples, copied into point data.** On **Publish**, a building whose point data has been started has **Import history…** in its Point data column. Past samples are sent to a landing table Plenum makes in the analytics store (`history_landing`: source id, time, value), by **Send a file…** or `plenum history load`, or by anything that can insert there. **Copy into point data** then copies them a month at a time, each row under the published point that carries its source id as its historian id, marked `source = historian`. A point's history stops at its first sample from Plenum; a number in another unit is converted or the point is left out and named; copying twice adds nothing. Source ids no point claims are listed. `plenum history status`, `load`, `copy`, `clear`, `start` and `remove`, with matching tools for a connected assistant. A model point can now be given a historian id after it is bound (`set_historian_id`). Data quality checks do not yet run over imported history. Run `plenum migrate`, restart `plenum-web`. Needs the analytics store; the node packages are unchanged but for the version number. See runbook 9.2 and `publish.md`, History import. |
+| 0.30.0 | 0069 | **Sync sources: a system that already holds samples sends them to Plenum.** A second kind of data source beside devices. An admin adds a source on **Data sources**, under the new **Sync sources** kind, or with `plenum sync add`, and is shown its token once. A sender on that system sends its point list, which shows as groups of points and is bound on Data integration like a device's; from then on it sends each bound point's new samples, with the source's own times (`/api/sync/points`, `/api/sync/wanted`, `/api/sync/samples`). Plenum holds how far each point has been received, so a sender keeps no state. Only bound points take samples, and none older than Postgres keeps. A synced point is `origin = sync` in the store, its samples `source = sync`. `examples/sync-sender/` is a reference sender that reads CSV files. No sender for a particular historian ships yet. Run `plenum migrate`, restart `plenum-web`. A proxy in front of Plenum must allow an 8 MB body on `/api/sync/`. The node packages are unchanged but for the version number. See runbook 8.10 and `data-integration.md`, Sync sources. |
 
 **Swapping the node packages at 0.16.0.** The old and the new Distech
 package hold the same files, so take the old one out first. On the Plenum

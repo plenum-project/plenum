@@ -265,6 +265,8 @@ def test_the_help_names_only_controls_the_page_has():
                 "VirtualTemplates.tsx",
                 "NamePoints.tsx",
                 "pages/ConnectionsPane.tsx",
+                "pages/DataSources.tsx",  # Sync sources (0.30.0)
+                "SyncSources.tsx",
                 "BuildingScope.tsx",
                 "App.tsx",
             )

@@ -19,13 +19,17 @@ import {
 } from "../api";
 import { Empty, Loading } from "../States";
 import { HealthMark } from "./DataQuality";
+import { SyncSourcesTool } from "../SyncSources";
 
 // Data sources (decisions 2026-11-07): the source kinds across the top, that
 // kind's tools down the left, one thin row per device in the middle — built
 // for thousands. Double-click a row for everything about it, editable.
 // Tuning is a named profile per kind that devices point at.
 
-type Kind = "bacnet" | "modbus" | "distech-rest" | "jasper";
+// 0.30.0: a fifth kind, Sync sources. Its "devices" are the groups of points
+// a source sent; nothing is pinged, learned or added by hand, and the Add tool
+// is the list of sources with their tokens.
+type Kind = "bacnet" | "modbus" | "distech-rest" | "jasper" | "sync";
 const KINDS: { kind: Kind; label: string; address: string; hint: string; ready: boolean }[] = [
   {
     kind: "bacnet",
@@ -43,6 +47,7 @@ const KINDS: { kind: Kind; label: string; address: string; hint: string; ready: 
   },
   { kind: "distech-rest", label: "Distech REST", address: "controller URL (REST API v1 or v2, detected)", hint: "https://10.0.0.30", ready: true },
   { kind: "jasper", label: "Niagara (Jasper)", address: "station URL", hint: "https://jace.example/jasper", ready: false },
+  { kind: "sync", label: "Sync sources", address: "", hint: "", ready: true },
 ];
 
 type Tool = "devices" | "add" | "tuning" | "discovery" | "credentials" | "templates";
@@ -536,9 +541,11 @@ function DevicePopup({
           <button className="primary" disabled={!!busy || !f.label.trim() || !f.address.trim()} onClick={() => void save()}>
             {busy === "save" ? "…" : "Save"}
           </button>
-          <button disabled={!!busy || pinging} onClick={() => void doPing()} title="does the device answer? reads nothing but its identity">
-            Ping
-          </button>
+          {c.kind !== "sync" ? (
+            <button disabled={!!busy || pinging} onClick={() => void doPing()} title="does the device answer? reads nothing but its identity">
+              Ping
+            </button>
+          ) : null}
           <button disabled={!!busy} onClick={() => void act("enable")}>
             {c.enabled ? "Disable" : "Enable"}
           </button>
@@ -751,12 +758,16 @@ function PointsPanel({ c, onClose, onDone }: { c: Connection; onClose: () => voi
           <b>Points</b> <span className="muted">{c.label}</span>{" "}
           {learned ? (
             <span className="muted small">
-              {c.learned_at ? `· ${c.learned_points} learned · ${c.bound_points} bound` : "· not learned yet"}
+              {c.kind === "sync"
+                ? `· ${c.learned_points} sent by the source · ${c.bound_points} bound`
+                : c.learned_at
+                  ? `· ${c.learned_points} learned · ${c.bound_points} bound`
+                  : "· not learned yet"}
             </span>
           ) : null}
         </span>
         <span className="row" style={{ gap: 6 }}>
-          {learned ? (
+          {learned && c.kind !== "sync" ? (
             <button disabled={busy} onClick={() => void learn()} title="read the device's object list">
               {busy ? "Learning…" : c.learned_at ? "Learn again" : "Learn"}
             </button>
@@ -772,7 +783,11 @@ function PointsPanel({ c, onClose, onDone }: { c: Connection; onClose: () => voi
       ) : points === null ? (
         <Loading />
       ) : points.length === 0 ? (
-        <Empty>Nothing learned yet. Learn reads what the device has; nothing is polled until a point is bound.</Empty>
+        <Empty>
+          {c.kind === "sync"
+            ? "The source lists no points in this group now."
+            : "Nothing learned yet. Learn reads what the device has; nothing is polled until a point is bound."}
+        </Empty>
       ) : (
         <table className="checks thin points" style={{ marginTop: 6 }}>
           <thead>
@@ -980,10 +995,10 @@ export default function DataSources() {
         <div className="ds-tools">
           {(
             [
-              ["devices", "Devices"],
-              ["add", "Add device"],
-              ["tuning", "Tuning"],
-              ["discovery", "Discovery"],
+              ["devices", kind === "sync" ? "Groups" : "Devices"],
+              ["add", kind === "sync" ? "Sources" : "Add device"],
+              ["tuning", kind === "sync" ? "How often" : "Tuning"],
+              ...(kind === "sync" ? [] : [["discovery", "Discovery"]]),
               ...(usesCredentials(kind) ? [["credentials", "Credentials"]] : []),
               ...(kind === "modbus" ? [["templates", "Templates"]] : []),
             ] as [Tool, string][]
@@ -1005,12 +1020,14 @@ export default function DataSources() {
           {tool === "templates" && kind === "modbus" ? (
             <TemplatesTool devices={conns.filter((c) => c.kind === "modbus")} onDone={load} />
           ) : null}
-          {tool === "add" ? <AddTool kind={kind} nodes={nodes} profiles={kindProfiles} onDone={load} /> : null}
+          {tool === "add" && kind === "sync" ? <SyncSourcesTool onDone={load} /> : null}
+          {tool === "add" && kind !== "sync" ? <AddTool kind={kind} nodes={nodes} profiles={kindProfiles} onDone={load} /> : null}
           {tool === "devices" ? (
             <div className="panel ds-list" ref={listRef}>
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <span>
-                  <b>{rows.length}</b> <span className="muted">{KINDS.find((k) => k.kind === kind)?.label} devices</span>
+                  <b>{rows.length}</b>{" "}
+                  <span className="muted">{kind === "sync" ? "groups of points, as the sources sent them" : `${KINDS.find((k) => k.kind === kind)?.label} devices`}</span>
                   {selected.size ? (
                     <span className="row" style={{ display: "inline-flex", marginLeft: 12, gap: 4 }}>
                       <span className="muted">{selected.size} selected ·</span>
@@ -1034,10 +1051,12 @@ export default function DataSources() {
                       >
                         Points
                       </button>
-                      <button disabled={!!progress} onClick={() => void runPing()} title="does each selected device answer? reads nothing but its identity">
-                        Ping selected
-                      </button>
-                      {kind !== "modbus" ? (
+                      {kind !== "sync" ? (
+                        <button disabled={!!progress} onClick={() => void runPing()} title="does each selected device answer? reads nothing but its identity">
+                          Ping selected
+                        </button>
+                      ) : null}
+                      {kind !== "modbus" && kind !== "sync" ? (
                         <button disabled={!!progress} onClick={() => void runBulk("learn")} title="read each selected device's object list, one at a time">
                           Learn selected
                         </button>
@@ -1058,7 +1077,13 @@ export default function DataSources() {
               </div>
               {rows.length === 0 ? (
                 <Empty>
-                  {conns.length === 0 ? (
+                  {kind === "sync" ? (
+                    f ? (
+                      "Nothing matches."
+                    ) : (
+                      "No points from a sync source yet. Add a source under Sources and give its token to the sender; its point list appears here."
+                    )
+                  ) : conns.length === 0 ? (
                     <>
                       No devices yet. Add one on the left, or drop a device list into the agent (
                       <a href="/api/connections/template.csv">CSV template</a>, or an export from your BAS).
@@ -1078,13 +1103,13 @@ export default function DataSources() {
                           onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((c) => c.id)) : new Set())}
                         />
                       </th>
-                      <th>device</th>
+                      <th>{kind === "sync" ? "group" : "device"}</th>
                       <th>status</th>
                       <th>address</th>
                       {kind === "distech-rest" ? <th>credential</th> : null}
-                      <th>group</th>
-                      <th>node</th>
-                      <th>tuning</th>
+                      <th>{kind === "sync" ? "folder" : "group"}</th>
+                      <th>{kind === "sync" ? "source" : "node"}</th>
+                      <th>{kind === "sync" ? "how often" : "tuning"}</th>
                       <th>points</th>
                       <th>last</th>
                       <th data-tip="the last 7 days. Delivery: of the samples that were due, the share that arrived. Data: of those that arrived, the share with no finding against them. Data quality lists the findings.">delivery · data</th>

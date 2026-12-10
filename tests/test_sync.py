@@ -1,0 +1,399 @@
+"""0.30.0: sync sources. A system that holds samples with their own times
+sends Plenum its point list, a person binds points, and it sends what is
+newer than Plenum has. The building is test_points' world."""
+
+import datetime as dt
+
+import pytest
+
+from plenum import ops
+from plenum.ops import publish as pub
+from plenum.ops import stream, sync
+from plenum.ops.credentials import Denied
+from tests.test_point_data import _clear
+from tests.test_points import BRICK_POINTS, ZAT, ZSP, world  # noqa: F401  (fixture)
+from tests.test_publish import FakeStore
+
+assert BRICK_POINTS
+
+
+def _now():
+    return dt.datetime.now(dt.UTC).replace(microsecond=0)
+
+
+def _z(ts):
+    return ts.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+LIST = [
+    {"id": "p:1", "name": "Main kW", "group": "North Site", "kind": "number", "unit": "kW"},
+    {"id": "p:2", "name": "Main kWh", "group": "North Site", "kind": "number", "unit": "kWh"},
+    {"id": "p:3", "name": "Gate open", "group": "South Site", "kind": "bool"},
+]
+
+
+@pytest.fixture
+def source(world):  # noqa: F811
+    """The world, and a sync source `hist` that has sent three points in two groups."""
+    db = world["db"]
+    _clear(db)
+    r = sync.add_sync_source(db, "hist", "Old historian", by="sam", commit=True)
+    assert r.ok and r.committed and r.token.startswith("pln_"), r.problems
+    world["token"] = r.token
+    got = sync.receive_points(db, r.token, {"sender": "test 1.0", "points": LIST})
+    assert (got["added"], got["changed"], got["missing"], got["complete"]) == (3, 0, 0, True)
+    yield world
+    db.rollback()
+    _clear(db)
+
+
+def _bind(w, connection="North Site", name="Main kW", cls=ZAT):
+    cp = {p.name: p.id for p in ops.learned_points(w["db"], connection).points}
+    r = ops.bind_points(
+        w["db"], w["vav"], [{"point": cp[name], "brick_class": cls}], by="sam", commit=True
+    )
+    assert r.committed, r.problems
+    return r.points[0].id
+
+
+def _samples_of(db, point):
+    with db.cursor() as cur:
+        cur.execute(
+            "select ts, value_num, value_bool, in_alarm from sample "
+            "where point_id = %s order by ts",
+            (point,),
+        )
+        rows = cur.fetchall()
+    db.rollback()
+    return rows
+
+
+def test_adding_a_source_is_a_dry_run_until_it_is_meant(world):  # noqa: F811
+    db = world["db"]
+    r = sync.add_sync_source(db, "hist", "Old historian")
+    assert r.ok and not r.committed and r.token == ""
+    assert sync.sync_sources(db).sources == []
+    assert not sync.add_sync_source(db, "Not A Code", commit=True).ok
+    assert sync.add_sync_source(db, "hist", commit=True).committed
+    again = sync.add_sync_source(db, "hist", commit=True)
+    assert not again.ok and "already exists" in again.problems[0]
+
+
+def test_its_points_are_held_like_a_devices_learned_points(source):
+    db = source["db"]
+    groups = {c.label: c for c in ops.connections(db).connections if c.kind == "sync"}
+    assert sorted(groups) == ["North Site", "South Site"]
+    north = groups["North Site"]
+    assert (north.node, north.device_path, north.learned_points) == ("hist", "hist/North_Site", 2)
+    assert north.status == "ok" and "test 1.0" in north.status_detail
+    points = {p.name: p for p in ops.learned_points(db, "North Site").points}
+    assert points["Main kW"].unit == "kW" and points["Main kW"].kind == "number"
+    # it is not a node that reads devices, and no device can be added to it
+    assert [n.code for n in ops.nodes(db).nodes] == ["test"] or "hist" not in [
+        n.code for n in ops.nodes(db).nodes
+    ]
+    bad = ops.add_connection(db, "hist", "bacnet", "X", "bacnet://10.0.0.9/9", "a/b", commit=True)
+    assert not bad.ok and "sync source" in bad.problems[0]
+    (s,) = sync.sync_sources(db).sources
+    assert (s.code, s.groups, s.points, s.bound_points, s.status) == ("hist", 2, 3, 0, "ok")
+    assert s.sender == "test 1.0" and s.token and len(s.token) == 12
+
+
+def test_a_list_sent_again_changes_only_what_changed(source):
+    db, token = source["db"], source["token"]
+    with db.cursor() as cur:
+        cur.execute("select count(*) from activity")
+        before = cur.fetchone()[0]
+    db.rollback()
+    same = sync.receive_points(db, token, {"points": LIST})
+    assert (same["added"], same["changed"], same["missing"]) == (0, 0, 0)
+    with db.cursor() as cur:
+        cur.execute("select count(*) from activity")
+        assert cur.fetchone()[0] == before  # nothing written, nothing on Activity
+    db.rollback()
+    # one renamed, one gone, in two parts of one run
+    part = [dict(LIST[0], name="Main demand")]
+    a = sync.receive_points(db, token, {"run": "r2", "last": False, "points": part})
+    assert (a["changed"], a["missing"], a["complete"]) == (1, 0, False)
+    b = sync.receive_points(db, token, {"run": "r2", "last": True, "points": [LIST[2]]})
+    assert (b["added"], b["changed"], b["missing"], b["complete"]) == (0, 0, 1, True)
+    points = {p.name: p for p in ops.learned_points(db, "North Site").points}
+    assert points["Main kWh"].missing and not points["Main demand"].missing
+    # and it comes back when the source lists it again
+    c = sync.receive_points(db, token, {"points": LIST})
+    assert (c["changed"], c["missing"]) == (2, 0)
+
+
+def test_only_a_bound_point_takes_samples(source):
+    db, token = source["db"], source["token"]
+    now = _now()
+    body = {
+        "points": [
+            {
+                "group": "North Site",
+                "id": "p:1",
+                "samples": [[_z(now - dt.timedelta(minutes=30)), 41.5]],
+            }
+        ]
+    }
+    got = sync.receive_samples(db, token, body)
+    assert (got["accepted"], got["unbound"]) == (0, 1)
+    assert sync.wanted(db, token)["points"] == []
+    point = _bind(source)
+    (want,) = sync.wanted(db, token)["points"]
+    assert want == {
+        "group": "North Site",
+        "id": "p:1",
+        "kind": "number",
+        "unit": "kW",
+        "received_through": None,
+    }
+    assert sync.receive_samples(db, token, body)["accepted"] == 1
+    ((ts, num, _flag, alarm),) = _samples_of(db, point)
+    assert (ts, num, alarm) == (now - dt.timedelta(minutes=30), 41.5, None)  # no status flags
+
+
+def test_the_marks_are_plenums_and_a_repeat_adds_nothing(source):
+    db, token = source["db"], source["token"]
+    point = _bind(source)
+    now = _now()
+    t = [now - dt.timedelta(minutes=m) for m in (45, 30, 15)]
+    first = {
+        "points": [
+            {"group": "North Site", "id": "p:1", "samples": [[_z(t[0]), 1], [_z(t[1]), 2.5]]}
+        ]
+    }
+    assert sync.receive_samples(db, token, first)["accepted"] == 2
+    (want,) = sync.wanted(db, token)["points"]
+    assert want["received_through"] == t[1].strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    # the same again, a correction of one, and a newer one as milliseconds
+    again = {
+        "points": [
+            {
+                "group": "North Site",
+                "id": "p:1",
+                "samples": [[_z(t[0]), 1], [_z(t[1]), 3.0], [int(t[2].timestamp() * 1000), 4]],
+            }
+        ]
+    }
+    assert sync.receive_samples(db, token, again)["accepted"] == 3
+    assert [(ts, v) for ts, v, _b, _a in _samples_of(db, point)] == [
+        (t[0], 1.0),
+        (t[1], 3.0),
+        (t[2], 4.0),
+    ]
+    (want,) = sync.wanted(db, token)["points"]
+    assert want["received_through"] == t[2].strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    (s,) = sync.sync_sources(db).sources
+    assert (s.samples, s.refused, s.bound_points) == (5, 0, 1)
+
+
+def test_what_is_not_taken_is_counted_by_reason(source):
+    db, token = source["db"], source["token"]
+    point = _bind(source)
+    gate = _bind(source, "South Site", "Gate open", ZSP)
+    now = _now()
+    keep_days = stream.sample_days(db)
+    body = {
+        "points": [
+            {
+                "group": "North Site",
+                "id": "p:1",
+                "samples": [
+                    [_z(now - dt.timedelta(days=keep_days + 2)), 1],  # older than Plenum keeps
+                    [_z(now + dt.timedelta(hours=2)), 2],  # a wrong clock
+                    ["2026-12-09T10:00:00", 3],  # no zone: not guessed at
+                    [_z(now - dt.timedelta(minutes=5)), None],
+                    [_z(now - dt.timedelta(minutes=5)), float("nan")],
+                    [_z(now - dt.timedelta(hours=30)), 9.25],  # a day with no partition yet
+                ],
+            },
+            {"group": "North Site", "id": "nobody", "samples": [[_z(now), 1], [_z(now), 2]]},
+            {
+                "group": "South Site",
+                "id": "p:3",
+                "samples": [[_z(now - dt.timedelta(hours=1)), True]],
+            },
+            {"group": "South Site", "id": "p:3"},
+        ]
+    }
+    got = sync.receive_samples(db, token, body)
+    assert got == {
+        "source": "hist",
+        "accepted": 2,
+        "unbound": 2,
+        "too_old": 1,
+        "too_new": 1,
+        "invalid": 4,
+        "keep_from": got["keep_from"],
+    }
+    assert [v for _t, v, _b, _a in _samples_of(db, point)] == [9.25]
+    assert [b for _t, _v, b, _a in _samples_of(db, gate)] == [True]
+    (s,) = sync.sync_sources(db).sources
+    assert s.refused == 8 and "older than Plenum keeps" in s.last_refusal
+    # the day in the past has its own partition, so it is dropped with its day
+    with db.cursor() as cur:
+        cur.execute("select count(*) from volttron.data_default")
+        assert cur.fetchone()[0] == 0
+    db.rollback()
+
+
+def test_a_token_that_is_not_a_sync_sources_is_refused(source):
+    db = source["db"]
+    for call in (
+        lambda t: sync.wanted(db, t),
+        lambda t: sync.receive_points(db, t, {"points": []}),
+        lambda t: sync.receive_samples(db, t, {"points": []}),
+    ):
+        with pytest.raises(Denied):
+            call("pln_not-a-token")
+    # a node that reads devices cannot send samples with its token
+    from plenum.ops import credentials
+
+    node = next(n.code for n in ops.nodes(db).nodes)
+    node_token = credentials.issue_token(db, node, actor="sam").token
+    with pytest.raises(Denied):
+        sync.receive_samples(db, node_token, {"points": []})
+    # a renewed token ends the old one
+    old = source["token"]
+    new = sync.renew_sync_token(db, "hist", by="sam", commit=True)
+    assert new.committed and new.revoked == 1 and new.token != old
+    with pytest.raises(Denied):
+        sync.wanted(db, old)
+    assert sync.wanted(db, new.token)["source"] == "hist"
+    # and a body that is not the shape is said to be
+    with pytest.raises(ValueError, match="points"):
+        sync.receive_samples(db, new.token, {"samples": []})
+    with pytest.raises(ValueError, match="at most"):
+        sync.receive_points(db, new.token, {"points": [{}] * (sync.MAX_POINTS + 1)})
+
+
+def test_a_group_switched_off_takes_nothing(source):
+    db, token = source["db"], source["token"]
+    _bind(source)
+    assert ops.set_connection(db, "North Site", enabled=False, commit=True).ok
+    assert sync.wanted(db, token)["points"] == []
+    body = {"points": [{"group": "North Site", "id": "p:1", "samples": [[_z(_now()), 1]]}]}
+    assert sync.receive_samples(db, token, body)["unbound"] == 1
+    north = next(c for c in ops.connections(db).connections if c.label == "North Site")
+    assert north.status == "disabled"
+
+
+def test_a_group_is_known_by_the_senders_name_for_it(source):
+    db, token = source["db"], source["token"]
+    _bind(source)
+    # a person renames the group, and a point arrives with no group at all
+    assert ops.set_connection(db, "North Site", label="North campus", commit=True).ok
+    got = sync.receive_points(db, token, {"points": [*LIST, {"id": "p:9", "name": "Loose"}]})
+    assert (got["added"], got["changed"], got["missing"]) == (1, 0, 0)
+    groups = sorted(c.label for c in ops.connections(db).connections if c.kind == "sync")
+    assert groups == ["North campus", "Old historian", "South Site"]
+    (want,) = sync.wanted(db, token)["points"]
+    assert (want["group"], want["id"]) == ("North Site", "p:1")
+    body = {"points": [{"group": "North Site", "id": "p:1", "samples": [[_z(_now()), 1]]}]}
+    assert sync.receive_samples(db, token, body)["accepted"] == 1
+    cp = {p.name: p.id for p in ops.learned_points(db, "Old historian").points}
+    r = ops.bind_points(
+        db, source["vav"], [{"point": cp["Loose"], "brick_class": ZSP}], by="sam", commit=True
+    )
+    assert r.committed, r.problems
+    assert ("", "p:9") in {(p["group"], p["id"]) for p in sync.wanted(db, token)["points"]}
+    body = {"points": [{"id": "p:9", "samples": [[_z(_now()), 2]]}]}
+    assert sync.receive_samples(db, token, body)["accepted"] == 1
+
+
+def test_a_synced_point_is_published_and_streamed_as_one(source):
+    db, token = source["db"], source["token"]
+    point = _bind(source)
+    store = FakeStore()
+    for area in ("spatial", "mechanical"):
+        assert pub.publish(db, area, source["building"], by="sam", commit=True, store=store).ok
+    now = _now()
+    t = [now - dt.timedelta(hours=h) for h in (26, 25, 2)]
+    body = {
+        "points": [
+            {"group": "North Site", "id": "p:1", "samples": [[_z(x), i] for i, x in enumerate(t)]}
+        ]
+    }
+    assert sync.receive_samples(db, token, body)["accepted"] == 3
+    r = stream.start_streaming(db, source["building"], by="sam", commit=True, store=store)
+    assert r.ok and r.committed, r.problems
+    row = next(p for p in store.tables["point"] if p["point_id"] == point)
+    # the source's times, at the source's own spacing: no interval is promised
+    assert (row["origin"], row["sample_interval_s"]) == ("sync", None)
+    assert stream.stream(db, store=store, now=now).rows == 3
+    sent = [r for r in store.rows("point_data") if str(r["point_id"]) == point]
+    assert [(r["ts"], r["val_num"]) for r in sent] == [(x, float(i)) for i, x in enumerate(t)]
+    assert {r["source"] for r in sent} == {"sync"}
+    # a sample that arrives late, but newer than the point's last, is sent too
+    late = now - dt.timedelta(hours=1)
+    more = {"points": [{"group": "North Site", "id": "p:1", "samples": [[_z(late), 7]]}]}
+    assert sync.receive_samples(db, token, more)["accepted"] == 1
+    assert stream.stream(db, store=store, now=now + dt.timedelta(minutes=5)).ok
+    sent = [r for r in store.rows("point_data") if str(r["point_id"]) == point]
+    assert sent[-1]["ts"] == late and len(sent) == 4
+
+
+def test_the_screens_the_tools_and_the_shell_do_the_same(source, capsys, monkeypatch):
+    import anyio
+    from mcp import Client
+
+    from plenum import cli
+    from plenum.mcp_server import build_server
+    from plenum.web import build_app
+    from tests.conftest import TEST_URL, signed_in
+
+    db, token = source["db"], source["token"]
+    _bind(source)
+    with signed_in(build_app(TEST_URL), "viewer") as viewer:
+        (got,) = viewer.get("/api/sync-sources").json()["sources"]
+        assert (got["code"], got["points"], got["bound_points"]) == ("hist", 3, 1)
+        assert "token" in got and len(got["token"]) == 12  # its first characters only
+    # adding a source and renewing a token let a system outside write samples: an admin's
+    with signed_in(build_app(TEST_URL), "operator") as operator:
+        assert operator.post("/api/sync-sources", json={"code": "feed"}).status_code == 403
+        assert operator.post("/api/sync-sources/hist/token", json={}).status_code == 403
+    with signed_in(build_app(TEST_URL), "admin") as admin:
+        dry = admin.post("/api/sync-sources", json={"code": "feed", "label": "A feed"}).json()
+        assert not dry["committed"] and dry["token"] == ""
+        made = admin.post("/api/sync-sources", json={"code": "feed", "commit": True}).json()
+        assert made["committed"] and made["token"].startswith("pln_")
+        # the sender's three calls need no session, only its token
+        admin.cookies.clear()
+        sender = {"Authorization": f"Bearer {token}"}
+        assert admin.get("/api/sync/wanted").status_code == 403
+        assert admin.get("/api/sync-sources").status_code == 401
+        want = admin.get("/api/sync/wanted", headers=sender).json()
+        assert [p["id"] for p in want["points"]] == ["p:1"] and want["interval_s"] == 900
+        body = {"points": [{"group": "North Site", "id": "p:1", "samples": [[_z(_now()), 5]]}]}
+        assert admin.post("/api/sync/samples", json=body, headers=sender).json()["accepted"] == 1
+        assert admin.post("/api/sync/samples", json=body).status_code == 403
+        listed = admin.post("/api/sync/points", json={"points": LIST}, headers=sender).json()
+        assert (listed["added"], listed["changed"]) == (0, 0)
+        bad = admin.post("/api/sync/samples", json={"nope": 1}, headers=sender)
+        assert bad.status_code == 400 and "points" in bad.json()["detail"]
+        other = {"Authorization": f"Bearer {made['token']}"}  # another source's token
+        assert admin.post("/api/sync/samples", json=body, headers=other).json()["unbound"] == 1
+
+    async def tools():
+        async with Client(build_server(TEST_URL)) as c:
+            listed = {t.name: t for t in (await c.list_tools()).tools}
+            assert listed["sync_sources"].annotations.read_only_hint is True
+            for name in ("add_sync_source", "renew_sync_token"):
+                assert listed[name].annotations.read_only_hint is False
+            got = (await c.call_tool("sync_sources", {})).structured_content
+            assert sorted(s["code"] for s in got["sources"]) == ["feed", "hist"]
+            dry = (await c.call_tool("add_sync_source", {"code": "third"})).structured_content
+            assert not dry["committed"] and dry["token"] == ""
+
+    anyio.run(tools)
+    monkeypatch.setenv("PLENUM_DATABASE_URL", TEST_URL)
+    assert cli.main(["sync", "list"]) == 0
+    out = capsys.readouterr().out
+    assert "hist  Old historian: ok" in out and "1 bound" in out and "1 samples taken" in out
+    assert cli.main(["sync", "add", "fourth"]) == 0
+    assert "dry run" in capsys.readouterr().out
+    assert cli.main(["sync", "token", "feed", "--commit"]) == 0
+    assert "pln_" in capsys.readouterr().out
+    assert cli.main(["sync", "add", "hist", "--commit"]) == 1
+    assert [s.code for s in sync.sync_sources(db).sources] == ["feed", "hist"]
