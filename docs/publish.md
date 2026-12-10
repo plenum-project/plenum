@@ -8,10 +8,11 @@ records the calls behind it; `architecture.md` has the one-paragraph version.
 Built so far: the connection, the tables Plenum makes for itself, the
 Publish page, the building list and the spatial area (0.14.0), the
 mechanical area (0.14.1), the utilities area (0.14.2) and point data
-(0.19.0: the switch, `point`, `point_data` and what Postgres keeps). What is
-left is the rest of Point data (the copy of an existing historian's history
-and its relay, generated points), what is under Reserved, and keeping the
-previous publish (R-27).
+(0.19.0: the switch, `point`, `point_data` and what Postgres keeps) and
+history import (0.29.0: the landing table and the copy of past samples into
+`point_data`). What is left is the rest of Point data (a sender that runs
+inside an existing historian, the relay of points only it holds), what is
+under Reserved, and keeping the previous publish (R-27).
 
 ## Who reads it
 
@@ -478,10 +479,10 @@ sends what the devices say, and keeps sending it. `decisions.md` (2026-12-03
 and 2026-12-04) records the calls.
 
 Built in 0.19.0: the switch, `point`, `point_data`, the job that sends, and
-what Postgres keeps. Built in 0.19.1: sampling rules (What is kept). Not
-built: Moving off an existing historian (the history copy, the relay,
-`origin = historian`), generated points, and Plenum's own screens reading
-the store past the window.
+what Postgres keeps. Built in 0.19.1: sampling rules (What is kept). Built
+in 0.29.0: the copy of past samples (History import). Not built: the relay
+of points only an existing historian holds (`origin = historian`), and a
+sender that runs inside that historian.
 
 ### A switch, not a publish
 
@@ -737,6 +738,118 @@ The order, for the owner this was designed with:
 
 Sampling rules were step 5 when this was designed. They were built early
 (0.19.1) and are not a step: this owner keeps every sample.
+
+### History import
+
+Built in 0.29.0 (`ops/history.py`, migration 0068). It is the history copy
+of the section above, with one thing added: where the rows come from when
+the owner has no table in the store yet.
+
+A building that starts streaming has its samples from that day on. The
+years before are in whatever held them. History import brings them in,
+once per building, so a point is one series from before Plenum to after
+it. The samples never pass through Postgres or the web service: at a large
+owner's volume they have to move at the speed of the store.
+
+```
+a sender                    the store                    the store
+(a file, or anything   ->   history_landing         ->   point_data
+that can insert)            source id, time, value       point id, time, value
+```
+
+**The landing table**, `history_landing`, is the one table of the store
+that something other than Plenum writes to. Plenum makes it the first time
+history import is opened.
+
+| Column | What it is |
+|---|---|
+| `source_id` | The point's id in the system it came from, as text |
+| `ts` | When it was sampled (UTC) |
+| `val_num`, `val_bool`, `val_str` | The value, in one of the three |
+| `unit` | The unit the source holds a number in, as it spells it. Null: the point's unit |
+| `sender` | Which sender and run wrote the row. May be left out |
+| `loaded_at` | When the row arrived. Left out, the store writes it |
+
+It has no names, no equipment and no tags: everything a reader needs beyond
+the value comes from Plenum's model through the point. It is kept by month
+and ordered by (`source_id`, `ts`); of two rows for one id and time the
+later arrival stays, and a batch sent twice byte for byte is dropped on
+arrival. A row here is not reviewed. Readers do not read it.
+
+**Senders.** The first is a file read on the Plenum host
+(`plenum history load`, or **Send a file…**): a CSV with `source_id`, `ts`,
+`value` and optionally `unit`, one row a sample. It suits a building's
+worth. Anything that can insert into the table is a sender too, with any
+ClickHouse client and an account that may insert there. A sender that runs
+inside an existing historian and reads its history in bulk is the next
+step and is not built.
+
+**The copy** (`plenum history copy`, or **Copy into point data**) runs
+inside the store, one building and one month at a time. A landing row is
+copied when a published point of the building claims its `source_id`: the
+point's historian id, as it was last published. It is written under the
+point's id with `source = historian`. A month that fails is run again
+alone. A month with very many rows is copied in stretches, so that no one
+statement runs long.
+
+The rules:
+
+- **Only published points, under the id that was published.** A historian
+  id changed in Plenum counts once the building's points are published
+  again. Rows no published point claims stay in the landing table and are
+  listed (`unclaimed`), which is also a check on the historian ids.
+- **No overlap.** For each point the copy stops at that point's first
+  sample of its own: the oldest row in `point_data` whose source is not
+  `historian`. A point with no sample of its own yet takes all of its
+  history.
+- **One point, one unit.** Where the landing rows carry a unit other than
+  the point's, a number is converted by Plenum's unit table. A point whose
+  history is in a unit that cannot be converted, or in more than one unit,
+  is left out and the result says why. Rows with no unit are taken to be
+  in the point's.
+- **Safe to repeat.** Only a time the point does not already have is
+  added, so copying a month twice, or after more of it arrived, adds what
+  is missing and nothing else. A copy never replaces a row.
+- **A change of meaning starts the history later.** Where a source id
+  meant something else before a date (re-ranged, moved to other
+  equipment), the owner sets the date that point's history is taken from
+  (`plenum history start`). Plenum cannot see this for itself.
+- **Imported samples carry no status flags**, and their `quality` is null:
+  nobody has reviewed them.
+
+**A wrong match is the mistake that matters.** A missing historian id means
+a point starts with no past. A wrong one puts another point's history
+under it. `plenum history remove <point>` takes a point's imported samples
+out again (its own samples, and any a person filled or excluded, stay).
+The id is then put right, the building's points are published, and
+`plenum history copy --again` copies while the rows are still in the
+landing table.
+
+**Clearing** (`plenum history clear`, or **Clear landing rows…**) deletes a
+building's landing rows once every month of them is copied, so the store
+does not hold the history twice. Until then it does.
+
+What Postgres keeps is who did what: each file loaded, each month copied
+(when, by whom, how many samples), each start date, each removal. All of
+it is listed on Activity.
+
+Not done in 0.29.0, each left for its own release:
+
+- Data quality checks are not run over an imported range, and a finding
+  there would not yet say the data was imported.
+- A virtual point is not worked out again over the history its inputs
+  gained.
+- Rows no point claims are removed in the store by its administrator, not
+  from Plenum.
+- An owner whose history is already in a table of the same store still
+  sends it to the landing table. Reading such a table in place is the
+  first bullet of the section above and is not built.
+- Matching a source's points to Plenum's is by the historian ids a person
+  gave. Proposing those matches, and checking a match by comparing the two
+  systems' recent values, is designed and not built.
+
+Not measured: how long one month of a large building takes to copy. The
+tests run it on a real ClickHouse at a few rows.
 
 ### How samples are sent
 

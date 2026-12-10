@@ -30,6 +30,9 @@ finished, or taken back, before anything else is done to the point.
 Undo works back through the same line and leaves the record, marked
 undone. Only a point's newest correction can be undone.
 
+Imported history (0.29.0, `ops.history`) is left alone: those samples were
+copied in the point's unit and never went through its adjustment.
+
 Not done here: samples a person filled or excluded in the stretch. Their
 measured copies are in the old setting, so the correction is refused until
 those are undone. Findings are not judged again.
@@ -55,8 +58,12 @@ EPOCH = dt.datetime(1970, 1, 1)  # noqa: DTZ001  "from the first sample" (UTC, a
 _COLS = design.POINT_DATA.column_names
 _T3 = "toDateTime64({%s:String}, 3, 'UTC')"
 _T6 = "toDateTime64({%s:String}, 6, 'UTC')"
-# a stretch: after `a`, up to and with `t`
-_RANGE = f"point_id = {{p:UUID}} AND ts > {_T6 % 'a'} AND ts <= {_T6 % 't'}"
+# a stretch: after `a`, up to and with `t`. History imported from another
+# system (0.29.0, ops/history.py) is not part of any stretch: it was never
+# sent under a setting of the point's, it arrived in the point's unit.
+_RANGE = (
+    f"point_id = {{p:UUID}} AND ts > {_T6 % 'a'} AND ts <= {_T6 % 't'} AND source != 'historian'"
+)
 _STAMP = _T3 % "s"
 
 

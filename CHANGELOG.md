@@ -5,6 +5,58 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.29.0
+
+### History import: a building's past samples, copied into point data
+
+A building that starts streaming has its samples from that day on. The
+years before are in whatever held them. This release brings them in, so
+that a point is one series from before Plenum to after it.
+
+- **A landing table in the analytics store.** Past samples are sent to
+  `history_landing`, which Plenum makes: a row is an id in the system it
+  came from, a time and a value. Nothing there is in point data yet.
+- **A file is the first sender.** **Send a file…** on the Publish page, or
+  `plenum history load`, sends a CSV (`source_id`, `ts`, `value`, and
+  `unit` where it is not the point's). Anything else that can insert into
+  the table is a sender too: the runbook has the columns and the account
+  to give it. History never passes through Postgres or the web service.
+- **Copy into point data**, a month at a time, inside the store. Each row
+  goes under the published point that carries its source id as its
+  historian id, marked `source = historian`. A month that fails is run
+  again alone.
+- **The rules.** A point's history stops at its first sample from Plenum,
+  so the two never overlap. A number in another unit is converted, or the
+  point is left out and named. Copying twice adds nothing. Only published
+  points take history, under the id that was published.
+- **What was missed is listed.** Source ids that no published point
+  claims, and points with a historian id and no rows. The first is also a
+  check on the historian ids.
+- **A wrong match can be taken back.** `plenum history remove <point>`
+  takes a point's imported samples out again; `plenum history start
+  <point> <date>` takes a point's history only from a date on, where its
+  id meant something else before.
+- **Clear landing rows** deletes a building's landing rows once it looks
+  right in Trends, so the store does not hold the history twice.
+- **A model point can be given a historian id after it is bound**
+  (`set_historian_id`, which took equipment only). Before, a point's could
+  only be set in the table it was bound from.
+- Every step is on the Publish page (**Import history…**, in the Point
+  data column), in `plenum history`, and a tool for a connected assistant.
+  Each is listed on Activity.
+
+Not in this release: data quality checks are not yet run over imported
+history, and virtual points are not worked out again over it. A sender
+that reads an existing historian in bulk is the next step. Copying has
+been tested on a real ClickHouse at a few rows, not yet at a large
+building's volume.
+
+### Upgrading
+
+One migration (0068). Install the wheel, run `plenum migrate`, restart
+`plenum-web`. History import needs the analytics store. The node packages
+are unchanged but for the version number.
+
 ## 0.28.3
 
 ### 0.28.2's speed-up now holds on a running install

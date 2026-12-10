@@ -2151,10 +2151,13 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=WRITE,
         description=(
-            "Write on an equipment (a meter included) its record id in the system that holds "
-            "its history today — the historian or analytics platform Plenum sits beside. "
+            "Write on an equipment (a meter included) or on a model point its record id in "
+            "the system that holds its history today — the historian or analytics platform "
+            "Plenum sits beside. `equipment` is the equipment's or the point's id or name. "
             "Plenum's own id stays its identity; this id is what a published model is joined "
-            "to existing time series by. On one equipment only: a value another equipment has "
+            "to existing time series by, and a point's is how imported history finds it "
+            "(copy_history), once the building's points are published again. On one thing "
+            "only: a value another has "
             "is refused, never moved. Take ids from an export the operator gives you, matched "
             "by the operator's confirmation — never guess one from a name. '' takes it off. "
             "Dry run unless commit=true."
@@ -2564,6 +2567,134 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.trend(conn, points, start, end, interval, time_zone).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "History import: where it stands. A building's past samples, held by another "
+            "system, are sent to a landing table in the analytics store (history_landing) "
+            "and copied from there into point_data under the points that claim their source "
+            "ids: a point's historian id, as last published. With `building`: how many of "
+            "its published points carry a historian id, what waits in the landing table by "
+            "month and each month's state (waiting, copied, failed), points that would be "
+            "left out and why (left_out), and points with an id and no rows (no_history). "
+            "Always: the buildings that could take history, and source ids in the landing "
+            "table that no published point claims (unclaimed), which is also a check on "
+            "the historian ids. Read this before copy_history."
+        ),
+    )
+    @guard
+    def history_status(building: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.history_status(conn, building).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The columns of the file load_history takes (source_id, ts, value, unit) and "
+            "an example. Send the file with upload_table first."
+        ),
+    )
+    @guard
+    def history_file_template() -> dict[str, Any]:
+        return ops.history_file_template()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Send a CSV file of past samples to the landing table: one row a sample, "
+            "columns source_id (the id the Plenum point carries as its historian id), ts "
+            "(ISO 8601; no offset means UTC), value and optionally unit. `file` is a file "
+            "in the uploads folder (upload_table). Nothing reaches point_data by this; "
+            "copy_history does that. Loading the same file twice adds nothing. It suits a "
+            "building's worth: years of a large site are sent to the landing table by a "
+            "sender of the store's own. Dry run unless commit=true: it reads the whole file "
+            "and counts."
+        ),
+    )
+    @guard
+    def load_history(file: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.load_history(conn, file, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Copy a building's history from the landing table into point_data, a month at "
+            "a time: every month that is waiting, or only `month` ('2025-03'). Each row is "
+            "written under the published point that claims its source id, marked source = "
+            "historian. For each point the copy stops at its first sample of its own, a "
+            "number in another unit is converted or the point is left out (left_out says "
+            "why), and only what a point does not already have is added, so a repeat is "
+            "safe. `again=true` takes every month that has rows, copied before or not: use "
+            "it after a historian id was put right and the points published. A person "
+            "decides this: show the dry run's months and counts first, and a wrong "
+            "historian id puts one point's history under another, so check unclaimed and "
+            "no_history in history_status before it. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def copy_history(
+        building: str, month: str | None = None, again: bool = False, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.copy_history(
+                conn, building, month=month, again=again, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Delete a building's rows from the landing table once every month of them has "
+            "been copied, so the store does not hold its history twice. What was copied "
+            "into point_data stays; rows no point of the building claims are not touched. "
+            "It cannot be undone: the rows would have to be sent again. Do it when the "
+            "person has looked at the building in Trends. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def clear_history(building: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.clear_history(conn, building, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take a point's history only from `since` (a UTC time) on: for a point whose "
+            "id in the old system meant something else before that date (re-ranged, moved "
+            "to other equipment). Leave `since` out to go back to its first sample. It "
+            "decides what later copies take; samples already copied are taken out with "
+            "remove_history. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_history_start(
+        point: str, since: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_history_start(
+                conn,
+                point,
+                dt.datetime.fromisoformat(since) if since else None,
+                by="agent",
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take a point's imported samples (source = historian) out of point_data: for a "
+            "point that was matched to the wrong historian id. Its own samples, and any a "
+            "person filled or excluded, stay. Then put its historian id right "
+            "(set_historian_id takes a point too), publish the building's points, and "
+            "copy_history with again=true while the rows are still in the landing table. "
+            "Dry run unless commit=true: it counts."
+        ),
+    )
+    @guard
+    def remove_history(point: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.remove_history(conn, point, by="agent", commit=commit).to_dict()
 
     @server.tool(
         annotations=READ,

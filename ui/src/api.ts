@@ -1989,6 +1989,76 @@ export const qualityApi = {
   corrections: (building: string) => call<{ corrections: QualityCorrection[]; problems: string[] }>(`/api/quality/corrections${q({ building })}`),
 };
 
+// History import (0.29.0; docs/publish.md): a building's past samples wait
+// in a landing table in the store and are copied into point data by month.
+export type HistoryMonth = {
+  month: string; // 2025-03
+  landed: number;
+  state: "waiting" | "copied" | "failed" | "copying";
+  copied: number | null;
+  copied_at: string | null;
+  copied_by: string | null;
+  cleared_at: string | null;
+  error: string | null;
+};
+export type HistoryLeftOut = { point: string; why: string };
+export type HistoryStatus = {
+  target: { id: string; name: string } | null;
+  points: number;
+  with_id: number;
+  landed: number;
+  sources: number;
+  months: HistoryMonth[];
+  no_history: string[];
+  no_history_count: number;
+  left_out: HistoryLeftOut[];
+  waiting: number;
+  can_clear: boolean;
+  why_not: string | null;
+  unclaimed: { source_id: string; samples: number; first: string; last: string }[];
+  unclaimed_count: number;
+  unclaimed_samples: number;
+  problems: string[];
+};
+export type HistoryLoad = {
+  file: string;
+  samples: number;
+  sources: number;
+  first: string | null;
+  last: string | null;
+  skipped: number;
+  committed: boolean;
+  problems: string[];
+};
+export type HistoryCopy = {
+  months: HistoryMonth[];
+  landed: number;
+  samples: number;
+  points: number;
+  left_out: HistoryLeftOut[];
+  note: string;
+  committed: boolean;
+  problems: string[];
+};
+export type HistoryClear = { samples: number; note: string; committed: boolean; problems: string[] };
+
+export const historyApi = {
+  status: (building: string) => call<HistoryStatus>(`/api/history?building=${encodeURIComponent(building)}`),
+  load: (file: string, commit: boolean) =>
+    call<HistoryLoad>("/api/history/load", { method: "POST", body: JSON.stringify({ file, commit }) }),
+  // one month at a time from the screen, so that it can say how far it is
+  copy: (building: string, commit: boolean, month?: string, again = false) =>
+    call<HistoryCopy>(`/api/history/${encodeURIComponent(building)}/copy`, {
+      method: "POST",
+      body: JSON.stringify({ commit, month: month ?? null, again }),
+    }),
+  clear: (building: string, commit: boolean) =>
+    call<HistoryClear>(`/api/history/${encodeURIComponent(building)}/clear`, {
+      method: "POST",
+      body: JSON.stringify({ commit }),
+    }),
+};
+
 export const publishApi = {
   status: () => call<PublishStatus>("/api/publish"),
   publish: (area: PublishArea, building: string | null, commit: boolean) =>

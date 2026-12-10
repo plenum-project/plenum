@@ -29,6 +29,8 @@ from dataclasses import dataclass
 # version moves: nothing a publish writes changed.
 # 10: point.formula, and point_data.source 'calculated' (0.21.0, virtual points). Only a
 # virtual point's row carries the formula, so no area's version moves.
+# 0.29.0 adds history_landing and history_map (history import). Neither is a table a
+# publish writes or a reader reads, so the number does not move.
 DESIGN_VERSION = 10
 
 # What "changed since the last publish" is measured under, per area: an
@@ -60,9 +62,12 @@ POINTS = "points"
 @dataclass(frozen=True)
 class Column:
     name: str
-    type: str  # id | text | number | int | bool | time
+    type: str  # id | text | word | number | int | bool | time
     description: str
     nullable: bool = True
+    # What the store writes when a row leaves the column out (an expression
+    # of the store's). Only on a table others write to (history_landing).
+    default: str | None = None
 
 
 @dataclass(frozen=True)
@@ -905,4 +910,67 @@ POINT_DATA_MEASURED = Table(
 
 # Added to, never swapped, and not reloaded by a publish.
 APPEND_TABLES: tuple[Table, ...] = (POINT_DATA, POINT_DATA_MEASURED)
-BY_ALL = BY_NAME | {t.name: t for t in APPEND_TABLES}
+
+# History import (0.29.0; docs/publish.md, History import). The one table of
+# the store that something other than Plenum writes to: a sender puts a
+# building's past samples here under the ids of the system they came from,
+# and Plenum copies them into point_data under the points that claim those
+# ids. It names nothing: a row is an id, a time and a value.
+HISTORY_LANDING = Table(
+    "history_landing",
+    "Past samples waiting to be copied into point_data, as a sender wrote them: under the "
+    "id of the system they came from, not a Plenum point. Not for reading: a row here is "
+    "not reviewed, and it is deleted once its building's copy is confirmed. Read point_data.",
+    (
+        _c("source_id", "text", "The point's id in the system it came from, as text.", True),
+        _c("ts", "time", "When it was sampled (UTC).", True),
+        _c("val_num", "number", "The value, when it is a number."),
+        _c("val_bool", "bool", "The value, when it is true or false."),
+        _c("val_str", "text", "The value, when it is text."),
+        _c(
+            "unit",
+            "word",
+            "The unit the source holds the number in, as the source spells it. Null when "
+            "the source does not say: the value is then taken to be in the point's unit.",
+        ),
+        Column(
+            "sender",
+            "word",
+            "Which sender and run wrote the row.",
+            nullable=False,
+            default="''",
+        ),
+        Column(
+            "loaded_at",
+            "time",
+            "When the row arrived (UTC). Of two rows for one id and time, the later stays.",
+            nullable=False,
+            default="now64(3)",
+        ),
+    ),
+    order=("source_id", "ts"),
+    append=True,
+    month_of="ts",
+    latest_by="loaded_at",
+)
+
+# The copy's working table: which source id feeds which point, for the
+# building being copied. Swapped whole at the start of each copy and read
+# only by the copy's own statements, in the store, so that the list of a
+# building's points never travels in the text of a query.
+HISTORY_MAP = Table(
+    "history_map",
+    "Working table of the history copy: for the building last copied, which source id of "
+    "history_landing feeds which point. Not for reading; point.historian_id says the same.",
+    (
+        _c("point_id", "id", "The point. Joins to point.point_id.", True),
+        _c("source_id", "text", "Its id in history_landing. Empty: it has none.", True),
+        _c("kind", "text", "number, bool, enum or string, as published.", True),
+        _c("mul", "number", "The number is multiplied by this ...", True),
+        _c("add", "number", "... and this is added: the source's unit to the point's.", True),
+        _c("from_ts", "time", "Nothing older than this is copied.", True),
+        _c("until_ts", "time", "Nothing at or after this is copied: its first own sample.", True),
+    ),
+    order=("point_id",),
+)
+BY_ALL = BY_NAME | {t.name: t for t in (*APPEND_TABLES, HISTORY_LANDING, HISTORY_MAP)}
