@@ -54,6 +54,12 @@ def call(method: str, path: str, body: dict | None = None) -> dict:
         data=json.dumps(body).encode() if body is not None else None,
         headers={
             "Authorization": "Bearer " + os.environ["PLENUM_SYNC_TOKEN"],
+            # the project this sender runs in, for a source that is for one
+            **(
+                {"X-Plenum-Sync-Scope": os.environ["PLENUM_SYNC_SCOPE"]}
+                if os.environ.get("PLENUM_SYNC_SCOPE")
+                else {}
+            ),
             "Content-Type": "application/json",
         },
     )

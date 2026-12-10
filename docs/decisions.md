@@ -3962,3 +3962,22 @@ got there.
   - **It can trust one named certificate authority** (`plenumCertFile`),
     since a Plenum behind `tls internal` is common and a JVM does not
     trust it.
+
+- **2026-12-10, 0.30.2: what is set about a sync source is set in Plenum.**
+  The first real source had its project and the sending of its point list
+  decided by a file and a function on the source's side.
+  - **A source is for one project, checked by Plenum.** The sender says
+    which project it runs in; Plenum, not the sender, refuses another. A
+    check only in the sender would trust each sender to be written right.
+    The field is `scope` in code and **Project** on the screen: Plenum
+    does not know what the source system calls its divisions.
+  - **Learn is an ask, not a call.** Plenum never reaches into a source
+    (that is what makes it a sync source), so Learn leaves a mark the
+    sender is told of at its next call. The alternative, Plenum calling
+    the source's own API to browse it, was considered and set aside: it
+    needs a login to the source and a path into it, and a second protocol
+    beside the sender.
+  - **The whole point list is still held in Plenum.** It is names, not
+    data, and binding needs rows to bind. A list of some tens of thousands
+    of points is small; a much larger one is narrowed by the sender's own
+    filter.

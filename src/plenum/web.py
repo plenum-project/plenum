@@ -170,6 +170,11 @@ class SyncSourceIn(BaseModel):
     commit: bool = False
 
 
+class SyncSourceSetIn(BaseModel):
+    scope: str | None = None
+    commit: bool = False
+
+
 class ConnectionIn(BaseModel):
     node: str
     kind: str = "bacnet"
@@ -521,6 +526,7 @@ def _me(who) -> dict:
 
 # What a sync source's sender calls, with its own token (0.30.0, ops/sync.py).
 SYNC_ROUTES = ("/api/sync/wanted", "/api/sync/points", "/api/sync/samples")
+SYNC_SCOPE_HEADER = "X-Plenum-Sync-Scope"
 SYNC_BODY_MAX = 8 * 1024 * 1024  # one call of points or samples
 
 
@@ -2298,6 +2304,22 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             ).to_dict()
         )
 
+    @app.post("/api/sync-sources/{code}")
+    def sync_sources_set(code: str, body: SyncSourceSetIn, request: Request):
+        """The one project at the source this sync source is for."""
+        return run(
+            lambda c: sync_ops.set_sync_source(
+                c, code, body.scope, by=_who(request), commit=body.commit
+            ).to_dict()
+        )
+
+    @app.post("/api/sync-sources/{code}/learn")
+    def sync_sources_learn(code: str, body: CommitIn, request: Request):
+        """Ask the source for its point list; its sender sends it at its next call."""
+        return run(
+            lambda c: sync_ops.ask_points(c, code, by=_who(request), commit=body.commit).to_dict()
+        )
+
     @app.post("/api/sync-sources/{code}/token")
     def sync_sources_token(code: str, body: CommitIn, request: Request):
         return run(
@@ -2314,35 +2336,41 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
         if len(raw) > SYNC_BODY_MAX:
             raise HTTPException(status_code=413, detail="too large: send it in parts")
         token, peer = _node_token(request), _actor(request)
+        # the project the sender says it runs in, for a source that is for one
+        scope = request.headers.get(SYNC_SCOPE_HEADER)
 
         def go(body):
             with db() as conn:
-                return call(conn, token, body, peer)
+                return call(conn, token, body, peer, scope)
 
         try:
             return await run_in_threadpool(go, json.loads(raw or b"{}"))
         except credential_ops.Denied as exc:
             raise HTTPException(status_code=403, detail="not allowed") from exc
+        except sync_ops.WrongScope as exc:  # its token is good: it may know why
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:  # a body that is not JSON, or not the shape
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/sync/wanted")
     async def sync_wanted(request: Request):
         """Which of its points are bound, and how far each has been received."""
-        return await _from_sender(request, lambda c, t, _b, p: sync_ops.wanted(c, t, peer=p))
+        return await _from_sender(
+            request, lambda c, t, _b, p, s: sync_ops.wanted(c, t, peer=p, scope=s)
+        )
 
     @app.post("/api/sync/points")
     async def sync_points(request: Request):
         """The sender's point list, or a part of it."""
         return await _from_sender(
-            request, lambda c, t, b, p: sync_ops.receive_points(c, t, b, peer=p)
+            request, lambda c, t, b, p, s: sync_ops.receive_points(c, t, b, peer=p, scope=s)
         )
 
     @app.post("/api/sync/samples")
     async def sync_samples(request: Request):
         """Samples of bound points, with the source's own times."""
         return await _from_sender(
-            request, lambda c, t, b, p: sync_ops.receive_samples(c, t, b, peer=p)
+            request, lambda c, t, b, p, s: sync_ops.receive_samples(c, t, b, peer=p, scope=s)
         )
 
     # --- Diagnostics (0.24.0, docs/diagnostics.md) --------------------------------

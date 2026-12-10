@@ -153,6 +153,7 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState<SyncSourceWrite | null>(null);
   const [pointsOf, setPointsOf] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ code: string; scope: string } | null>(null);
 
   const load = useCallback(() => {
     syncApi
@@ -160,11 +161,29 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
       .then((r) => setList(r.sources))
       .catch((e) => setErr((e as Error).message));
   }, []);
+  // while a learn is waiting for the sender, look more often
+  const waiting = (list ?? []).some((s) => s.points_asked_at);
   useEffect(() => {
     load();
-    const t = window.setInterval(load, 30000);
+    const t = window.setInterval(load, waiting ? 5000 : 30000);
     return () => window.clearInterval(t);
-  }, [load]);
+  }, [load, waiting]);
+
+  // a change that makes no token: the project a source is for, or a learn
+  async function change(what: () => Promise<SyncSourceWrite>) {
+    setErr(null);
+    setBusy(true);
+    try {
+      const r = await what();
+      if (r.problems.length) return setErr(r.problems.join("; "));
+      setEditing(null);
+      load();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function run(what: () => Promise<SyncSourceWrite>) {
     setErr(null);
@@ -205,14 +224,17 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
           <thead>
             <tr>
               <th>source</th>
-              <th>status</th>
-              <th data-tip="when its sender last called Plenum, and what the sender says it is">last heard</th>
-              <th data-tip="the points it lists, at how many sites, and how many of them a person has bound">points</th>
+              <th data-tip="the one project at the source system this is for. A sender that runs in any other project there is refused">
+                project
+              </th>
+              <th data-tip="whether its sender is calling Plenum, and when it last did">status</th>
+              <th data-tip="the points it lists, at how many sites, and how many of them a person has bound. Learned: when it last sent its whole point list. Learn asks for it again: do that when the source has new points">
+                points
+              </th>
               <th data-tip="samples taken since it was added. Not taken: samples of points nobody bound, older than Plenum keeps, or ahead of Plenum's clock">
                 samples
               </th>
-              <th>token</th>
-              {admin ? <th /> : null}
+              <th data-tip="the first characters of its token, never the token">token</th>
             </tr>
           </thead>
           <tbody>
@@ -220,6 +242,45 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
               <tr key={s.code} className={pointsOf === s.code ? "sel" : ""}>
                 <td>
                   {s.label} <span className="muted mono">{s.code}</span>
+                </td>
+                <td>
+                  {editing?.code === s.code ? (
+                    <form
+                      className="row"
+                      style={{ gap: 4 }}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void change(() => syncApi.set(s.code, editing.scope.trim(), true));
+                      }}
+                    >
+                      <input
+                        autoFocus
+                        placeholder="its name there, exactly"
+                        value={editing.scope}
+                        onChange={(e) => setEditing({ code: s.code, scope: e.target.value })}
+                        style={{ width: 150 }}
+                      />
+                      <button className="small primary" type="submit" disabled={busy}>
+                        Save
+                      </button>
+                      <button className="small" type="button" onClick={() => setEditing(null)}>
+                        ×
+                      </button>
+                    </form>
+                  ) : (
+                    <>
+                      {s.scope ? <span className="mono">{s.scope}</span> : <span className="muted">any</span>}{" "}
+                      {admin ? (
+                        <button
+                          className="small"
+                          data-tip="say which one project at the source this is for; leave it empty for any"
+                          onClick={() => setEditing({ code: s.code, scope: s.scope ?? "" })}
+                        >
+                          Set…
+                        </button>
+                      ) : null}
+                    </>
+                  )}
                 </td>
                 <td>
                   <span
@@ -233,15 +294,48 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
                     }
                   >
                     {PILL[s.status][1]}
-                  </span>
+                  </span>{" "}
+                  {s.seen_at ? (
+                    <span className="muted small" data-tip={s.sender ? `last heard; its sender says it is: ${s.sender}` : "last heard"}>
+                      {ago(s.seen_at)}
+                    </span>
+                  ) : null}
                 </td>
-                <td data-tip={s.sender ? `its sender says it is: ${s.sender}` : undefined}>{ago(s.seen_at)}</td>
                 <td>
                   {n(s.bound_points)} bound of {n(s.points)}
                   <span className="muted"> · {n(s.groups)} {s.groups === 1 ? "site" : "sites"}</span>{" "}
                   <button className="small" data-tip="its points that are in the model" onClick={() => setPointsOf(pointsOf === s.code ? null : s.code)}>
                     Points
                   </button>
+                  <div className="small" style={{ marginTop: 2 }}>
+                  {s.points_asked_at ? (
+                    <span className="pill status" data-tip="the sender is told at its next call, and sends the list then">
+                      asked, waiting for the sender
+                    </span>
+                  ) : (
+                    <>
+                      <span className="muted">learned </span>
+                      {s.points_at ? (
+                        <span data-tip={`${ago(s.points_at)}`}>
+                          {new Date(s.points_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
+                          {s.listed != null ? <span className="muted"> · {n(s.listed)} points</span> : null}
+                        </span>
+                      ) : (
+                        <span className="muted">never</span>
+                      )}{" "}
+                      {admin ? (
+                        <button
+                          className="small"
+                          disabled={busy}
+                          data-tip="ask the source for its point list again. Its sender sends it at its next call"
+                          onClick={() => void change(() => syncApi.learn(s.code, true))}
+                        >
+                          Learn
+                        </button>
+                      ) : null}
+                    </>
+                  )}
+                  </div>
                 </td>
                 <td>
                   {n(s.samples)} taken
@@ -252,9 +346,9 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
                     </span>
                   ) : null}
                 </td>
-                <td className="mono muted">{s.token ? s.token.slice(0, 8) + "…" : "none"}</td>
-                {admin ? (
-                  <td>
+                <td>
+                  <span className="mono muted">{s.token ? s.token.slice(0, 8) + "…" : "none"}</span>{" "}
+                  {admin ? (
                     <button
                       className="small"
                       disabled={busy}
@@ -264,10 +358,10 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
                           void run(() => syncApi.renew(s.code, true));
                       }}
                     >
-                      New token…
+                      New…
                     </button>
-                  </td>
-                ) : null}
+                  ) : null}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -297,7 +391,8 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
         </form>
       ) : null}
       <p className="muted small" style={{ marginTop: 10 }}>
-        The sender sends the source's point list. On Data integration the source opens as a tree of its sites, equipment
+        The sender sends the source's point list when it first connects, about once a day after that, and when you click
+        Learn. On Data integration the source opens as a tree of its sites, equipment
         and points: bind the points you want there. From then on the sender sends each bound point's new samples.
       </p>
       {made && made.token ? <Token made={made} onClose={() => setMade(null)} /> : null}

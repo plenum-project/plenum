@@ -88,6 +88,11 @@ class SyncSource:
     # never (it has not called) | ok | quiet (nothing heard for three of its intervals)
     status: str = "never"
     interval_s: int | None = None  # how often it is asked to send
+    # the one project (database, tenant) at the source this is for; None: any
+    scope: str | None = None
+    # a person asked for the point list (Learn) and no whole list has ended since
+    points_asked_at: dt.datetime | None = None
+    listed: int | None = None  # how many points its last whole list had
 
 
 @dataclass
@@ -100,6 +105,7 @@ class SyncSourceWrite(Result):
     action: str = "add-sync-source"
     code: str = ""
     label: str = ""
+    scope: str | None = None
     # the token, once, when the source was added or the token renewed for real
     token: str = ""
     prefix: str = ""
@@ -233,6 +239,73 @@ def renew_sync_token(
     return out
 
 
+MAX_SCOPE = 200
+
+
+def set_sync_source(
+    conn: psycopg.Connection,
+    source: str,
+    scope: str | None,
+    by: str | None = None,
+    commit: bool = False,
+) -> SyncSourceWrite:
+    """Say which one project (database, tenant) at the source system this
+    sync source is for; empty or None for any. A system may hold several,
+    and one sender installed there can run in each: with this set, Plenum
+    takes a point list and samples only from a sender that says it runs in
+    this one, and refuses the rest. The name is compared exactly."""
+    out = SyncSourceWrite(action="set-sync-source")
+    scope = (scope or "").strip() or None
+    out.scope = scope
+    if scope and len(scope) > MAX_SCOPE:
+        out.problems.append(f"a project name is at most {MAX_SCOPE} characters")
+    with conn.cursor() as cur:
+        try:
+            nid, out.code, out.label = _source_row(cur, source)
+        except LookupError as exc:
+            out.problems.append(str(exc))
+        if out.problems or not commit:
+            conn.rollback()
+            return out
+        cur.execute(
+            "insert into sync_setting (node_id, scope) values (%s, %s) "
+            "on conflict (node_id) do update set scope = excluded.scope",
+            (nid, scope),
+        )
+    conn.commit()
+    out.committed = True
+    return out
+
+
+def ask_points(
+    conn: psycopg.Connection, source: str, by: str | None = None, commit: bool = False
+) -> SyncSourceWrite:
+    """Learn: ask a sync source for its point list. Plenum does not reach
+    into the source, so the ask waits for the sender's next call (`wanted`
+    says `send_points`); the list then arrives as it always does. The
+    source's `points_asked_at` stays set until a whole list has ended."""
+    out = SyncSourceWrite(action="learn-sync-source")
+    with conn.cursor() as cur:
+        try:
+            nid, out.code, out.label = _source_row(cur, source)
+        except LookupError as exc:
+            out.problems.append(str(exc))
+            conn.rollback()
+            return out
+        if not commit:
+            conn.rollback()
+            return out
+        cur.execute(
+            "insert into sync_setting (node_id, points_asked_at, points_asked_by) "
+            "values (%s, now(), %s) on conflict (node_id) do update set "
+            "points_asked_at = now(), points_asked_by = excluded.points_asked_by",
+            (nid, by),
+        )
+    conn.commit()
+    out.committed = True
+    return out
+
+
 QUIET_AFTER_INTERVALS = 3  # a source this many of its intervals quiet is not sending
 
 
@@ -259,17 +332,24 @@ def sync_sources(conn: psycopg.Connection) -> SyncSourcesResult:
                    (select min(t.interval_s) from connection c
                       join tuning_profile t on t.id = c.tuning_id
                      where c.node_id = n.id and c.enabled),
+                   g.scope,
+                   case when g.points_asked_at is not null
+                         and (k.points_at is null or k.points_at < g.points_asked_at)
+                        then g.points_asked_at end,
+                   k.points,
                    now()
             from acquisition_node n
             left join sync_contact k on k.node_id = n.id
+            left join sync_setting g on g.node_id = n.id
             where n.kind = %s
             order by n.code
             """,
             (KIND,),
         )
-        for *row, interval_s, now in cur.fetchall():
+        for *row, interval_s, scope, asked, listed, now in cur.fetchall():
             s = SyncSource(*row)
             s.interval_s = interval_s or _default_interval(cur)
+            s.scope, s.points_asked_at, s.listed = scope, asked, listed
             if s.seen_at is not None:
                 quiet = (now - s.seen_at).total_seconds() > QUIET_AFTER_INTERVALS * s.interval_s
                 s.status = "quiet" if quiet else "ok"
@@ -444,6 +524,35 @@ def _sender(cur: psycopg.Cursor, token: str) -> tuple[str, str]:
     return nid, code
 
 
+class WrongScope(Exception):
+    """The sender runs in another project than the one its sync source is for."""
+
+
+def _check_scope(conn: psycopg.Connection, cur: psycopg.Cursor, nid: str, scope: Any) -> None:
+    """Refuse a sender that is not in the project its source is for. A
+    source with no project set takes any. What was refused is counted on
+    the source, so a person sees it."""
+    cur.execute("select scope from sync_setting where node_id = %s", (nid,))
+    row = cur.fetchone()
+    want = row[0] if row else None
+    if not want:
+        return
+    said = scope.strip() if isinstance(scope, str) else ""
+    if said == want:
+        return
+    why = f"this sync source is for the project {want!r}; the sender " + (
+        f"runs in {said[:MAX_SCOPE]!r}" if said else "did not say which project it runs in"
+    )
+    conn.rollback()
+    cur.execute(
+        "insert into sync_contact (node_id, last_refusal) values (%s, %s) "
+        "on conflict (node_id) do update set seen_at = now(), last_refusal = excluded.last_refusal",
+        (nid, why),
+    )
+    conn.commit()
+    raise WrongScope(why)
+
+
 def _seen(cur: psycopg.Cursor, nid: str, sender: Any) -> None:
     name = str(sender)[:200] if isinstance(sender, str) and sender.strip() else None
     cur.execute(
@@ -537,7 +646,11 @@ _UPSERT = """
 
 
 def receive_points(
-    conn: psycopg.Connection, token: str, body: Any, peer: str | None = None
+    conn: psycopg.Connection,
+    token: str,
+    body: Any,
+    peer: str | None = None,
+    scope: str | None = None,
 ) -> dict[str, Any]:
     """A sender's point list, or a part of it.
 
@@ -573,6 +686,7 @@ def receive_points(
         except Denied:
             _refused(conn, peer, "points")
             raise
+        _check_scope(conn, cur, nid, scope)
         _seen(cur, nid, body.get("sender"))
         cur.execute("select label from acquisition_node where id = %s", (nid,))
         node_label = cur.fetchone()[0]
@@ -678,7 +792,9 @@ def _keep_from(cur: psycopg.Cursor) -> dt.datetime:
     return cur.fetchone()[0]
 
 
-def wanted(conn: psycopg.Connection, token: str, peer: str | None = None) -> dict[str, Any]:
+def wanted(
+    conn: psycopg.Connection, token: str, peer: str | None = None, scope: str | None = None
+) -> dict[str, Any]:
     """What a sender should send now: the points of its that a person bound,
     and how far each has been received (`received_through`, null when
     nothing has). It sends each point's samples that are newer, oldest
@@ -693,7 +809,16 @@ def wanted(conn: psycopg.Connection, token: str, peer: str | None = None) -> dic
         except Denied:
             _refused(conn, peer, "wanted")
             raise
+        _check_scope(conn, cur, nid, scope)
         _seen(cur, nid, None)
+        cur.execute(
+            "select g.scope, g.points_asked_at is not null and "
+            "(k.points_at is null or k.points_at < g.points_asked_at) "
+            "from sync_setting g left join sync_contact k on k.node_id = g.node_id "
+            "where g.node_id = %s",
+            (nid,),
+        )
+        set_scope, send_points = cur.fetchone() or (None, False)
         cur.execute(
             """
             select coalesce(c.driver_config ->> 'sync_group', ''), cp.external_id, p.kind,
@@ -727,6 +852,10 @@ def wanted(conn: psycopg.Connection, token: str, peer: str | None = None) -> dic
         "interval_s": interval_s,
         "keep_from": _iso(keep_from),
         "max_samples": MAX_SAMPLES,
+        # the project this source is for (null: any), and whether a person
+        # has asked for the point list since the last whole one
+        "scope": set_scope,
+        "send_points": bool(send_points),
         "points": points,
     }
 
@@ -768,7 +897,11 @@ def _value(value: Any) -> str | None:
 
 
 def receive_samples(
-    conn: psycopg.Connection, token: str, body: Any, peer: str | None = None
+    conn: psycopg.Connection,
+    token: str,
+    body: Any,
+    peer: str | None = None,
+    scope: str | None = None,
 ) -> dict[str, Any]:
     """Samples of a sender's bound points, with the source's own times.
 
@@ -798,6 +931,7 @@ def receive_samples(
         except Denied:
             _refused(conn, peer, "samples")
             raise
+        _check_scope(conn, cur, nid, scope)
         _seen(cur, nid, body.get("sender"))
         cur.execute(
             """

@@ -2791,6 +2791,44 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=WRITE,
         description=(
+            "Say which one project (database, tenant) at the source system a sync source is "
+            "for (`source`: its code; `scope`: the project's name there, exactly; empty for "
+            "any). A system may hold several projects and its sender can run in each: with "
+            "this set, Plenum takes a point list and samples only from a sender that says it "
+            "runs in this one. sync_sources shows it as `scope`, and what was refused as "
+            "last_refusal. An admin's. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_sync_source(
+        source: str, scope: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        from plenum.ops import sync
+
+        with db() as conn:
+            return sync.set_sync_source(conn, source, scope, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Learn: ask a sync source for its point list (`source`: its code). Plenum does not "
+            "reach into the source: the sender is told at its next call and sends the list, "
+            "usually within minutes. sync_sources then shows points_asked_at (set while the "
+            "ask waits), points_at (when the last whole list ended) and listed (how many "
+            "points it had). Use it when the source has new points. An admin's. Dry run "
+            "unless commit=true."
+        ),
+    )
+    @guard
+    def learn_sync_source(source: str, commit: bool = False) -> dict[str, Any]:
+        from plenum.ops import sync
+
+        with db() as conn:
+            return sync.ask_points(conn, source, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
             "A new token for a sync source (`source`: its code). Its earlier token stops "
             "working at once, so the sender sends nothing until it is given the new one: use "
             "this when a token was lost or seen by someone who should not have it. Committed, "

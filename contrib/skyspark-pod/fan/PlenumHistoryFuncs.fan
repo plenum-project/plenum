@@ -35,7 +35,10 @@ const class PlenumHistoryFuncs
       pts  := (want["points"] as List)?.size ?: 0
       source := want["source"]
       every  := want["interval_s"]
-      out.add("Plenum: ok, source '$source', $pts points bound, every $every s")
+      scope  := want["scope"] as Str
+      here   := PlenumHttp.project
+      forPart := scope == null ? "any project (this one is '$here')" : "project '$scope'"
+      out.add("Plenum: ok, source '$source' for $forPart, $pts points bound, every $every s")
     }
     catch (Err e) { out.add("Plenum: ${e.msg}") }
     out.add("; ")
@@ -84,19 +87,43 @@ const class PlenumHistoryFuncs
     cfg := PlenumConfig.load
     nowMs := DateTime.nowUtc.toJava
     if (!now && nowMs < nextRunMs.val)
-      return "not due: next run in ${(nextRunMs.val - nowMs) / 1000} s (plenumHistorySync(true) runs now)"
+    {
+      // Not time to send samples, but a person may have asked Plenum for
+      // the point list (Learn): one light call finds out.
+      left := (nextRunMs.val - nowMs) / 1000
+      notDue := "not due: next run in $left s (plenumHistorySync(true) runs now)"
+      asked := false
+      try { asked = PlenumHttp.plenum(cfg, "/api/sync/wanted")["send_points"] == true }
+      catch (Err e) { return notDue + "; Plenum: ${e.msg}" }
+      if (!asked) return notDue
+      if (!running.compareAndSet(false, true)) return "a run is still going"
+      try
+      {
+        res := PlenumPoints.send(cx, cfg)
+        pointsAtMs.val = nowMs
+        return "pointList (asked for in Plenum): " + res + "; " + notDue
+      }
+      finally { running.val = false }
+    }
     if (!running.compareAndSet(false, true))
       return "a run is still going"
     try
     {
       pointsPart := ""
+      sentList := false
       if (nowMs - pointsAtMs.val >= cfg.pointsEveryHours * 3_600_000)
       {
         pointsPart = "pointList: " + PlenumPoints.send(cx, cfg) + "; "
         pointsAtMs.val = nowMs
+        sentList = true
       }
       sync := PlenumSync(cx, cfg)
       res  := sync.doRun
+      if (sync.pointsAsked && !sentList)
+      {
+        pointsPart = "pointList (asked for in Plenum): " + PlenumPoints.send(cx, cfg) + "; "
+        pointsAtMs.val = nowMs
+      }
       // A little early, so a task on the same interval does not skip a turn.
       nextRunMs.val = nowMs + sync.intervalS * 1000 - 30_000
       return pointsPart + res
