@@ -3981,3 +3981,15 @@ got there.
     data, and binding needs rows to bind. A list of some tens of thousands
     of points is small; a much larger one is narrowed by the sender's own
     filter.
+
+- **2026-12-10, 0.30.3: a meter is something a point is bound to on Bind.**
+  Meters were kept off Bind because they are made and wired on Utilities
+  (0.11.0). That left no screen where a point could be put on a meter,
+  which the first sync source showed at once: utility interval data
+  belongs on meters. The owner asked for the left side to be chosen by
+  kind, as the Virtual points picker is.
+  - **Meters are listed, not made, on Bind.** Bind changes no model;
+    Utilities stays the one place a meter is added or linked.
+  - **One list with a kind choice, not a tab for each kind.** The find box
+    and the counts work across kinds, and a point is still dragged the
+    same way whatever it lands on.

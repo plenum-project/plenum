@@ -12,6 +12,7 @@ import {
   type ClassOption,
   type EditResult,
   type MechPoint,
+  type Meter,
   type MechRef,
   type MechanicalResult,
   type Node,
@@ -30,7 +31,8 @@ import { ClassIcon } from "../icons";
 // points are joined to the model, so that Mechanical is only for building
 // the model. Two tabs:
 //
-//   Bind    the model on the left (equipment, loops and systems, spaces),
+//   Bind    the model on the left (equipment, meters, loops and systems,
+//           spaces; one kind or all of them, 0.30.3),
 //           the devices on the right. Points are dragged from a device onto
 //           what they belong to and named from Brick as they land.
 //   Points  every point of the building in one table, to find the ones with
@@ -47,7 +49,17 @@ const TABS: Record<Tab, [string, string]> = {
   points: ["Points", "every point of the building in one table"],
   virtual: ["Virtual points", "points Plenum works out from other points by a formula"],
 };
-type Target = { id: string; name: string; kind: "equipment" | "location" | "collection"; curie: string; label: string; depth: number };
+type Target = { id: string; name: string; kind: "equipment" | "meter" | "location" | "collection"; curie: string; label: string; depth: number };
+
+// the kinds a point can be put on, as Virtual points names them (0.30.3)
+const TARGET_KINDS: [Target["kind"], string][] = [
+  ["equipment", "Equipment"],
+  ["meter", "Meters"],
+  ["collection", "Loops and systems"],
+  ["location", "Spaces"],
+];
+// a point of a meter as the Points list of what is selected shows it
+type OwnedPoint = Pick<MechPoint, "id" | "name" | "source_name" | "connection" | "unit">;
 
 // a building's spaces as one indented list
 function flatten(nodes: Node[], depth = 0, out: Target[] = []): Target[] {
@@ -121,8 +133,10 @@ export default function DataIntegration() {
   });
   const [data, setData] = useState<MechanicalResult | null>(null);
   const [spaces, setSpaces] = useState<Target[]>([]);
+  const [meters, setMeters] = useState<Meter[]>([]);
+  const [only, setOnly] = useState<Target["kind"] | null>(null); // the one kind listed on Bind; null is all
   const [list, setList] = useState<PointsResult | null>(null);
-  const [target, setTarget] = useState<string | null>(null); // the equipment, loop or space selected on Bind
+  const [target, setTarget] = useState<string | null>(null); // the equipment, meter, loop or space selected on Bind
   const [pt, setPt] = useState<string | null>(() => params.get("point")); // the point whose panel is open
   const [naming, setNaming] = useState<null | { target: { id: string; name: string }; ids: string[] }>(null);
   const [find, setFind] = useState("");
@@ -142,6 +156,12 @@ export default function DataIntegration() {
       const [m, p] = await Promise.all([api.mechanical(scope || null), api.points(scope || null)]);
       setData(m);
       setList(p);
+      // meters are Utilities', not among Mechanical's equipment: read apart, and
+      // the page still works when they cannot be read
+      api
+        .utilities(scope || null)
+        .then((u) => setMeters(u.meters))
+        .catch(() => setMeters([]));
     } catch (e) {
       // a remembered building that is gone: fall back to everything
       if (scope) {
@@ -188,10 +208,18 @@ export default function DataIntegration() {
   }, [pt]);
 
   const pointsOf = useMemo(() => {
-    const m = new Map<string, MechPoint[]>();
-    for (const p of data?.points ?? []) m.set(p.owner, [...(m.get(p.owner) ?? []), p]);
+    const m = new Map<string, OwnedPoint[]>();
+    const seen = new Set<string>();
+    for (const p of data?.points ?? []) {
+      seen.add(p.id);
+      m.set(p.owner, [...(m.get(p.owner) ?? []), p]);
+    }
+    // a meter's points are not in Mechanical's list: they come from the table
+    for (const p of list?.points ?? [])
+      if (p.owner_kind === "meter" && !seen.has(p.id))
+        m.set(p.owner_id, [...(m.get(p.owner_id) ?? []), { id: p.id, name: p.name, source_name: p.device_name, connection: p.device, unit: p.unit }]);
     return m;
-  }, [data]);
+  }, [data, list]);
   const byId = useMemo(() => new Map((data?.equipment ?? []).map((e) => [e.id, e])), [data]);
   const zoneRooms = useMemo(() => new Map((data?.zones ?? []).map((z) => [z.id, z.rooms])), [data]);
   const rowById = useMemo(() => new Map((list?.points ?? []).map((p) => [p.id, p])), [list]);
@@ -203,13 +231,16 @@ export default function DataIntegration() {
     const byName = (a: Target, b: Target) => a.name.localeCompare(b.name, undefined, { numeric: true });
     const equipment: Target[] = (data?.equipment ?? []).map((e) => ({ id: e.id, name: e.name, kind: "equipment" as const, curie: e.curie, label: e.label, depth: 0 }));
     const loops: Target[] = (data?.collections ?? []).map((c) => ({ id: c.id, name: c.name, kind: "collection" as const, curie: c.curie, label: c.label, depth: 0 }));
-    return [
-      { title: "Equipment", rows: equipment.filter(has).sort(byName) },
-      { title: "Loops and systems", rows: loops.filter(has).sort(byName) },
+    const metered: Target[] = meters.map((m) => ({ id: m.id, name: m.name, kind: "meter" as const, curie: m.curie, label: m.utility_label || m.label, depth: 0 }));
+    const rows: Record<Target["kind"], Target[]> = {
+      equipment: equipment.filter(has).sort(byName),
+      meter: metered.filter(has).sort(byName),
+      collection: loops.filter(has).sort(byName),
       // a search flattens the spaces: an indent under a row that is not shown says nothing
-      { title: "Spaces", rows: f ? spaces.filter(has).map((s) => ({ ...s, depth: 0 })) : spaces },
-    ];
-  }, [data, spaces, find]);
+      location: f ? spaces.filter(has).map((s) => ({ ...s, depth: 0 })) : spaces,
+    };
+    return TARGET_KINDS.map(([kind, title]) => ({ kind, title, rows: rows[kind] }));
+  }, [data, spaces, meters, find]);
   const targets = useMemo(() => new Map(groups.flatMap((g) => g.rows).map((t) => [t.id, t])), [groups]);
   // what a virtual point can belong to: the same, whatever the find box says
   const owners = useMemo(() => {
@@ -336,12 +367,22 @@ export default function DataIntegration() {
           <input
             type="search"
             value={find}
-            placeholder="Find equipment, a loop or a space"
+            placeholder="Find equipment, a meter, a loop or a space"
             aria-label="find what to bind to"
             onChange={(e) => setFind(e.target.value)}
           />
-          <div className="conn-list bind-targets">
+          <div className="find-kinds bind-kinds" role="group" aria-label="narrow by kind">
+            <button type="button" className={"chip" + (only ? "" : " on")} data-tip="everything a point can be put on" onClick={() => setOnly(null)}>
+              All <span className="muted">{groups.reduce((n, g) => n + g.rows.length, 0)}</span>
+            </button>
             {groups.map((g) => (
+              <button type="button" key={g.kind} className={"chip" + (only === g.kind ? " on" : "")} onClick={() => setOnly(only === g.kind ? null : g.kind)}>
+                {g.title} <span className="muted">{g.rows.length}</span>
+              </button>
+            ))}
+          </div>
+          <div className="conn-list bind-targets">
+            {groups.filter((g) => !only || g.kind === only).map((g) => (
               <div key={g.title}>
                 <div className="tnode root group-head">
                   {g.title} <span className="cls">{g.rows.length}</span>
@@ -374,7 +415,7 @@ export default function DataIntegration() {
           ) : (
             <div className="panel">
               <Empty>
-                Choose an equipment, a loop or a space on the left to see its points. To bind points, open a device on the right and drag its points onto what they
+                Choose an equipment, a meter, a loop or a space on the left to see its points. To bind points, open a device on the right and drag its points onto what they
                 belong to.
               </Empty>
             </div>

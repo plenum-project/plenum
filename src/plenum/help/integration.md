@@ -19,13 +19,14 @@ A controller is not an equipment. One controller often carries the points of sev
 3. A dialog lists each point with the name it has on the device. For each, type a few letters of what it is and choose from the list: "zone air temp" finds Zone Air Temperature Sensor. The list is Brick's point names.
 4. Click **Add point**.
 
-The left side lists what a point can go on, in three groups, with how many points each has. The find box above narrows all three.
+The left side lists what a point can go on, in four groups, with how many points each has. The find box above narrows all four. Under it, **All**, **Equipment**, **Meters**, **Loops and systems** and **Spaces** show one group or all of them, each with its count: click a group to see only it, click it again or **All** to see everything.
 
 - **Equipment**: the building's equipment, by name.
+- **Meters**: the building's meters. A meter's reading, its interval data from a utility or a sync source, goes on the meter. Meters are made and wired on Utilities.
 - **Loops and systems**: a point that is no single equipment's goes on its loop or system: the duct pressure two exhaust fans hold together, a chilled water loop's differential pressure and its setpoint.
 - **Spaces**: a point that measures a space itself goes on the space: building pressure, or a room sensor that belongs to no equipment. A point goes on one equipment, loop or space, never two.
 
-The model is not changed here. To add an equipment, a loop or a room, use Mechanical or Spatial.
+The model is not changed here. To add an equipment, a loop or a room, use Mechanical or Spatial; to add a meter, use Utilities.
 
 The point is named in full for what it is (Zone Air Temperature Sensor), not for what the controller calls it (ZN-T). The device's own name stays visible beside it.
 
@@ -180,7 +181,7 @@ Some points are not on a device Plenum can read. They are held by another system
 - **Points** on a source's row lists only its points that are in the model: the name each has there, what it is on, where the source keeps it, and the time of its newest sample. The rest of what the source lists is not shown there.
 - To bind, come here to Data integration. Under **Devices** the source is one entry. Click it and it opens as the source's own tree: its sites, then each site's equipment, then the points, each marked **Bound** or **Unbound**. The numbers beside a site or an equipment are bound of listed. Nothing below a level is read until you open it, so a source with a great many points opens at once.
 - The find box inside the source narrows the tree to the points and equipment that match, and **unbound** leaves out what is already in the model.
-- Drag a point onto what it belongs to, as with a device's point. Click points to pick several, then drag any of them. Drag an opened equipment to take all of its unbound points at once. Only a bound point takes samples.
+- Drag a point onto what it belongs to, as with a device's point. Utility data goes on its meter: click **Meters** above the left list to see only the meters. Click points to pick several, then drag any of them. Drag an opened equipment to take all of its unbound points at once. Only a bound point takes samples.
 - **Sites** lists the source's sites one row each, to switch a site off or give it a different pace. There is nothing to ping or learn. A site's points there are also only the bound ones.
 - **How often** is how often the source is asked to send what is new: every 15 minutes unless changed.
 - A synced point's samples carry the source's times. They can arrive hours late and still land at the right time. They have no alarm, fault or override flags.
