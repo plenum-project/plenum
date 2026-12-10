@@ -1,0 +1,27 @@
+# Settings of the plenumHistory pod.  Copy to <skyspark>/etc/plenumHistory.props.
+# Read on every run: a change needs no restart.
+
+# --- Plenum (the point list and new data) ---
+# Plenum's address, and the token Plenum showed when the sync source was added
+# (Data sources, Sync sources, Sources).
+plenumUri   = https://plenum.example.org
+plenumToken =
+
+# Which records are this project's points.  Any filter.
+pointFilter = point and his
+
+# --- The analytics store (past data only) ---
+# The ClickHouse that Plenum publishes to, its HTTP address, and a user that
+# may INSERT into (and SELECT from) the landing table.  Leave storeUri empty
+# when past data is not sent from this SkySpark.
+storeUri      =
+storeUser     = default
+storePass     =
+storeDatabase = plenum
+storeTable    = history_landing
+
+# Past data pacing: rows held before a write, pause after each write (ms),
+# and how many points are read at once.
+batchRows    = 100000
+flushPauseMs = 0
+parallelism  = 1

@@ -1,0 +1,10 @@
+**************************************************************************
+** title:      plenumHistory
+** author:     the Plenum authors
+** license:    Apache License, Version 2.0
+**************************************************************************
+
+Overview [#overview]
+********************
+Sends a SkySpark project's point list and history to Plenum.  See README.md
+beside the source, and Plenum's docs/skyspark.md.
