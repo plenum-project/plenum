@@ -84,6 +84,14 @@ operations and the agent's tools (`bind_point`, `bind_points`,
 names and behaviour, so an assistant or a script that binds points today
 is not broken.
 
+**Meters and kinds (0.30.3).** A meter is Utilities' and was left out of
+this list, so nothing on the screen could put a point on one. It is now a
+fourth group (the meters of the building, from `utilities`), and the list
+can be narrowed to one kind (All, Equipment, Meters, Loops and systems,
+Spaces), as the Virtual points picker does. Binding itself did not change:
+a meter is an equipment to `bind_points`, and a point on one is published
+with the meter as its owner.
+
 On Mechanical, a point under an equipment stays listed. Choosing it shows
 what it has, to read, with a link that opens the same point on Data
 integration, where it is changed. The Devices view on Mechanical's right

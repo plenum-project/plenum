@@ -5,6 +5,24 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.30.3
+
+### Meters on Bind, and one kind at a time
+
+On Data integration, Bind, the left side listed equipment, loops and
+systems, and spaces. Meters were not there, so a point could not be put on
+a meter from the screen: utility interval data from a sync source, or a
+meter's own points on a device, had nowhere to be dropped.
+
+- **Meters** are now listed on Bind's left side, every meter of the
+  building, with how many points each has. Select one to see its points;
+  drag points onto it as onto an equipment.
+- **All, Equipment, Meters, Loops and systems, Spaces** above the list,
+  each with its count, show one kind or all of them: the same choice the
+  Virtual points picker gives. The find box narrows whatever is shown and
+  now finds meters too.
+- Web only. No migration, nothing for a node or a sender.
+
 ## 0.30.2
 
 ### A sync source is for one project, and you ask for its point list from Plenum

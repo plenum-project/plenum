@@ -3656,3 +3656,9 @@ button.primary:disabled {
   flex: none;
   margin-left: auto;
 }
+
+/* Bind: the kinds of what a point can be put on, above the list (0.30.3) */
+.bind-kinds {
+  padding: 6px 0;
+  flex: none;
+}
