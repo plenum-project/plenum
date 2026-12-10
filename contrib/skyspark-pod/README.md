@@ -1,0 +1,162 @@
+# plenumHistory: a SkySpark pod that sends points and history to Plenum
+
+A sender for a Plenum **sync source** (docs/data-integration.md, Sync
+sources), written for SkySpark. It runs inside SkySpark, reads the project's
+records and history in place, and does three things:
+
+| What | Where it goes | Function |
+|---|---|---|
+| The project's **point list** | Plenum (`/api/sync/points`) | `plenumHistoryPoints()` |
+| **New data** of the points a person bound in Plenum | Plenum (`/api/sync/samples`) | `plenumHistorySync()` |
+| **Past data**, years of it | The landing table in the analytics store | `plenumHistoryPast(points, start, end)` |
+
+It keeps no state. Plenum holds how far each point has been received, so
+the pod can be stopped, moved or reinstalled without losing or repeating a
+sample.
+
+It is optional and not part of Plenum's core: nothing in Plenum knows about
+SkySpark. It is here because many sites that adopt Plenum already hold
+their history in one.
+
+## What you need
+
+- SkySpark 3.1 (built and tested against 3.1.12).
+- The built `plenumHistory.pod`, attached to Plenum's GitHub release. You
+  do not compile it.
+- For the point list and new data: Plenum 0.30.0 or later, reachable from
+  the SkySpark server over HTTP(S), and a sync source's token.
+- For past data only: the analytics store (ClickHouse) Plenum publishes to,
+  reachable from the SkySpark server on its HTTP port, and a user that may
+  `INSERT` into and `SELECT` from `history_landing`.
+
+## Install
+
+1. In Plenum, add a sync source (Data sources, Sync sources, Sources, or
+   `plenum sync add`). Copy the token; it is shown once.
+2. Copy `plenumHistory.pod` to `<skyspark>/lib/fan/`.
+3. Copy `plenumHistory.props` to `<skyspark>/etc/` and fill in `plenumUri`
+   and `plenumToken` (and the `store…` lines if past data will be sent).
+   The file holds a token and perhaps a password: keep it readable by the
+   SkySpark service's user only.
+4. Restart the SkySpark service. A new pod is not picked up without one.
+5. In the project, enable the library: Settings, Exts (or
+   `libAdd("plenumHistory")`).
+6. In the project's Axon shell, as an admin:
+
+   ```
+   plenumHistoryPing()
+   ```
+
+   It says whether Plenum takes the token and, when set, whether the store
+   answers. It sends nothing.
+
+## Use
+
+**Send the point list.**
+
+```
+plenumHistoryPoints()
+```
+
+Every record matching `pointFilter` (`point and his` unless changed) is
+sent: its id, name, kind, unit, the name of its equip, and its site's name
+as its group. In Plenum the points now show on Data sources under Sync
+sources, one row a site. Bind the ones that are wanted on Data integration,
+as a device's learned points are bound.
+
+**Send new data on a schedule.** Make a task that runs
+
+```
+plenumHistorySync()
+```
+
+every five minutes or so. Plenum sets the real pace (the group's "How
+often", 15 minutes unless changed): a run that comes early answers "not
+due" and does nothing. Each run asks Plenum which points are bound and how
+far each has been received, reads each one's history from there, and sends
+it. `plenumHistorySync(true)` runs now whatever the pace. The point list is
+sent again once a day, so new and renamed points reach Plenum.
+
+Plenum takes samples here only as far back as it keeps them in Postgres
+(seven days unless changed). Anything older is past data.
+
+**Send past data.**
+
+```
+plenumHistoryPast(null, 2024-01-01, 2025-01-01)          // every point
+plenumHistoryPast(@siteId, 2024-01-01, 2025-01-01)       // one site
+plenumHistoryPast("elec and meter", 2020-01-01, 2026-01-01)  // a filter
+```
+
+The dates are UTC: from the first's midnight up to, not including, the
+second's. Rows go straight to `history_landing` as an id, a time and a
+value. In Plenum, History import then copies them to the points that claim
+those ids (docs/publish.md, History import): a point's historian id is the
+SkySpark record id, as it shows in Plenum's point list for this source.
+
+Send one site or one year at a time. The same span can be sent twice
+without harm: of two rows for one point and time the store keeps the later.
+
+## What each answer says
+
+```
+plenumHistorySync:  bound=412 ok=412 notHere=0 read=5120 accepted=5120 refused=0 skipped=3 olderThanPlenumKeeps=0 calls=1 elapsedMs=840
+plenumHistoryPast:  points=1842 ok=1841 err=1 written=48210377 skipped=120 writes=492 readers=1 elapsedMs=913004 errs=[...]
+```
+
+- `notHere`: bound in Plenum but no longer a record here.
+- `refused`: sent but not taken; Plenum's Data sources page says why.
+- `skipped`: a value that is not a number, true or false, or a short text
+  (NA, null, not finite).
+- `errs`: the first three errors. A point whose history cannot be read is
+  counted and passed over. A failed send or write stops the run; nothing
+  is lost, because the next run starts from what Plenum confirmed.
+
+## Settings
+
+`etc/plenumHistory.props`, read on every run.
+
+| Key | Default | |
+|---|---|---|
+| `plenumUri` | | Plenum's address |
+| `plenumToken` | | The sync source's token |
+| `pointFilter` | `point and his` | Which records are points |
+| `attributeTags` | `navName,tz,bacnetCur,…` | Tags sent with each point as attributes |
+| `pointsEveryHours` | `24` | How often the point list is sent again |
+| `pointsPerCall` | `2000` | Points a call (Plenum takes 5,000) |
+| `samplesPerCall` | `20000` | Samples a call (Plenum takes 50,000) |
+| `storeUri` | | The store's HTTP address; empty when past data is not sent |
+| `storeUser`, `storePass` | `default`, empty | The store's user |
+| `storeDatabase`, `storeTable` | `plenum`, `history_landing` | Where past data lands |
+| `batchRows` | `100000` | Past data: rows held before a write |
+| `flushPauseMs` | `0` | Past data: pause after each write, to go easy on a slow link |
+| `parallelism` | `1` | Past data: points read at once |
+
+## Things to know
+
+- **A site's name is its group's identity in Plenum.** Rename a site in
+  SkySpark and its points arrive as a new group; the old one is marked
+  missing.
+- **`parallelism` above 1 needs a real user.** Each reader runs as the
+  user who called the function. Run from a scheduled task, that is the
+  task user, which must exist as a real user with the admin role.
+- **Past data and memory.** `batchRows` rows are held in memory before each
+  write. Lower it on a small server.
+- **Times.** Every sample is sent with its exact instant, whatever the
+  point's time zone.
+
+## Building it
+
+Only needed to change the pod. It builds with Fantom 1.0.82 (1.0.83 does
+not work with SkySpark 3.1.12) against a SkySpark install, which is why
+Plenum's CI does not build it:
+
+```
+export FAN_ENV=util::PathEnv
+export FAN_ENV_PATH=/path/to/skyspark
+fan build.fan
+```
+
+The pod is written to `<skyspark>/lib/fan/plenumHistory.pod`.
+
+Apache-2.0, like the rest of Plenum.
