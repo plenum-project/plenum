@@ -22,7 +22,7 @@ their history in one.
 
 - SkySpark 3.1 (built and tested against 3.1.12).
 - The built `plenumHistory.pod`, in this folder. You do not compile it.
-- For the point list and new data: Plenum 0.30.1 or later, reachable from
+- For the point list and new data: Plenum 0.30.2 or later, reachable from
   the SkySpark server over HTTP(S), and a sync source's token.
 - For past data only: the analytics store (ClickHouse) Plenum publishes to,
   reachable from the SkySpark server on its HTTP port, and a user that may
@@ -59,9 +59,13 @@ plenumHistoryPoints()
 
 Every record matching `pointFilter` (`point and his` unless changed) that
 has stored history is sent: its id, name, kind, unit, the name of its equip, and its site's name
-as its group. In Plenum the points now show on Data sources under Sync
-sources, one row a site. Bind the ones that are wanted on Data integration,
-as a device's learned points are bound.
+as its group. Bind the ones that are wanted on Data integration in Plenum,
+where the source opens as a tree of its sites, equipment and points.
+
+You do not have to run this by hand. The scheduled task below sends the
+list when it first runs and about once a day, and whenever someone clicks
+**Learn** on the source in Plenum (Data sources, Sync sources): the task's
+next run sees the ask and sends the list.
 
 **Send new data on a schedule.** Make a task that runs
 
@@ -147,6 +151,15 @@ It is a public certificate, not a key. Only the connection to Plenum
 trusts it; nothing else in SkySpark changes.
 
 ## Things to know
+
+- **One project.** The pod sends the project its function is called in,
+  and tells Plenum that project's name on every call. In Plenum, set the
+  source's **Project** (Data sources, Sync sources) to that name: Plenum
+  then refuses a point list or samples from any other project, so enabling
+  the pod in a second project on the same server cannot mix the two.
+  `plenumHistoryPing()` says which project the source is for. A second
+  project needs its own sync source and so its own token; one settings
+  file holds one token, so that is not yet possible on one server.
 
 - **Only stored history is sent.** A point whose history SkySpark works
   out when it is read (it carries `hisFunc`) stores nothing, so it is left

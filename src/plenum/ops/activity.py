@@ -51,6 +51,7 @@ _TABLE = {
     "modbus_template": "Modbus templates",
     "unit_alias": "Units",
     "node_token": "Node tokens",
+    "sync_setting": "Sync sources",
     "credential": "Credentials",
     "virtual_point": "Virtual points",
     "virtual_template": "Virtual point templates",

@@ -4,6 +4,7 @@
 //
 
 using web
+using hx
 using util
 using inet
 using crypto
@@ -24,6 +25,10 @@ const class PlenumHttp
     cfg.needPlenum
     c := WebClient(Uri.fromStr(cfg.plenumUri + path))
     c.reqHeaders["Authorization"] = "Bearer " + cfg.plenumToken
+    // Which project this runs in.  A sync source in Plenum can be for one
+    // project; Plenum then refuses every other (409, with its reason).
+    proj := project
+    if (!proj.isEmpty) c.reqHeaders["X-Plenum-Sync-Scope"] = proj
     if (!cfg.plenumCertFile.isEmpty) c.socketConfig = trusting(cfg.plenumCertFile)
     Int code := 0
     Str text := ""
@@ -54,6 +59,8 @@ const class PlenumHttp
     finally { c.close }
     if (code == 403)
       throw Err("Plenum refused the token (403): is plenumToken a sync source's, and current?")
+    if (code == 409)
+      throw Err("Plenum refused this project (409): " + clip(text))
     if (code != 200)
       throw Err("Plenum answered $code to $path: " + clip(text))
     return (Str:Obj?)JsonInStream(text.in).readJson
@@ -95,6 +102,13 @@ const class PlenumHttp
     if (certs.isEmpty) throw Err("plenumHistory: no certificate in $path")
     certs.each |Cert cert, Int i| { store.setTrust("plenum$i", cert) }
     return SocketConfig.cur.copy { it.truststore = store }
+  }
+
+  ** The name of the project the calling function runs in; "" outside one.
+  static Str project()
+  {
+    cx := HxContext.curHx(false)
+    return cx == null ? "" : cx.rt.name
   }
 
   private static Str clip(Str s) { s.size > 300 ? s[0..<300] : s }

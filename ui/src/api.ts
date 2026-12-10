@@ -2164,10 +2164,14 @@ export type SyncSource = {
   token: string | null; // the active token's first characters, never the token
   status: "never" | "ok" | "quiet";
   interval_s: number | null;
+  scope: string | null; // the one project at the source it is for; null: any
+  points_asked_at: string | null; // a learn was asked and no whole list has ended since
+  listed: number | null; // how many points its last whole list had
 };
 export type SyncSourceWrite = {
   code: string;
   label: string;
+  scope: string | null;
   token: string; // once, when committed
   prefix: string;
   revoked: number;
@@ -2215,6 +2219,10 @@ export const syncApi = {
   sources: () => call<{ sources: SyncSource[] }>("/api/sync-sources"),
   add: (code: string, label: string, commit: boolean) =>
     call<SyncSourceWrite>("/api/sync-sources", { method: "POST", body: JSON.stringify({ code, label: label || null, commit }) }),
+  set: (code: string, scope: string, commit: boolean) =>
+    call<SyncSourceWrite>(`/api/sync-sources/${encodeURIComponent(code)}`, { method: "POST", body: JSON.stringify({ scope: scope || null, commit }) }),
+  learn: (code: string, commit: boolean) =>
+    call<SyncSourceWrite>(`/api/sync-sources/${encodeURIComponent(code)}/learn`, { method: "POST", body: JSON.stringify({ commit }) }),
   renew: (code: string, commit: boolean) =>
     call<SyncSourceWrite>(`/api/sync-sources/${encodeURIComponent(code)}/token`, { method: "POST", body: JSON.stringify({ commit }) }),
 };

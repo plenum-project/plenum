@@ -855,8 +855,12 @@ def cmd_sync(args: argparse.Namespace) -> int:
                     f"{s.code}  {s.label}: {s.status}, {heard}"
                     + (f" ({s.sender})" if s.sender else "")
                 )
+                learned = (
+                    f"learned {s.points_at:%Y-%m-%d %H:%M} UTC" if s.points_at else "never learned"
+                ) + (", a learn is asked and waiting for the sender" if s.points_asked_at else "")
+                lines.append(f"  project: {s.scope or 'any'}; {learned}")
                 lines.append(
-                    f"  {s.points:,} points in {s.groups:,} groups, {s.bound_points:,} bound; "
+                    f"  {s.points:,} points in {s.groups:,} sites, {s.bound_points:,} bound; "
                     f"{s.samples:,} samples taken, {s.refused:,} not taken"
                     + (f" (last: {s.last_refusal})" if s.last_refusal else "")
                 )
@@ -913,6 +917,28 @@ def cmd_sync(args: argparse.Namespace) -> int:
                     lines.append("... more: narrow with --find")
             _emit(args, r, "\n".join(lines) or "nothing")
             return 0
+        if args.action in ("set", "learn"):
+            if args.action == "set":
+                r = sync.set_sync_source(
+                    conn, args.code, args.project, by=_cli_actor(), commit=args.commit
+                )
+                done = (
+                    f"sync source {r.code} is for the project {r.scope!r}: a sender in any "
+                    "other is refused"
+                    if r.scope
+                    else f"sync source {r.code} takes a sender in any project"
+                )
+            else:
+                r = sync.ask_points(conn, args.code, by=_cli_actor(), commit=args.commit)
+                done = (
+                    f"asked {r.code} for its point list: its sender sends it at its next call "
+                    "(plenum sync list shows when it has)"
+                )
+            text = "" if not r.ok else done if r.committed else f"[dry run (add --commit)] {done}"
+            _emit(args, r, text, r.problems)
+            for p in r.problems:
+                print(f"  {p}", file=sys.stderr)
+            return 0 if r.ok else 1
         if args.action == "add":
             r = sync.add_sync_source(
                 conn, args.code, args.label, by=_cli_actor(), commit=args.commit
@@ -2751,6 +2777,19 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("code", help="a short name: lowercase letters, digits and dashes")
     x.add_argument("--label", help="what people call it")
     x.add_argument("--commit", action="store_true", help="add it; the default is a dry run")
+    x = ys.add_parser(
+        "set",
+        help="say which one project at the source system the sync source is for; "
+        "a sender in any other is then refused",
+    )
+    x.add_argument("code", help="the sync source")
+    x.add_argument("--project", default="", help='the project\'s name there, exactly ("" for any)')
+    x.add_argument("--commit", action="store_true", help="set it; the default is a dry run")
+    x = ys.add_parser(
+        "learn", help="ask a sync source for its point list; its sender sends it at its next call"
+    )
+    x.add_argument("code", help="the sync source")
+    x.add_argument("--commit", action="store_true", help="ask; the default is a dry run")
     x = ys.add_parser("token", help="a new token for a sync source; the earlier one stops working")
     x.add_argument("code", help="the sync source")
     x.add_argument("--commit", action="store_true", help="renew; the default is a dry run")

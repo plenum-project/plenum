@@ -637,13 +637,17 @@ gives it a pace and a switch. Only what is shown did.
 
 ### The three calls
 
-All three carry `Authorization: Bearer <token>` and nothing else: no
-session, no user.
+All three carry `Authorization: Bearer <token>`: no session, no user. A
+sender that runs inside one of several projects (databases, tenants) of
+its system also sends `X-Plenum-Sync-Scope: <that project's name>`. A sync
+source can be said to be for one project (`set_sync_source`, **Set…** on
+the screen); every call from a sender that names another, or none, is
+then answered 409 with the reason, and the refusal is kept on the source.
 
 | Call | What it is |
 |---|---|
 | `POST /api/sync/points` | The source's point list: `id`, `name`, `group`, `kind` (number, bool, enum, string), `unit`, `description`, `attributes`. Up to 5,000 points a call; a longer list goes in parts under one `run`, the last part saying `"last": true`. A point that was in no part is then marked missing, never deleted |
-| `GET /api/sync/wanted` | The points a person bound, each with `received_through`: the time of its newest sample Plenum has. Also `interval_s` (how long to wait before asking again), `keep_from` (the oldest time taken) and `max_samples` |
+| `GET /api/sync/wanted` | The points a person bound, each with `received_through`: the time of its newest sample Plenum has. Also `interval_s` (how long to wait before asking again), `keep_from` (the oldest time taken), `max_samples`, `scope` (the project the source is for, or null) and `send_points`: true when a person has asked for the point list (**Learn**, `learn_sync_source`) and no whole list has ended since. A sender that sees it sends its list |
 | `POST /api/sync/samples` | Samples of bound points: `{"points": [{"group", "id", "samples": [[time, value], ...]}]}`. A time is text with its zone (`2026-12-09T14:00:00Z`) or milliseconds since 1970. Up to 50,000 samples a call |
 
 **Plenum holds the marks.** The sender asks what is wanted and sends what

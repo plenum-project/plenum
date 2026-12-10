@@ -440,6 +440,8 @@ def test_the_screens_the_tools_and_the_shell_do_the_same(source, capsys, monkeyp
     with signed_in(build_app(TEST_URL), "operator") as operator:
         assert operator.post("/api/sync-sources", json={"code": "feed"}).status_code == 403
         assert operator.post("/api/sync-sources/hist/token", json={}).status_code == 403
+        assert operator.post("/api/sync-sources/hist", json={"scope": "x"}).status_code == 403
+        assert operator.post("/api/sync-sources/hist/learn", json={}).status_code == 403
     with signed_in(build_app(TEST_URL), "admin") as admin:
         dry = admin.post("/api/sync-sources", json={"code": "feed", "label": "A feed"}).json()
         assert not dry["committed"] and dry["token"] == ""
@@ -459,6 +461,22 @@ def test_the_screens_the_tools_and_the_shell_do_the_same(source, capsys, monkeyp
         assert (listed["added"], listed["changed"]) == (0, 0)
         bad = admin.post("/api/sync/samples", json={"nope": 1}, headers=sender)
         assert bad.status_code == 400 and "points" in bad.json()["detail"]
+        # a source for one project: the sender says where it runs in a header
+        admin2 = signed_in(build_app(TEST_URL), "admin")
+        with admin2 as a2:
+            assert not a2.post("/api/sync-sources/hist/learn", json={}).json()["committed"]
+            assert a2.post("/api/sync-sources/hist/learn", json={"commit": True}).json()[
+                "committed"
+            ]
+            set_ = a2.post(
+                "/api/sync-sources/hist", json={"scope": "campus", "commit": True}
+            ).json()
+            assert set_["committed"] and set_["scope"] == "campus"
+        wrong = admin.get("/api/sync/wanted", headers={**sender, "X-Plenum-Sync-Scope": "demo"})
+        assert wrong.status_code == 409 and "campus" in wrong.json()["detail"]
+        assert admin.post("/api/sync/samples", json=body, headers=sender).status_code == 409
+        right = admin.get("/api/sync/wanted", headers={**sender, "X-Plenum-Sync-Scope": "campus"})
+        assert right.json()["scope"] == "campus" and right.json()["send_points"] is True
         other = {"Authorization": f"Bearer {made['token']}"}  # another source's token
         assert admin.post("/api/sync/samples", json=body, headers=other).json()["unbound"] == 1
 
@@ -466,7 +484,12 @@ def test_the_screens_the_tools_and_the_shell_do_the_same(source, capsys, monkeyp
         async with Client(build_server(TEST_URL)) as c:
             listed = {t.name: t for t in (await c.list_tools()).tools}
             assert listed["sync_sources"].annotations.read_only_hint is True
-            for name in ("add_sync_source", "renew_sync_token"):
+            for name in (
+                "add_sync_source",
+                "renew_sync_token",
+                "set_sync_source",
+                "learn_sync_source",
+            ):
                 assert listed[name].annotations.read_only_hint is False
             got = (await c.call_tool("sync_sources", {})).structured_content
             assert sorted(s["code"] for s in got["sources"]) == ["feed", "hist"]
@@ -483,4 +506,78 @@ def test_the_screens_the_tools_and_the_shell_do_the_same(source, capsys, monkeyp
     assert cli.main(["sync", "token", "feed", "--commit"]) == 0
     assert "pln_" in capsys.readouterr().out
     assert cli.main(["sync", "add", "hist", "--commit"]) == 1
+    assert cli.main(["sync", "learn", "feed"]) == 0
+    assert "dry run" in capsys.readouterr().out
+    assert cli.main(["sync", "set", "feed", "--project", "lab", "--commit"]) == 0
+    assert "'lab'" in capsys.readouterr().out
+    assert cli.main(["sync", "list"]) == 0
+    assert "project: lab" in capsys.readouterr().out
+    assert cli.main(["sync", "set", "nope", "--project", "lab", "--commit"]) == 1
     assert [s.code for s in sync.sync_sources(db).sources] == ["feed", "hist"]
+
+
+def test_a_source_for_one_project_refuses_a_sender_in_another(source):
+    """0.30.2: a source system may hold several projects and one sender can run
+    in each. A sync source said to be for one takes only that one's sender."""
+    db, token = source["db"], source["token"]
+    # no project set: any sender, as before
+    assert sync.wanted(db, token, scope="other")["scope"] is None
+    dry = sync.set_sync_source(db, "hist", " campus ", by="sam")
+    assert dry.ok and not dry.committed and dry.scope == "campus"
+    assert sync.sync_sources(db).sources[0].scope is None
+    assert sync.set_sync_source(db, "hist", "campus", by="sam", commit=True).committed
+    assert sync.sync_sources(db).sources[0].scope == "campus"
+    assert sync.wanted(db, token, scope="campus")["scope"] == "campus"
+    point = _bind(source)
+    body = {"points": [{"group": "North Site", "id": "p:1", "samples": [[_z(_now()), 5]]}]}
+    for said in ("demo", "Campus", None):  # another, another case, and not said
+        with pytest.raises(sync.WrongScope, match="campus"):
+            sync.wanted(db, token, scope=said)
+        with pytest.raises(sync.WrongScope):
+            sync.receive_points(
+                db, token, {"points": LIST + [{"id": "p:9", "name": "x"}]}, scope=said
+            )
+        with pytest.raises(sync.WrongScope):
+            sync.receive_samples(db, token, body, scope=said)
+    s = sync.sync_sources(db).sources[0]
+    assert s.points == 3 and s.samples == 0 and _samples_of(db, point) == []
+    assert "campus" in s.last_refusal  # a person sees what was refused, and why
+    assert sync.receive_samples(db, token, body, scope="campus")["accepted"] == 1
+    # cleared: any sender again
+    assert sync.set_sync_source(db, "hist", "", commit=True).scope is None
+    assert sync.wanted(db, token)["scope"] is None
+    assert not sync.set_sync_source(db, "nope", "x", commit=True).ok
+
+
+def test_learn_asks_the_sender_for_its_list_at_its_next_call(source):
+    """0.30.2: Plenum does not reach into a source. Learn leaves an ask the
+    sender is told of, which a whole list answers."""
+    db, token = source["db"], source["token"]
+    s = sync.sync_sources(db).sources[0]
+    assert s.points_asked_at is None and s.points_at is not None and s.listed == 3
+    assert sync.wanted(db, token)["send_points"] is False
+    assert not sync.ask_points(db, "hist", by="sam").committed
+    assert sync.wanted(db, token)["send_points"] is False
+    with db.cursor() as cur:  # the list the fixture sent ended a while ago
+        cur.execute("update sync_contact set points_at = now() - interval '1 hour'")
+    db.commit()
+    learned = sync.sync_sources(db).sources[0].points_at
+    assert sync.ask_points(db, "hist", by="sam", commit=True).committed
+    assert sync.sync_sources(db).sources[0].points_asked_at is not None
+    assert sync.wanted(db, token)["send_points"] is True
+    # a part of a list does not answer it; the last part does
+    sync.receive_points(db, token, {"run": "r1", "last": False, "points": LIST[:1]})
+    assert sync.wanted(db, token)["send_points"] is True
+    sync.receive_points(
+        db,
+        token,
+        {
+            "run": "r1",
+            "last": True,
+            "points": LIST[1:] + [{"id": "p:4", "name": "New meter", "group": "North Site"}],
+        },
+    )
+    s = sync.sync_sources(db).sources[0]
+    assert s.points_asked_at is None and s.points_at > learned and s.listed == 4
+    assert sync.wanted(db, token)["send_points"] is False
+    assert not sync.ask_points(db, "nope", commit=True).ok

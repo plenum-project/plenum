@@ -5,6 +5,42 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.30.2
+
+### A sync source is for one project, and you ask for its point list from Plenum
+
+Two things about a sync source could only be done on the source system's
+side. Both are now on the source's row in Plenum (Data sources, Sync
+sources).
+
+- **Project.** A source system may hold several projects, and a sender
+  installed there can run in each. **Set…** says which one project the
+  sync source is for, by its name there. A sender tells Plenum which
+  project it runs in on every call; with the project set, a point list or
+  samples from any other are refused, and the row shows what was refused
+  and why. Left empty, the source takes any, as before.
+- **Learn.** Asks the source for its point list again, for when it has new
+  points. Plenum does not reach into a source: the sender sees the ask at
+  its next call and sends the list, usually within minutes. The row reads
+  *asked, waiting for the sender* until then.
+- **When it was last learned.** The row shows the day and time the last
+  whole point list arrived, and how many points it had.
+- `plenum sync set CODE --project NAME` and `plenum sync learn CODE`, the
+  same on the web API, and `set_sync_source` and `learn_sync_source` for a
+  connected assistant. For a sender: the `X-Plenum-Sync-Scope` header, and
+  `scope` and `send_points` in the answer of `/api/sync/wanted`.
+- The SkySpark sender (`contrib/skyspark-pod`) does both: it names its
+  project, and its scheduled task answers a Learn. `plenumHistoryPing()`
+  says which project the source is for.
+
+### Upgrading
+
+One migration (0070). Install the wheel, run `plenum migrate`, restart
+`plenum-web`. If you use the SkySpark sender, install its new pod and
+restart SkySpark. A sender that does not name its project keeps working
+until you set a project on its source. The node packages are unchanged but
+for the version number.
+
 ## 0.30.1
 
 ### A sync source is one data source, and opens as a tree
