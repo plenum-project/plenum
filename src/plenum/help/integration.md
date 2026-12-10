@@ -169,6 +169,19 @@ What to know:
 - **Remove** on a template asks whether the points it made go too. Kept, they are ordinary virtual points.
 - A template's formula cannot yet read a point of other equipment (the air handler that feeds a box), or add up however many meters are under one. Building totals are under **Suggested totals**.
 
+## Sync sources: points another system sends
+
+Some points are not on a device Plenum can read. They are held by another system that already has their samples, each with its own time: an existing historian, utility interval data, a vendor's feed. Plenum calls that system a sync source. It is not read. A small program on its side, the sender, sends to Plenum.
+
+- On Data sources, the **Sync sources** kind has three tools: **Groups**, **Sources** and **How often**.
+- **Sources** lists each source: whether it is sending, when it was last heard, how many of its points are bound, and how many samples were taken and not taken. An admin adds one with **Add and show its token**. The token is shown once; copy it and put it in the sender with this Plenum's address. **New token…** replaces a token, and the sender sends nothing until it has the new one.
+- **Groups** lists the source's points the way the source groups them, such as by site. A group stands where a device stands: one row, with its points below when selected. There is nothing to ping or learn; the list is what the source sent.
+- Bind a source's points here on Data integration exactly as a device's. Only a bound point takes samples.
+- **How often** is how often the source is asked to send what is new: every 15 minutes unless changed.
+- A synced point's samples carry the source's times. They can arrive hours late and still land at the right time. They have no alarm, fault or override flags.
+- A sample older than Plenum keeps (Settings, Keep samples in Plenum) is not taken this way. Past data goes through Import history on the Publish page.
+- A group reads **ok** while its sender keeps calling Plenum, and **fail** when nothing has been heard for three of its intervals.
+
 ## Many points at once: a table
 
 Controllers of one kind run one program, so their points are the same objects under the same numbers. You do not bind two hundred boxes by hand, and you do not have to learn each one first. Work the first controller out, then give the agent a table with one row for each point:
@@ -230,3 +243,5 @@ Each is a dry run until `--commit`.
 - Turning a counter into a rate inside a formula.
 - A template that reads a point of other equipment, or adds up the meters under one.
 - One setting for the same point on many equipment of a kind.
+- A sender for a particular historian: the one shipped reads files, as an example.
+- Past data of a sync source matched by its binding: Import history matches by historian id.

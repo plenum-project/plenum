@@ -373,7 +373,16 @@ CALLER: contextvars.ContextVar[Caller | None] = contextvars.ContextVar(
 # setup is an admin's. A tool is read-only when it is registered so (READ);
 # these are the exceptions.
 # diagnostics names hosts, versions and disks: an admin's to read (0.24.0)
-ADMIN_TOOLS = frozenset({"migrate", "brick_load", "brick_upgrade", "diagnostics"})
+ADMIN_TOOLS = frozenset(
+    {
+        "migrate",
+        "brick_load",
+        "brick_upgrade",
+        "diagnostics",
+        "add_sync_source",
+        "renew_sync_token",
+    }
+)
 OPERATOR_READS = frozenset({"read_modbus"})  # reads a live device, like its screen route
 # Tools that record who decided: for a signed-in caller that is the caller.
 ACTOR_ARGUMENT = {
@@ -2695,6 +2704,63 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     def remove_history(point: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
             return ops.remove_history(conn, point, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The sync sources: systems that already hold samples with their own times (another "
+            "historian, a feed) and send them to Plenum, where a device is read by a node and "
+            "stamped by Plenum. Each source sends its point list, which shows on Data sources "
+            "as groups of points (`connections`, kind sync; `learned_points` lists a group's "
+            "points) that are bound like any learned point (`bind_points`). A bound point then "
+            "takes the samples the source sends. For each source: its groups, points and bound "
+            "points, when it last called (seen_at) and what it says it is (sender), samples "
+            "taken and not taken with the last reason (last_refusal), and status: never (it "
+            "has not called), ok, or quiet (nothing heard for three of its intervals)."
+        ),
+    )
+    @guard
+    def sync_sources() -> dict[str, Any]:
+        from plenum.ops import sync
+
+        with db() as conn:
+            return sync.sync_sources(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Add a sync source: a system that will send Plenum its points and their samples. "
+            "`code` is a short name (lowercase letters, digits, dashes) that starts its "
+            "points' paths; `label` is what people call it. Committed, the result carries the "
+            "source's token ONCE: show it to the person to put in the sender with Plenum's "
+            "address, and do not keep it. Plenum stores only its hash. An admin's. Dry run "
+            "unless commit=true."
+        ),
+    )
+    @guard
+    def add_sync_source(
+        code: str, label: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        from plenum.ops import sync
+
+        with db() as conn:
+            return sync.add_sync_source(conn, code, label, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "A new token for a sync source (`source`: its code). Its earlier token stops "
+            "working at once, so the sender sends nothing until it is given the new one: use "
+            "this when a token was lost or seen by someone who should not have it. Committed, "
+            "the result carries the token ONCE. An admin's. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def renew_sync_token(source: str, commit: bool = False) -> dict[str, Any]:
+        from plenum.ops import sync
+
+        with db() as conn:
+            return sync.renew_sync_token(conn, source, by="agent", commit=commit).to_dict()
 
     @server.tool(
         annotations=READ,

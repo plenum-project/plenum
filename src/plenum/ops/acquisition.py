@@ -352,11 +352,16 @@ def point_name(name: str) -> str:
 
 
 def _ensure_source(cur: psycopg.Cursor, code: str, label: str) -> str:
-    source = VOLTTRON_SOURCE_PREFIX + code
+    """The source system a bound point's path is filed under: the node that
+    reads its device, or (0.30.0) the sync source that sends it."""
+    cur.execute("select kind from acquisition_node where code = %s", (code,))
+    row = cur.fetchone()
+    sync = bool(row) and row[0] == "sync"
+    source = ("sync:" if sync else VOLTTRON_SOURCE_PREFIX) + code
     cur.execute(
         "insert into source_system (code, label, kind) values (%s, %s, 'bms') "
         "on conflict (code) do nothing",
-        (source, f"VOLTTRON node {label}"),
+        (source, f"{'Sync source' if sync else 'VOLTTRON node'} {label}"),
     )
     return source
 
@@ -433,7 +438,8 @@ def set_node(
 
 
 def nodes(conn: psycopg.Connection, count: bool = True) -> NodesResult:
-    """The nodes. `count=False` leaves `samples_24h` out: it counts a day of
+    """The nodes that read devices (a sync source is not one: `ops.sync`).
+    `count=False` leaves `samples_24h` out: it counts a day of
     samples, which a caller that only asks whether a node is sampling
     (`sampling`, from its newest sample) does not need (Home, 0.28.2)."""
     with conn.cursor() as cur:
@@ -441,7 +447,8 @@ def nodes(conn: psycopg.Connection, count: bool = True) -> NodesResult:
             "select id::text, code, label, host, connections, enabled, bound_points, "
             "last_sample_at, case when %s then samples_24h end, "
             "coalesce(last_sample_at >= now() - interval '24 hours', false) "
-            "from node_status order by code",
+            "from node_status where id in "
+            "(select id from acquisition_node where kind = 'volttron') order by code",
             (count,),
         )
         out = NodesResult(nodes=[Node(*row) for row in cur.fetchall()])
@@ -713,6 +720,12 @@ def add_connection(
     VOLTTRON device topic below `devices/` (campus/building/device) and must
     be unique across every node, since all nodes share one historian."""
     result = WriteResult(action="add-connection")
+    if kind == "sync":
+        result.problems.append(
+            "a sync source's groups of points are made when it sends its point list: "
+            "add the source, and give its token to the sender"
+        )
+        return _finish(conn, result, commit)
     device_path = device_path.strip("/ ")
     if not re.fullmatch(r"[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)*", device_path):
         result.problems.append("device_path must be segments of letters, digits, _ . - joined by /")
@@ -734,6 +747,10 @@ def add_connection(
             return _finish(conn, result, commit)
     with conn.cursor() as cur:
         node_id, _ = _node(cur, node)
+        cur.execute("select kind from acquisition_node where id = %s", (node_id,))
+        if cur.fetchone()[0] != "volttron":
+            result.problems.append(f"{node} is a sync source: it reads no devices")
+            return _finish(conn, result, commit)
         try:
             tuning_id = _tuning(cur, tuning, kind) if tuning else _default_tuning(cur, kind)
         except ValueError as exc:
@@ -953,11 +970,12 @@ def connections(
                    cs.interval_s, cs.use_cov, cs.enabled, cs.equipment_id::text, cs.vendor,
                    cs.model, cs.learned_points, cs.bound_points, cs.learned_at,
                    cs.pushed_at, cs.last_sample_at, cs.route_unknown, cr.name,
-                   k.check_ok, k.check_detail, k.checked_at, now()
+                   k.check_ok, k.check_detail, k.checked_at, now(), sc.seen_at, sc.sender
             from connection_status cs
             join acquisition_node a on a.id = cs.node_id
             join connection k on k.id = cs.id
             left join credential cr on cr.id = k.credential_id
+            left join sync_contact sc on sc.node_id = cs.node_id
             where (%(node)s::uuid is null or cs.node_id = %(node)s::uuid)
               and (%(group)s::text is null or cs."group" = %(group)s)
             order by a.code, cs."group" nulls last, cs.label
@@ -966,8 +984,14 @@ def connections(
         )
         out = ConnectionsResult()
         for row in cur.fetchall():
-            *fields, check_ok, check_detail, checked_at, now = row
+            *fields, check_ok, check_detail, checked_at, now, seen_at, sender = row
             c = Connection(*fields)
+            if c.kind == "sync":
+                c.status, c.status_detail, c.status_at = sync_status(
+                    c.enabled, c.interval_s, seen_at, sender, now
+                )
+                out.connections.append(c)
+                continue
             c.status, c.status_detail, c.status_at = device_status(
                 c.enabled,
                 c.bound_points,
@@ -1028,6 +1052,33 @@ def device_status(
     if checked_at is not None:
         return ("ok" if check_ok else "fail"), check_detail, checked_at
     return "unknown", "not checked yet: ping it", None
+
+
+def sync_status(
+    enabled: bool,
+    interval_s: int,
+    seen_at: datetime | None,
+    sender: str | None,
+    now: datetime,
+) -> tuple[str, str | None, datetime | None]:
+    """The status of a sync source's group of points (0.30.0). Nothing is
+    polled, and its samples carry the source's times, which may run hours
+    behind: so it is not judged by its newest sample. It is ok while the
+    sender keeps asking Plenum what to send, and has failed when the sender
+    has been quiet for a few of its intervals."""
+    if not enabled:
+        return "disabled", "disabled in Plenum: its samples are not taken", None
+    if seen_at is None:
+        return "unknown", "the sender has not connected yet", None
+    age = (now - seen_at).total_seconds()
+    who = sender or "the sender"
+    if age <= STALE_AFTER_INTERVALS * max(interval_s, 1):
+        return (
+            "ok",
+            f"{who} last asked {_span(age)} ago (asked to send every {_span(interval_s)})",
+            seen_at,
+        )
+    return "fail", f"nothing heard from {who} for {_span(age)}", seen_at
 
 
 def _record_checks(conn: psycopg.Connection, checks: list[tuple[str, bool, str | None]]) -> None:
@@ -1764,6 +1815,9 @@ def _learn_device(
             "(open the device › Points)"
         )
         return result
+    if kind == "sync":
+        result.problems.append("a sync source sends its own point list: there is no learn")
+        return result
     if kind != "bacnet":
         result.problems.append(f"learn is not implemented for {kind} connections yet")
         return result
@@ -1968,6 +2022,8 @@ def ping_devices(
     _ping_modbus(conn, rows, health, timeout_s)
     for i, row in enumerate(rows):
         h = health.get(i)
+        if h is None and not row["problem"] and row["kind"] == "sync":
+            row["problem"] = "ping is not implemented for a sync source: it calls Plenum"
         if h is None and not row["problem"]:
             row["problem"] = f"ping is not implemented for {row['kind']} connections yet"
         line = {

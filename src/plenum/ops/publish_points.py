@@ -102,7 +102,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                p.kind, p.unit, p.topic, p.connection_point_id::text,
                cp.external_id, cp.property, k.kind,
                case when k.kind = 'modbus' then cp.attributes -> 'modbus' end,
-               case when t.use_cov then null else t.interval_s end,
+               case when t.use_cov or k.kind = 'sync' then null else t.interval_s end,
                (select min(i.external_id) from identifier i
                  where i.entity_id = p.id and i.source_system = %s),
                v.formula, v.inputs::text[], v.step_s,
@@ -216,7 +216,13 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
             "owner_kind": owner_kind,
             "kind": kind,
             "unit": unit,
-            "origin": "generated" if formula is not None else "device",
+            # a sync source's point (0.30.0): its samples carry the source's times,
+            # at the source's own spacing, which Plenum does not know
+            "origin": "generated"
+            if formula is not None
+            else "sync"
+            if protocol == "sync"
+            else "device",
             "sample_interval_s": interval_s,
             "historian_id": historian_id,
             "removed_at": None,

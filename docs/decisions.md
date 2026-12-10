@@ -3899,3 +3899,40 @@ got there.
     imported ranges, virtual points over them, reading an existing table
     in place, clearing unclaimed rows from Plenum. Not measured: a real
     building's month.
+- **Sync sources: a system that holds samples sends them; Plenum holds
+  the marks (0.30.0).** Step 2 of the history import design. Technical
+  calls were the builder's, delegated by the owner on 2026-12-09.
+  - **Two kinds of source, told apart by who stamps the time.** A device
+    is read and stamped by Plenum. A sync source already holds the time
+    and sends. The intake is general: it names no vendor, and a sender is
+    written for its system.
+  - **Held where devices are held.** A sync source is an
+    `acquisition_node` of kind `sync`, each group of its points a
+    `connection`, its points `connection_point` rows. That is what makes
+    binding, the Data integration page, publishing and streaming work for
+    it with no second copy of any of them. The alternative, tables of its
+    own, would have needed a second binding path.
+  - **Samples go where the historian writes** (`volttron.data`), so
+    `sample` and everything above it are unchanged. The design had left
+    this open.
+  - **The sender is stateless.** Plenum keeps how far each point has been
+    received (`sync_mark`) and tells the sender; kept in its own table
+    because Postgres deletes samples after a few days.
+  - **Plenum sets the pace**: the group's tuning is how often the sender
+    is asked to send. No new setting.
+  - **Only bound points take samples, and nothing older than Postgres
+    keeps.** Bulk history stays out of the web service and goes by the
+    landing table (0.29.0). A past day gets its own partition on arrival,
+    so it is dropped with its day and not left in the default partition.
+  - **A group's status is the sender's last call, not its newest sample**,
+    because a source's times may run a day behind by design.
+  - **The store marks them**: `point.origin = sync`, `point_data.source =
+    sync`, design version 11. No interval is promised for a synced point.
+  - **Adding a source and renewing its token are an admin's**, on the
+    screen as well as the host. A node token is still issued on the host
+    only: it can fetch device logins, and a sync token cannot.
+  - **A point list sent again writes nothing when nothing changed**, so a
+    sender that sends its list on every run does not fill Activity.
+  - **Left for later:** a sender for a particular historian, landing rows
+    matched by a synced point's binding, data quality that knows a source
+    runs behind, removing a source.

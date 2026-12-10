@@ -840,6 +840,52 @@ def cmd_sampling(args: argparse.Namespace) -> int:
         return 0 if r.ok else 1
 
 
+def cmd_sync(args: argparse.Namespace) -> int:
+    """Sync sources: systems that send Plenum their points and samples, with
+    their own times (docs/data-integration.md, Sync sources)."""
+    from plenum.ops import sync
+
+    with connect(args.database_url) as conn:
+        if args.action == "list":
+            r = sync.sync_sources(conn)
+            lines = []
+            for s in r.sources:
+                heard = f"last heard {s.seen_at:%Y-%m-%d %H:%M} UTC" if s.seen_at else "never heard"
+                lines.append(
+                    f"{s.code}  {s.label}: {s.status}, {heard}"
+                    + (f" ({s.sender})" if s.sender else "")
+                )
+                lines.append(
+                    f"  {s.points:,} points in {s.groups:,} groups, {s.bound_points:,} bound; "
+                    f"{s.samples:,} samples taken, {s.refused:,} not taken"
+                    + (f" (last: {s.last_refusal})" if s.last_refusal else "")
+                )
+            _emit(args, r, "\n".join(lines) or "no sync sources")
+            return 0
+        if args.action == "add":
+            r = sync.add_sync_source(
+                conn, args.code, args.label, by=_cli_actor(), commit=args.commit
+            )
+        else:
+            r = sync.renew_sync_token(conn, args.code, by=_cli_actor(), commit=args.commit)
+        if not r.ok:
+            text = ""
+        elif not r.committed:
+            what = "would add" if args.action == "add" else "would renew the token of"
+            text = f"{what} sync source {r.code} [dry run (add --commit)]"
+        else:
+            text = (
+                f"sync source {r.code}: token (shown once, Plenum keeps only its hash)\n"
+                f"  {r.token}\n"
+                "Give it and Plenum's address to the sender."
+                + (f" {r.revoked} earlier token stopped working." if r.revoked else "")
+            )
+        _emit(args, r, text, r.problems)
+        for p in r.problems:
+            print(f"  {p}", file=sys.stderr)
+        return 0 if r.ok else 1
+
+
 def cmd_history(args: argparse.Namespace) -> int:
     """History import: past samples from a landing table in the store into
     point data (docs/publish.md, History import)."""
@@ -2631,6 +2677,22 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("point", help="the point: id, or name where it is the only one")
     x.add_argument("--commit", action="store_true", help="delete; the default counts")
     s.set_defaults(func=cmd_history)
+
+    s = sub.add_parser(
+        "sync",
+        help="sync sources: systems that send Plenum their points and samples with their "
+        "own times (docs/data-integration.md)",
+    )
+    ys = s.add_subparsers(dest="action", required=True)
+    ys.add_parser("list", help="the sync sources, and what each last said and sent")
+    x = ys.add_parser("add", help="add a sync source; prints its token once")
+    x.add_argument("code", help="a short name: lowercase letters, digits and dashes")
+    x.add_argument("--label", help="what people call it")
+    x.add_argument("--commit", action="store_true", help="add it; the default is a dry run")
+    x = ys.add_parser("token", help="a new token for a sync source; the earlier one stops working")
+    x.add_argument("code", help="the sync source")
+    x.add_argument("--commit", action="store_true", help="renew; the default is a dry run")
+    s.set_defaults(func=cmd_sync)
 
     s = sub.add_parser(
         "sampling",

@@ -31,7 +31,9 @@ from dataclasses import dataclass
 # virtual point's row carries the formula, so no area's version moves.
 # 0.29.0 adds history_landing and history_map (history import). Neither is a table a
 # publish writes or a reader reads, so the number does not move.
-DESIGN_VERSION = 10
+# 11: point.origin and point_data.source 'sync' (0.30.0, sync sources). A value, not a
+# column: no area's version moves.
+DESIGN_VERSION = 11
 
 # What "changed since the last publish" is measured under, per area: an
 # area's number goes up only when the rows of that area change shape, so a
@@ -767,8 +769,10 @@ POINT = Table(
         _c(
             "origin",
             "text",
-            "device (read from a device by Plenum), generated (worked out by Plenum from "
-            "other points) or historian (relayed from the historian that held it before).",
+            "device (read from a device by Plenum, which stamps the time), sync (sent to "
+            "Plenum by another system that holds it, with that system's times), generated "
+            "(worked out by Plenum from other points) or historian (relayed from the "
+            "historian that held it before).",
             True,
         ),
         _c(
@@ -852,7 +856,8 @@ POINT_DATA = Table(
         _c(
             "source",
             "text",
-            "Where the row came from: device, generated, calculated or historian. "
+            "Where the row came from: device, sync, generated, calculated or historian. "
+            "'sync' is a sample another system sent with its own time (point.origin = sync). "
             "'generated' is a sample a person filled in (quality = estimated). 'calculated' "
             "is a sample of a point Plenum works out from other points by its formula "
             "(point.formula). History copied from the earlier historian is 'historian' even "

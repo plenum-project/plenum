@@ -480,9 +480,10 @@ and 2026-12-04) records the calls.
 
 Built in 0.19.0: the switch, `point`, `point_data`, the job that sends, and
 what Postgres keeps. Built in 0.19.1: sampling rules (What is kept). Built
-in 0.29.0: the copy of past samples (History import). Not built: the relay
-of points only an existing historian holds (`origin = historian`), and a
-sender that runs inside that historian.
+in 0.29.0: the copy of past samples (History import). Built in 0.30.0:
+points another system holds and sends with its own times (`origin = sync`;
+`data-integration.md`, Sync sources). Not built: a sender that runs inside
+an existing historian.
 
 ### A switch, not a publish
 
@@ -546,8 +547,8 @@ NULL`; a reader of history finds what every sample was in one table.
 | `owner_kind` | `equipment`, `meter`, `room`, `loop` or `system`. A meter's `owner_id` is its `meter.meter_id` |
 | `kind` | `number`, `bool`, `enum` or `string`: which value column of `point_data` holds its samples |
 | `unit` | From Plenum's unit list. Null for a point with no unit |
-| `origin` | `device` (read from a device by Plenum), `generated` (worked out by Plenum from other points) or `historian` (relayed from the existing historian, below) |
-| `sample_interval_s` | How often a sample of it is kept, in seconds: expect one row this often. Null when it is kept on change |
+| `origin` | `device` (read from a device by Plenum, which stamps the time), `sync` (sent to Plenum by another system that holds it, with that system's times), `generated` (worked out by Plenum from other points) or `historian` (relayed from the existing historian, below) |
+| `sample_interval_s` | How often a sample of it is kept, in seconds: expect one row this often. Null when it is kept on change, and for a synced point, whose samples come at the source's own spacing |
 | `heartbeat_s` | Set for a point kept on change: a row when its value or a status flag changes, and at least this often. Null for a point on a fixed interval |
 | `historian_id` | Its id in the existing historian. Null when it never had one |
 | `removed_at` | When Plenum published that the point is gone. Null for a point the building has now |
@@ -567,7 +568,7 @@ swapped, and that keeps every row: no row is deleted by age.
 | `val_num`, `val_bool`, `val_str` | The value, in exactly one of the three, by the point's `kind`. The finished value: scaled and decoded, as Plenum shows it |
 | `in_alarm`, `fault`, `overridden`, `out_of_service` | The device's status flags with the sample. Null where the source does not report them |
 | `quality` | Null on a plain measured sample. `estimated`: a person filled it (0.20.5), and `source` is `generated`. `excluded`: a person marked it wrong; the row has no value. Null does not mean "good": a finding nobody has decided changes no row |
-| `source` | `device`, `generated` or `historian`: where this row came from. A point's history copied from the existing historian is `historian` even when the point is now read from a device |
+| `source` | `device`, `sync`, `generated`, `calculated` or `historian`: where this row came from. `sync` is a sample another system sent with its own time. A point's history copied from the existing historian is `historian` even when the point is now read from a device |
 | `sent_at` | When Plenum wrote the row |
 
 - Sorted by point, then time; one partition a month.

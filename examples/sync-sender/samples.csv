@@ -1,0 +1,5 @@
+id,group,ts,value
+elec-main-kw,North Site,2026-12-09T14:00:00Z,131.5
+elec-main-kw,North Site,2026-12-09T14:15:00Z,128.0
+elec-main-kwh,North Site,2026-12-09T14:00:00Z,48210
+gate-open,South Site,2026-12-09T14:02:11-08:00,true
