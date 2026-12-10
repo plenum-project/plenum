@@ -604,14 +604,36 @@ source, never both.
 1. **Add the source** (Data sources, Sync sources, Sources; or `plenum sync
    add`). An admin's. Plenum shows a token once and keeps only its hash.
 2. **Give the sender the token and Plenum's address.**
-3. **The sender sends its point list.** The points show on Data sources
-   under Sync sources, in the groups the source keeps them in (a site, a
-   folder): one row a group, where a device has one row. Nothing is in the
-   model yet.
-4. **Bind the points that are wanted**, on Data integration, exactly as a
-   device's learned points are bound. A bound point is published and
-   streamed like any other.
+3. **The sender sends its point list.** Nothing is in the model yet.
+4. **Bind the points that are wanted**, on Data integration. The source is
+   one entry under Devices and opens as its own tree: its sites (the
+   `group` of each point), each site's equipment (`attributes.equip`, where
+   the sender gives one), then the points, each Bound or Unbound. A point
+   is dragged onto what it belongs to as a device's learned point is. A
+   bound point is published and streamed like any other.
 5. From then on the sender sends each bound point's new samples.
+
+### How a source is shown (0.30.1)
+
+A sync source is one data source to a person, as one BACnet network is,
+however many sites it covers. So:
+
+- **Data sources** lists one row a source. Its **Points** are only the
+  points that are in the model: a source may list a hundred thousand
+  points of which a few hundred are wanted, and a flat list of all of them
+  helps nobody. The source's sites are a second tool (**Sites**), for
+  switching one off or changing its pace.
+- **Data integration, Bind** is where all of what the source lists is
+  seen, as a tree read one level at a time: `sync_tree(source)` gives the
+  sites with their counts, `sync_tree(source, site)` a site's equipment,
+  `sync_tree(source, site, equip)` the points (at most 2,000 an
+  equipment; `find` and `unbound` narrow every level). `sync_points(source)`
+  is the bound list. Both are on the web API
+  (`/api/sync-sources/{code}/tree`, `/points`), the shell (`plenum sync
+  points`) and the tools.
+
+Storage did not change: a site is still a `connection`, which is what
+gives it a pace and a switch. Only what is shown did.
 
 ### The three calls
 

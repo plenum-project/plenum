@@ -10,7 +10,7 @@
 const class PlenumConfig
 {
   ** Name and version this sender gives itself in every call.
-  static const Str sender := "plenumHistory 0.31.0"
+  static const Str sender := "plenumHistory 0.30.1"
 
   ** Plenum's address, such as https://plenum.example.org (no trailing slash kept)
   const Str plenumUri

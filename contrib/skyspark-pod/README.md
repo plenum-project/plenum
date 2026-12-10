@@ -21,9 +21,8 @@ their history in one.
 ## What you need
 
 - SkySpark 3.1 (built and tested against 3.1.12).
-- The built `plenumHistory.pod`, attached to Plenum's GitHub release. You
-  do not compile it.
-- For the point list and new data: Plenum 0.30.0 or later, reachable from
+- The built `plenumHistory.pod`, in this folder. You do not compile it.
+- For the point list and new data: Plenum 0.30.1 or later, reachable from
   the SkySpark server over HTTP(S), and a sync source's token.
 - For past data only: the analytics store (ClickHouse) Plenum publishes to,
   reachable from the SkySpark server on its HTTP port, and a user that may

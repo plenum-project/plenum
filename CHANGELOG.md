@@ -5,6 +5,61 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.30.1
+
+### A sync source is one data source, and opens as a tree
+
+0.30.0 showed a sync source as one row for each of its sites, each with a
+flat list of points. A source that covers a hundred sites was a hundred
+rows, and nothing said they were one system. Now it is shown the way a
+person thinks of it.
+
+- **Data sources: one row a source.** Sync sources opens on **Sources**.
+  **Points** on a source's row lists only its points that are in the
+  model: the name each has there, what it is on, where the source keeps
+  it, and the time of its newest sample.
+- **Data integration, Bind: the source opens as its own tree.** One entry
+  under Devices; click it for its sites, a site for its equipment, an
+  equipment for its points, each marked Bound or Unbound, with bound of
+  listed beside every level. Each level is read when it is opened, so a
+  source with a great many points opens at once.
+- **Find and narrow.** A find box inside the source keeps the points and
+  equipment that match; **unbound** leaves out what is already in the
+  model.
+- **Bind as before, and by the equipment.** Drag a point, or pick several
+  and drag them; drag an opened equipment to take all of its unbound
+  points.
+- **Sites** (was Groups) keeps one row a site, to switch one off or change
+  its pace.
+- `plenum sync points CODE` on the host, `/api/sync-sources/{code}/tree`
+  and `/points` on the web API, and `sync_tree` and `sync_points` for a
+  connected assistant.
+
+A sender says which equipment a point is on with `attributes.equip` in its
+point list. A point without one is under **No equipment**.
+
+### Fixed
+
+- A sync source that only asked what was wanted, or only sent samples, was
+  not marked as heard. It read **quiet**, and its sites **fail**, between
+  its point lists. No sample was lost.
+
+### A sender for SkySpark, in `contrib/`
+
+`contrib/skyspark-pod/` is `plenumHistory`, a sender that runs inside
+SkySpark 3.1: the project's point list (with each point's site and
+equipment), new data of the bound points, and past data into the history
+import landing table. Its source and the built pod are both there; the
+README has the install. It is optional: nothing in Plenum knows about
+SkySpark. It sends only points whose history is stored (not ones computed
+when read), and it can be told to trust a Plenum that uses its own
+certificate authority (`plenumCertFile`).
+
+### Upgrading
+
+No migration. Install the wheel and restart `plenum-web`. The node
+packages are unchanged but for the version number.
+
 ## 0.30.0
 
 ### Sync sources: a system that already holds samples sends them to Plenum

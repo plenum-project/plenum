@@ -21,7 +21,7 @@ class Build : BuildPod
   {
     podName = "plenumHistory"
     summary = "Sends a SkySpark project's points and history to Plenum"
-    version = Version("0.31.0")
+    version = Version("0.30.1")
     meta    = ["org.name":     "Plenum",
                "org.uri":      "https://github.com/plenum-project/plenum",
                "proj.name":    "Plenum",
