@@ -25,7 +25,7 @@ def database_url(url: str | None = None) -> str:
     return url
 
 
-# Who a connection is working for, and how they came in: ("gabe", "web").
+# Who a connection is working for, and how they came in: ("alice", "web").
 # `connect` tells the database, and the database keeps what that person
 # changes (migration 0064, docs/activity.md). Unset, the connection is
 # Plenum's own work (a scheduled job, a node) and nothing is kept.

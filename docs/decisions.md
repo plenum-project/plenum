@@ -95,7 +95,7 @@ got there.
 - **Archibus adapter = the CSV adapter.** The first owner's spatial data arrives as
   CSV exports from the Archibus site; there is no API path today. The only
   work is a column mapping.
-- **Decisions live here, not in the BIP plan**, until the project is
+- **Decisions live here, not in any one site's plan**, until the project is
   further along.
 
 ## 2026-11-02
@@ -166,8 +166,8 @@ got there.
 - **Pilot deployment target: a dedicated database host (the pilot host).**
   Plenum's Postgres runs on its own VM, not alongside the agent or the
   analytics store. Nothing deployed yet; the development database is
-  throwaway. The VOLTTRON spike may need the Novant pilot node stopped
-  while it runs, so it is scheduled, not opportunistic.
+  throwaway. The VOLTTRON spike may need another BACnet collector on the
+  same host stopped while it runs, so it is scheduled, not opportunistic.
 - **Area and height are optional; secondary sources enrich.** Not every
   owner has them (Archibus has area, not height). Both are attributes, so
   a room without them is valid and the completeness query names the gap.
@@ -1485,7 +1485,7 @@ got there.
     wheel. Both load only when the diagram is opened, so the rest of the app
     is no heavier.
   - **Next, in this order** (the operator's question was whether building on
-    the diagram, as Novant does, is too ambitious; it is three steps, not
+    the diagram, as some commercial tools do, is too ambitious; it is three steps, not
     one): 1 this, read-only; 2 linking by drawing — connect two boxes to
     make a feeds link, delete a line to remove one — which needs saved
     positions, since a layout that regenerates under an edit moves the boxes
@@ -2488,7 +2488,7 @@ got there.
     a better way to model, or a better store changes one part only.
   - **Contracts:** model → storage is defined (`publish.md`); model →
     ingestion (the point list) and ingestion → storage (the sample table)
-    are the points work; storage → readers is a known coupling (BIP queries
+    are the points work; storage → readers is a known coupling (a reader queries
     ClickHouse SQL directly), written down, not solved.
 - **An attribute load takes its rows in the call (0.14.4, no migration).**
   Found loading gross area and year built for the owner's buildings from a
