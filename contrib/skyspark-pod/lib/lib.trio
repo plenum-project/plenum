@@ -1,0 +1,11 @@
+//
+// Copyright (c) 2026, the Plenum authors
+// Licensed under the Apache License, Version 2.0
+//
+
+--------------------------------------------------------------------------
+def: ^lib:plenumHistory
+depends: [^lib:ph, ^lib:axon, ^lib:hx]
+doc: "Sends this project's points and history to Plenum"
+typeName: "plenumHistory::PlenumHistoryLib"
+--------------------------------------------------------------------------

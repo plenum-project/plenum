@@ -2272,6 +2272,24 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     def sync_sources():
         return run(lambda c: sync_ops.sync_sources(c).to_dict())
 
+    @app.get("/api/sync-sources/{code}/tree")
+    def sync_sources_tree(
+        code: str,
+        site: str | None = None,
+        equip: str | None = None,
+        find: str | None = None,
+        unbound: bool = False,
+    ):
+        """One level of a source's points: its sites, a site's equipment, or
+        an equipment's points (`equip=` with nothing after it is the points
+        on no equipment)."""
+        return run(lambda c: sync_ops.sync_tree(c, code, site, equip, find, unbound).to_dict())
+
+    @app.get("/api/sync-sources/{code}/points")
+    def sync_sources_points(code: str):
+        """The source's points that are in the model."""
+        return run(lambda c: sync_ops.sync_points(c, code).to_dict())
+
     @app.post("/api/sync-sources")
     def sync_sources_post(body: SyncSourceIn, request: Request):
         return run(

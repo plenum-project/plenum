@@ -862,6 +862,57 @@ def cmd_sync(args: argparse.Namespace) -> int:
                 )
             _emit(args, r, "\n".join(lines) or "no sync sources")
             return 0
+        if args.action == "points":
+            try:
+                if args.bound:
+                    r = sync.sync_points(conn, args.code)
+                    lines = [
+                        f"{p.site} / {p.equip or '(no equipment)'} / {p.source_name}"
+                        f"  ->  {p.name}"
+                        + (f" on {p.on}" if p.on else "")
+                        + (
+                            f"  through {p.received_through:%Y-%m-%d %H:%M} UTC"
+                            if p.received_through
+                            else "  nothing received"
+                        )
+                        for p in r.points
+                    ]
+                    _emit(args, r, "\n".join(lines) or "no bound points")
+                    return 0
+                site = None
+                if args.site:
+                    sites = sync.sync_tree(conn, args.code).sites
+                    site = next((x["id"] for x in sites if args.site in (x["name"], x["id"])), None)
+                    if site is None:
+                        raise LookupError(f"{args.code} has no site {args.site!r}")
+                r = sync.sync_tree(
+                    conn, args.code, site, args.equip, args.find, unbound=args.unbound
+                )
+            except LookupError as exc:
+                print(exc, file=sys.stderr)
+                return 1
+            if r.level == "sites":
+                lines = [
+                    f"{x['name']}: {x['points']:,} points on {x['equips']:,} equipment, "
+                    f"{x['bound']:,} bound" + ("" if x["enabled"] else " (switched off)")
+                    for x in r.sites
+                ]
+            elif r.level == "equips":
+                lines = [
+                    f"{x['name'] or '(no equipment)'}: {x['points']:,} points, {x['bound']:,} bound"
+                    for x in r.equips
+                ]
+            else:
+                lines = [
+                    f"{'bound  ' if p.bound_to else 'unbound'}  {p.name}"
+                    + (f" [{p.unit}]" if p.unit else "")
+                    + f"  {p.external_id}"
+                    for p in r.points
+                ]
+                if r.truncated:
+                    lines.append("... more: narrow with --find")
+            _emit(args, r, "\n".join(lines) or "nothing")
+            return 0
         if args.action == "add":
             r = sync.add_sync_source(
                 conn, args.code, args.label, by=_cli_actor(), commit=args.commit
@@ -2685,6 +2736,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     ys = s.add_subparsers(dest="action", required=True)
     ys.add_parser("list", help="the sync sources, and what each last said and sent")
+    x = ys.add_parser(
+        "points",
+        help="a source's points as a tree: its sites; with --site that site's equipment; "
+        "with --equip too, the points. --bound lists the points in the model",
+    )
+    x.add_argument("code", help="the sync source")
+    x.add_argument("--site", help="a site, by its name")
+    x.add_argument("--equip", help='an equipment of that site ("" for points on none)')
+    x.add_argument("--find", help="only points whose name, id or equipment contains this")
+    x.add_argument("--unbound", action="store_true", help="only points not yet in the model")
+    x.add_argument("--bound", action="store_true", help="the points in the model, in one list")
     x = ys.add_parser("add", help="add a sync source; prints its token once")
     x.add_argument("code", help="a short name: lowercase letters, digits and dashes")
     x.add_argument("--label", help="what people call it")

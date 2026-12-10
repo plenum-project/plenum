@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { CHANGED, api, type Connection, type LearnedPoint } from "../api";
+import { CHANGED, api, syncApi, type Connection, type LearnedPoint, type SyncSource } from "../api";
 import { ClassIcon } from "../icons";
 import { Loading } from "../States";
+import SyncTree from "../SyncTree";
 
 // The Devices pane (decisions 2026-11-06, 2026-11-10): open a device, see
 // what it exposes, drag points onto an equipment (Mechanical) or onto
@@ -10,12 +11,15 @@ import { Loading } from "../States";
 // carries the points of more than one equipment. A controller itself is not
 // dragged. Nothing here writes; the drop does, after the points are named. The
 // "Data source" dropdown narrows the list to one kind (BACnet, Distech REST…).
+// A sync source is one entry, not one per site: it opens as its own tree
+// (SyncTree; decision 2026-12-10).
 
 const KIND_LABELS: Record<string, string> = {
   bacnet: "BACnet",
   modbus: "Modbus",
   "distech-rest": "Distech REST",
   jasper: "Niagara (Jasper)",
+  sync: "Sync sources",
 };
 
 export type DragPayload = { type: "point"; ids: string[]; connection: string };
@@ -45,6 +49,7 @@ export default function ConnectionsPane({
   title?: React.ReactNode; // in place of the "Devices" heading
 }) {
   const [conns, setConns] = useState<Connection[]>([]);
+  const [sources, setSources] = useState<SyncSource[]>([]);
   const [filter, setFilter] = useState("");
   const [kind, setKind] = useState(() => localStorage.getItem("draft.panekind") ?? "");
   const [openId, setOpenId] = useState<string | null>(null);
@@ -52,7 +57,11 @@ export default function ConnectionsPane({
   const [err, setErr] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
 
-  const load = () => api.connections().then((r) => setConns(r.connections)).catch((e) => setErr(e.message));
+  const load = () => {
+    // a sync source's sites are its tree, not devices of their own
+    api.connections().then((r) => setConns(r.connections.filter((c) => c.kind !== "sync"))).catch((e) => setErr(e.message));
+    syncApi.sources().then((r) => setSources(r.sources)).catch(() => setSources([]));
+  };
   useEffect(() => {
     load();
     window.addEventListener(CHANGED, load);
@@ -63,7 +72,7 @@ export default function ConnectionsPane({
     setPoints(null);
   }, [openId]);
   useEffect(() => {
-    if (!openId) return;
+    if (!openId || openId.startsWith("sync:")) return;
     api.learnedPoints(openId).then((r) => {
         setPoints(r.points);
         // what was just bound is no longer picked
@@ -72,7 +81,7 @@ export default function ConnectionsPane({
       .catch(() => setPoints([]));
   }, [openId, conns]);
 
-  const kinds = [...new Set(conns.map((c) => c.kind))].sort();
+  const kinds = [...new Set([...conns.map((c) => c.kind), ...(sources.length ? ["sync"] : [])])].sort();
   const useKind = kinds.includes(kind) ? kind : ""; // a kind with no devices left shows all
   const f = filter.trim().toLowerCase();
   const shown = conns.filter(
@@ -80,6 +89,8 @@ export default function ConnectionsPane({
       (!useKind || c.kind === useKind) &&
       (!f || c.label.toLowerCase().includes(f) || (c.group ?? "").toLowerCase().includes(f) || c.address.includes(f)),
   );
+
+  const shownSources = sources.filter((s) => (!useKind || useKind === "sync") && (!f || s.label.toLowerCase().includes(f) || s.code.includes(f)));
 
   return (
     <div className="panel conn-pane">
@@ -116,12 +127,23 @@ export default function ConnectionsPane({
         onChange={(e) => setFilter(e.target.value)}
         style={{ width: "100%", marginTop: 6 }}
       />
-      {conns.length === 0 ? (
+      {conns.length === 0 && sources.length === 0 ? (
         <p className="muted small">
           No devices yet. Add them in the Data sources workflow.
         </p>
       ) : null}
       <div className="conn-list">
+        {shownSources.map((s) => (
+          <SyncTree
+            key={s.code}
+            source={s}
+            open={openId === `sync:${s.code}`}
+            onToggle={() => setOpenId(openId === `sync:${s.code}` ? null : `sync:${s.code}`)}
+            picked={picked}
+            setPicked={setPicked}
+            drag={(e, ids) => startDrag(e, { type: "point", ids, connection: s.label })}
+          />
+        ))}
         {shown.map((c) => (
           <div key={c.id}>
             <div

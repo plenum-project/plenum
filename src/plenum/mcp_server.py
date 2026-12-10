@@ -2727,6 +2727,48 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             return sync.sync_sources(conn).to_dict()
 
     @server.tool(
+        annotations=READ,
+        description=(
+            "A sync source's points as a tree, one level a call (a source can list a hundred "
+            "thousand points). With only `source`: its sites, each with its id, how many "
+            "points it lists, how many are bound and how many equipment it has. With `site` "
+            "(a site's id from the first call): that site's equipment as the source names "
+            'it; "" is the points on no equipment. With `site` and `equip`: the points, each '
+            "with the id `bind_points` takes and bound_to when it is in the model. `find` "
+            "keeps the points whose name, id or equipment contains the text, at every level; "
+            "`unbound` keeps those not yet in the model."
+        ),
+    )
+    @guard
+    def sync_tree(
+        source: str,
+        site: str | None = None,
+        equip: str | None = None,
+        find: str | None = None,
+        unbound: bool = False,
+    ) -> dict[str, Any]:
+        from plenum.ops import sync
+
+        with db() as conn:
+            return sync.sync_tree(conn, source, site, equip, find, unbound).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The points of a sync source that are in the model: each with its name there and "
+            "what it is on, what the source calls it, its site and equipment at the source, "
+            "the time of its newest sample received (received_through) and how many samples "
+            "it has taken. missing: the source no longer lists it."
+        ),
+    )
+    @guard
+    def sync_points(source: str) -> dict[str, Any]:
+        from plenum.ops import sync
+
+        with db() as conn:
+            return sync.sync_points(conn, source).to_dict()
+
+    @server.tool(
         annotations=WRITE,
         description=(
             "Add a sync source: a system that will send Plenum its points and their samples. "

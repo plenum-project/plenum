@@ -3936,3 +3936,29 @@ got there.
   - **Left for later:** a sender for a particular historian, landing rows
     matched by a synced point's binding, data quality that knows a source
     runs behind, removing a source.
+
+- **2026-12-10, 0.30.1: a sync source is shown as one data source, and
+  bound from a tree.** 0.30.0 showed a source as one row a site on Data
+  sources, each a flat list: a source of many sites did not read as one
+  system.
+  - **One row a source on Data sources; its Points are the bound ones.**
+    What a source lists may be a thousand times what is wanted.
+  - **All of what it lists is on Data integration, as a tree**: site,
+    equipment, points, each Bound or Unbound, read a level at a time
+    (`sync_tree`). The equipment is what the sender puts in
+    `attributes.equip`; nothing in Plenum knows whose word it is.
+  - **Storage is unchanged.** A site is still a `connection`, which gives
+    it a pace and a switch; only the screens and two read calls are new.
+  - **`get_setting` ends the caller's transaction**, which is how 0.30.0
+    lost a source's "last heard" on two of its three calls. What reads a
+    setting after a write now reads it on its own cursor.
+  - **The SkySpark sender is `contrib/skyspark-pod`**: its source for
+    whoever wants to read what runs inside their historian with a Plenum
+    token, and the built pod beside it, because building it needs
+    SkySpark's own libraries and so cannot be done in this repository's
+    checks. It is developed outside this repository and copied in.
+  - **It sends only stored history.** A point whose history is computed
+    when read has nothing to copy and is left out of the point list.
+  - **It can trust one named certificate authority** (`plenumCertFile`),
+    since a Plenum behind `tls internal` is common and a JVM does not
+    trust it.

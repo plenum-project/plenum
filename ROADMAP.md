@@ -11,9 +11,9 @@ brought is in [`CHANGELOG.md`](CHANGELOG.md); how the plan got here is in
 - **An existing historian as a source, the rest of it.** 0.29.0 copies
   past samples from a landing table in the store into point data, and
   0.30.0 takes new samples from a system that already holds them (a sync
-  source), each with a file as the example sender. Next: a sender that
-  runs inside an existing historian, for both, and proposing which of its
-  points is which of Plenum's.
+  source), each with a file as the example sender. 0.30.1 adds a sender
+  that runs inside one historian (`contrib/skyspark-pod`). Next: proposing
+  which of its points is which of Plenum's.
 - **A Niagara connector.** Today it is a placeholder. The contract a
   connector implements is [`docs/connector-interface.md`](docs/connector-interface.md).
 - **An easier first run.** One command that starts Plenum, Postgres and the

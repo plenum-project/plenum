@@ -14,7 +14,7 @@ This is where a device's points are joined to the model: put on the equipment or
 
 A controller is not an equipment. One controller often carries the points of several equipment, so points are put on equipment one equipment at a time.
 
-1. On the right, under **Devices**, click a device to see its points. Beside each point's name is its object on the device, in the short form: AV1, BI3, MSV2 (for a Modbus point, its register: HR100). Hover it for the full identifier.
+1. On the right, under **Devices**, click a device to see its points. (A sync source opens as a tree instead: see Sync sources below.) Beside each point's name is its object on the device, in the short form: AV1, BI3, MSV2 (for a Modbus point, its register: HR100). Hover it for the full identifier.
 2. Drag a point onto a row on the left, or onto the **Points** list of what is selected. To move several at once, click each one to pick it, then drag any of them.
 3. A dialog lists each point with the name it has on the device. For each, type a few letters of what it is and choose from the list: "zone air temp" finds Zone Air Temperature Sensor. The list is Brick's point names.
 4. Click **Add point**.
@@ -173,14 +173,17 @@ What to know:
 
 Some points are not on a device Plenum can read. They are held by another system that already has their samples, each with its own time: an existing historian, utility interval data, a vendor's feed. Plenum calls that system a sync source. It is not read. A small program on its side, the sender, sends to Plenum.
 
-- On Data sources, the **Sync sources** kind has three tools: **Groups**, **Sources** and **How often**.
+- A sync source is one data source, however many sites it covers. On Data sources, the **Sync sources** kind has three tools: **Sources**, **Sites** and **How often**.
 - **Sources** lists each source: whether it is sending, when it was last heard, how many of its points are bound, and how many samples were taken and not taken. An admin adds one with **Add and show its token**. The token is shown once; copy it and put it in the sender with this Plenum's address. **New token…** replaces a token, and the sender sends nothing until it has the new one.
-- **Groups** lists the source's points the way the source groups them, such as by site. A group stands where a device stands: one row, with its points below when selected. There is nothing to ping or learn; the list is what the source sent.
-- Bind a source's points here on Data integration exactly as a device's. Only a bound point takes samples.
+- **Points** on a source's row lists only its points that are in the model: the name each has there, what it is on, where the source keeps it, and the time of its newest sample. The rest of what the source lists is not shown there.
+- To bind, come here to Data integration. Under **Devices** the source is one entry. Click it and it opens as the source's own tree: its sites, then each site's equipment, then the points, each marked **Bound** or **Unbound**. The numbers beside a site or an equipment are bound of listed. Nothing below a level is read until you open it, so a source with a great many points opens at once.
+- The find box inside the source narrows the tree to the points and equipment that match, and **unbound** leaves out what is already in the model.
+- Drag a point onto what it belongs to, as with a device's point. Click points to pick several, then drag any of them. Drag an opened equipment to take all of its unbound points at once. Only a bound point takes samples.
+- **Sites** lists the source's sites one row each, to switch a site off or give it a different pace. There is nothing to ping or learn. A site's points there are also only the bound ones.
 - **How often** is how often the source is asked to send what is new: every 15 minutes unless changed.
 - A synced point's samples carry the source's times. They can arrive hours late and still land at the right time. They have no alarm, fault or override flags.
 - A sample older than Plenum keeps (Settings, Keep samples in Plenum) is not taken this way. Past data goes through Import history on the Publish page.
-- A group reads **ok** while its sender keeps calling Plenum, and **fail** when nothing has been heard for three of its intervals.
+- A source reads **sending** while its sender keeps calling Plenum, and **quiet** when nothing has been heard for three of its intervals. Its sites read **ok** and **fail** the same way.
 
 ## Many points at once: a table
 

@@ -1059,8 +1059,10 @@ HTTPS from the sending system to Plenum.
    export PLENUM_SYNC_TOKEN=pln_...
    python3 examples/sync-sender/sync_sender.py points.csv samples.csv --loop
    ```
-3. **Bind its points** on Data integration. They are under Data sources,
-   Sync sources, Groups.
+3. **Bind its points** on Data integration: the source is one entry under
+   Devices and opens as its sites, their equipment and their points
+   (0.30.1). `plenum sync points historian` lists the same from the host;
+   add `--bound` for only what is in the model.
 4. **Check it**: `plenum sync list` says when each source was last heard,
    how many points are bound, and how many samples were taken and not
    taken, with the last reason.
@@ -1072,7 +1074,7 @@ Things to know:
   History import (9.2).
 - **The sender keeps no state.** It asks Plenum what each point has and
   sends what is newer, so it can be restarted or reinstalled freely.
-- **How often** it is asked to send is the tuning of its groups: 15
+- **How often** it is asked to send is the tuning of its sites: 15
   minutes unless changed on Data sources.
 - **A call is at most 8 MB**: 5,000 points or 50,000 samples. A sender
   sends more in parts.
@@ -1704,6 +1706,7 @@ A fresh install needs none of this table.
 | 0.28.3 | 0067 | **0.28.2's speed-up now holds on a running install.** A token being used, a sign-in, the send recording its run and the virtual points job recording its progress no longer count as changes to the model, so what Home and Publish keep is no longer thrown away within minutes. Diagnostics, System, **Model last changed** says when the model last changed and which table it was. Settings, Nodes shows first and fills in its count of a day's samples afterwards. Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
 | 0.29.0 | 0068 | **History import: a building's past samples, copied into point data.** On **Publish**, a building whose point data has been started has **Import history…** in its Point data column. Past samples are sent to a landing table Plenum makes in the analytics store (`history_landing`: source id, time, value), by **Send a file…** or `plenum history load`, or by anything that can insert there. **Copy into point data** then copies them a month at a time, each row under the published point that carries its source id as its historian id, marked `source = historian`. A point's history stops at its first sample from Plenum; a number in another unit is converted or the point is left out and named; copying twice adds nothing. Source ids no point claims are listed. `plenum history status`, `load`, `copy`, `clear`, `start` and `remove`, with matching tools for a connected assistant. A model point can now be given a historian id after it is bound (`set_historian_id`). Data quality checks do not yet run over imported history. Run `plenum migrate`, restart `plenum-web`. Needs the analytics store; the node packages are unchanged but for the version number. See runbook 9.2 and `publish.md`, History import. |
 | 0.30.0 | 0069 | **Sync sources: a system that already holds samples sends them to Plenum.** A second kind of data source beside devices. An admin adds a source on **Data sources**, under the new **Sync sources** kind, or with `plenum sync add`, and is shown its token once. A sender on that system sends its point list, which shows as groups of points and is bound on Data integration like a device's; from then on it sends each bound point's new samples, with the source's own times (`/api/sync/points`, `/api/sync/wanted`, `/api/sync/samples`). Plenum holds how far each point has been received, so a sender keeps no state. Only bound points take samples, and none older than Postgres keeps. A synced point is `origin = sync` in the store, its samples `source = sync`. `examples/sync-sender/` is a reference sender that reads CSV files. No sender for a particular historian ships yet. Run `plenum migrate`, restart `plenum-web`. A proxy in front of Plenum must allow an 8 MB body on `/api/sync/`. The node packages are unchanged but for the version number. See runbook 8.10 and `data-integration.md`, Sync sources. |
+| 0.30.1 | none | **A sync source is shown as one data source, and opens as a tree.** On Data sources a sync source is one row and its **Points** are only the ones in the model; its sites are under **Sites**. On Data integration, Bind, the source is one entry that opens as its sites, their equipment and their points, each Bound or Unbound, read a level at a time (`plenum sync points`, `/api/sync-sources/{code}/tree` and `/points`). **Fixed:** a source that only asked what was wanted or sent samples was not marked as heard, so it read *quiet* between its daily point lists. **New in `contrib/skyspark-pod/`:** `plenumHistory`, a sender that runs inside SkySpark 3.1 (point list, new data, past data to the landing table), as source and as a built pod; optional, and nothing in Plenum depends on it. No migration: install the wheel and restart `plenum-web`. The node packages are unchanged but for the version number. |
 
 **Swapping the node packages at 0.16.0.** The old and the new Distech
 package hold the same files, so take the old one out first. On the Plenum
