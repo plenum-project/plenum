@@ -5,6 +5,8 @@
 
 using web
 using util
+using inet
+using crypto
 
 **
 ** The two connections: to Plenum (the point list, what is wanted, new
@@ -22,6 +24,7 @@ const class PlenumHttp
     cfg.needPlenum
     c := WebClient(Uri.fromStr(cfg.plenumUri + path))
     c.reqHeaders["Authorization"] = "Bearer " + cfg.plenumToken
+    if (!cfg.plenumCertFile.isEmpty) c.socketConfig = trusting(cfg.plenumCertFile)
     Int code := 0
     Str text := ""
     try
@@ -39,6 +42,14 @@ const class PlenumHttp
       }
       code = c.resCode
       text = c.resStr
+    }
+    catch (Err e)
+    {
+      what := e.toStr
+      if (what.contains("SSLHandshake") || what.contains("PKIX") || what.contains("certificate"))
+        throw Err("this server does not trust Plenum's HTTPS certificate. Save Plenum's certificate " +
+                  "(Settings, Download certificate) on this server and name the file in plenumCertFile. [$what]")
+      throw e
     }
     finally { c.close }
     if (code == 403)
@@ -69,6 +80,21 @@ const class PlenumHttp
     finally { c.close }
     if (code != 200) throw Err("the store answered $code: " + clip(text))
     return text
+  }
+
+  **
+  ** Socket settings that trust the certificates in a PEM file, and only
+  ** those, for the connection to Plenum.
+  **
+  private static SocketConfig trusting(Str path)
+  {
+    file := File.os(path)
+    if (!file.exists) throw Err("plenumHistory: plenumCertFile not found: $path")
+    store := Crypto.cur.loadKeyStore(null)
+    certs := Crypto.cur.loadX509(file.in)
+    if (certs.isEmpty) throw Err("plenumHistory: no certificate in $path")
+    certs.each |Cert cert, Int i| { store.setTrust("plenum$i", cert) }
+    return SocketConfig.cur.copy { it.truststore = store }
   }
 
   private static Str clip(Str s) { s.size > 300 ? s[0..<300] : s }

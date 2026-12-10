@@ -7,6 +7,11 @@
 plenumUri   = https://plenum.example.org
 plenumToken =
 
+# Only for a Plenum with a self-signed certificate: the path of Plenum's
+# certificate on this server (download it from Plenum: Settings, Download
+# certificate).  Forward slashes work on Windows too: C:/Skyspark/etc/plenum-ca.crt
+plenumCertFile =
+
 # Which records are this project's points.  Any filter.
 pointFilter = point and his
 

@@ -120,6 +120,7 @@ plenumHistoryPast:  points=1842 ok=1841 err=1 written=48210377 skipped=120 write
 |---|---|---|
 | `plenumUri` | | Plenum's address |
 | `plenumToken` | | The sync source's token |
+| `plenumCertFile` | | Plenum's certificate (PEM), when it is self-signed; see below |
 | `pointFilter` | `point and his` | Which records are points |
 | `attributeTags` | `navName,tz,bacnetCur,…` | Tags sent with each point as attributes |
 | `pointsEveryHours` | `24` | How often the point list is sent again |
@@ -131,6 +132,20 @@ plenumHistoryPast:  points=1842 ok=1841 err=1 written=48210377 skipped=120 write
 | `batchRows` | `100000` | Past data: rows held before a write |
 | `flushPauseMs` | `0` | Past data: pause after each write, to go easy on a slow link |
 | `parallelism` | `1` | Past data: points read at once |
+
+## A Plenum with a self-signed certificate
+
+A Plenum installed by the runbook with `tls internal` signs its own HTTPS
+certificate, and SkySpark's Java does not trust it. `plenumHistoryPing()`
+says so. Download the certificate from Plenum (Settings, Download
+certificate), save it on the SkySpark server, and name it:
+
+```
+plenumCertFile = C:/Skyspark/etc/plenum-ca.crt
+```
+
+It is a public certificate, not a key. Only the connection to Plenum
+trusts it; nothing else in SkySpark changes.
 
 ## Things to know
 

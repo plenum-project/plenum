@@ -18,6 +18,10 @@ const class PlenumConfig
   ** The sync source's token, from Plenum (Data sources, Sync sources)
   const Str plenumToken
 
+  ** Plenum's own certificate (a PEM file), for a Plenum whose HTTPS
+  ** certificate is self-signed.  Empty: the server's usual trust is used.
+  const Str plenumCertFile
+
   ** Which records are this project's points
   const Str pointFilter
 
@@ -77,6 +81,7 @@ const class PlenumConfig
     {
       it.plenumUri        = trimSlash(p.get("plenumUri", ""))
       it.plenumToken      = p.get("plenumToken", "").trim
+      it.plenumCertFile   = p.get("plenumCertFile", "").trim
       it.pointFilter      = p.get("pointFilter", "point and his").trim
       it.attributeTags    = names(p.get("attributeTags", "navName,tz,bacnetCur,bacnetHis,bacnetConnRef,haystackCur,haystackHis,haystackConnRef"))
       it.pointsEveryHours = p.get("pointsEveryHours", "24").toInt.max(1)

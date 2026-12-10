@@ -36,6 +36,7 @@ class Build : BuildPod
       "inet 1.0",
       "web 1.0",
       "util 1.0",
+      "crypto 1.0",
       "haystack 3.1",
       "axon 3.1",
       "folio 3.1",
