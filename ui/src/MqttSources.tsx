@@ -137,20 +137,19 @@ function SourceForm({
   }
 
   const row = (label: string, tip: string, field: React.ReactNode) => (
-    <tr>
-      <td className="muted" data-tip={tip} style={{ whiteSpace: "nowrap", verticalAlign: "top", paddingTop: 6 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "110px minmax(0, 1fr)", gap: 10, alignItems: "start", marginTop: 8 }}>
+      <span className="muted" data-tip={tip || undefined} style={{ paddingTop: 6 }}>
         {label}
-      </td>
-      <td>{field}</td>
-    </tr>
+      </span>
+      <div style={{ minWidth: 0 }}>{field}</div>
+    </div>
   );
   return (
     <div className="modal-back">
-      <form className="modal" style={{ maxWidth: 680 }} onSubmit={(e) => void save(e)}>
+      <form className="modal" style={{ maxWidth: 720, width: "100%" }} onSubmit={(e) => void save(e)}>
         <h3>{editing ? `${editing.label}` : "Add an MQTT source"}</h3>
         {err ? <div className="err">{err}</div> : null}
-        <table className="checks thin" style={{ width: "100%" }}>
-          <tbody>
+        <div>
             {editing
               ? null
               : row(
@@ -163,7 +162,7 @@ function SourceForm({
               "Broker",
               "the broker's name or address, and its port. Left empty, the port is 8883 with encryption and 1883 without",
               <span className="row" style={{ gap: 6 }}>
-                <input placeholder="name or address" value={f.host} onChange={(e) => set({ host: e.target.value })} style={{ flex: 1 }} />
+                <input placeholder="name or address" value={f.host} onChange={(e) => set({ host: e.target.value })} style={{ flex: 1, minWidth: 0 }} />
                 <input placeholder={f.tls ? "8883" : "1883"} value={f.port} onChange={(e) => set({ port: e.target.value })} style={{ width: 80 }} />
               </span>,
             )}
@@ -224,17 +223,14 @@ function SourceForm({
               </select>,
             )}
             {presets[f.preset] ? (
-              <tr>
-                <td />
-                <td className="muted small">{presets[f.preset].about}</td>
-              </tr>
+              row("", "", <span className="muted small">{presets[f.preset].about}</span>)
             ) : null}
             {row(
               "Topics",
               "what Plenum subscribes to, one a line. + stands for one part of a topic, # for all that follows",
               <textarea rows={2} className="mono" value={f.topics} onChange={(e) => set({ topics: e.target.value })} style={{ width: "100%" }} />,
             )}
-            {f.preset === "custom" || json
+            {f.preset === "custom"
               ? row(
                   "Layout",
                   "where in a topic and a message things are. A path is names joined by dots, such as deviceInfo.deviceName",
@@ -299,9 +295,8 @@ function SourceForm({
                   </span>,
                 )
               : null}
-          </tbody>
-        </table>
-        <div className="row" style={{ marginTop: 12, gap: 6 }}>
+        </div>
+        <div className="row" style={{ marginTop: 14, gap: 6 }}>
           <button
             className="primary"
             type="submit"
@@ -376,7 +371,6 @@ export function MqttSourcesTool({ onDone }: { onDone: () => void }) {
                   <th data-tip="samples taken since it was added. Not taken: older than Plenum keeps, or ahead of Plenum's clock. Values nobody bound are not kept and are not counted here">
                     samples
                   </th>
-                  <th />
                 </tr>
               </thead>
               <tbody>
@@ -384,6 +378,13 @@ export function MqttSourcesTool({ onDone }: { onDone: () => void }) {
                   <tr key={s.code} className={(pointsOf === s.code ? "sel " : "") + (s.enabled ? "" : "off")}>
                     <td>
                       {s.label} <span className="muted mono">{s.code}</span>
+                      {admin ? (
+                        <div style={{ marginTop: 2 }}>
+                          <button className="small" onClick={() => setForm({ editing: s, start: editOf(s, presets) })}>
+                            Edit…
+                          </button>
+                        </div>
+                      ) : null}
                     </td>
                     <td>
                       <span className="mono" data-tip={`connects as ${s.client_id}`}>
@@ -395,7 +396,10 @@ export function MqttSourcesTool({ onDone }: { onDone: () => void }) {
                         </span>
                       )}
                       <div className="small muted">
-                        login {s.credential ?? "none"} · <span className="mono">{s.topics.join(", ")}</span>
+                        login {s.credential ?? "none"}
+                      </div>
+                      <div className="small muted mono" style={{ wordBreak: "break-all" }}>
+                        {s.topics.join(", ")}
                       </div>
                     </td>
                     <td>
@@ -432,13 +436,6 @@ export function MqttSourcesTool({ onDone }: { onDone: () => void }) {
                           {" "}
                           · {n(s.refused)} not taken
                         </span>
-                      ) : null}
-                    </td>
-                    <td>
-                      {admin ? (
-                        <button className="small" onClick={() => setForm({ editing: s, start: editOf(s, presets) })}>
-                          Edit…
-                        </button>
                       ) : null}
                     </td>
                   </tr>

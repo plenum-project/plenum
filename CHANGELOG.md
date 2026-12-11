@@ -5,6 +5,50 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.31.0
+
+### MQTT sources: Plenum listens to a broker
+
+A third way samples arrive. A device is read by a node. A sync source sends
+through a sender written for it. An **MQTT source** is a broker that devices
+and systems already publish to: Plenum subscribes, and nothing is installed
+on their side. Plenum never publishes.
+
+- **Add a source** on **Data sources**, under the new **MQTT** kind, or with
+  `plenum mqtt add`: the broker's address and port, encrypted (TLS, the
+  default) or not, a login from the credential store, the topics to listen
+  to, and how its messages are read. An admin's.
+- **How messages are read is a layout**, picked once for a source. Three
+  come with Plenum: *LoRaWAN uplink* (a network server's decoded uplinks:
+  one message a report, several values in it, with the device's name, its
+  application and the time), *JSON, several values in a message*, and *One
+  value per topic*. A layout's fields can be set by hand for anything else.
+- **Devices and values list themselves.** The first time the listener hears
+  a device's value it is listed. On **Data integration** the source opens
+  as a tree (its groups, their devices, each device's values) and a value
+  is bound as any point is. Only a bound value keeps its samples.
+- **The message's own time is used** where it carries one; otherwise the
+  sample is stamped when the message arrives.
+- **A listener service.** `plenum mqtt run` (the `plenum-mqtt` service)
+  keeps one connection a source, takes up a change within seconds, and
+  holds samples while Postgres is away. The source's row says whether it
+  is connected, how many messages it heard, and how many its layout could
+  not read, with the last reason.
+- **Try before binding.** `plenum mqtt check CODE` connects under a name of
+  its own, listens for 20 seconds, shows the devices and values it read,
+  and writes nothing.
+- **Plenum connects under its own client name.** A broker keeps one
+  connection a name, so Plenum makes a name for each source and refuses
+  one that another of its sources uses. Give Plenum its own read-only
+  login on the broker.
+- Also on the tools (`mqtt_sources`, `add_mqtt_source`, `set_mqtt_source`)
+  and the web API (`/api/mqtt-sources`).
+- Not in this release: a broker that Plenum installs and manages, Sparkplug
+  B, decoding a device's raw payload, and publishing to a broker.
+- Migration 0074. The listener needs the `mqtt` extra and a service of its
+  own: see the Upgrading table in [`docs/runbook.md`](docs/runbook.md) and
+  its section 8.11.
+
 ## 0.30.9
 
 ### The placeholder source kind is removed

@@ -4068,3 +4068,44 @@ got there.
   - **A placeholder is not left in the product.** A kind that can be
     picked and cannot work reads as a promise. The MQTT source appears
     when it is built.
+
+- **2026-12-11, 0.31.0: an MQTT source is a sync source whose sender is
+  Plenum.** Plenum subscribes to a broker a site already runs.
+  - **Nothing new downstream.** A broker's values are held where a sync
+    source's are, and the listener calls the intake a sender calls, in the
+    same process. The tree on Bind, binding, the stream, publishing and
+    the rules for what is taken were written once for sync sources and
+    are not written again. The cost is that a group's "how often" profile
+    means "expected at least every" for MQTT; that is said on the screen.
+  - **A layout, not a parser per product.** Plain MQTT fixes no message
+    shape, so a person says which part of the topic is the device and
+    where the values, the time and the names are. A product's format is a
+    preset of that, not code: the first is a LoRaWAN network server's
+    decoded uplink.
+  - **Values list themselves; there is no Learn window.** The design
+    first had a person open a ten-minute window to see what a broker
+    carries. A sensor that reports every hour would be missed by it, and a
+    person would have to come back. The listener lists a value the first
+    time it hears it, to a cap of 50,000 a source, and that can be
+    switched off. Listing is cheap: nothing is kept for a value until it
+    is bound.
+  - **The message's time, else the arrival.** Which of the two a sample
+    got is not recorded on the sample: the store has one time column, and
+    a layout either names a time or does not.
+  - **A separate service.** The listener holds connections open for
+    months. Inside the web app it would stop with every restart and run
+    once in each worker. `plenum mqtt run` is its own unit and reads its
+    sources from Postgres every five seconds, so nothing is restarted to
+    add one.
+  - **Plenum's own client name and login.** A broker disconnects the
+    earlier holder of a client name. Plenum makes a name for each source
+    and cannot know other systems' names, so the screen and the help say
+    not to reuse one.
+  - **TLS is the default and plain is allowed.** Many site brokers listen
+    only on 1883 inside a building network. Refusing them would keep
+    people from trying the source at all; the row says *not encrypted*.
+  - **Subscribe only.** Writing to a broker is control, and is not part
+    of reading data.
+  - **A client library, not Plenum's own protocol code.** Eclipse Paho,
+    as an optional extra, so an install with no MQTT source carries
+    nothing for it.

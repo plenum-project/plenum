@@ -195,6 +195,23 @@ Some points are not on a device Plenum can read. They are held by another system
 - A point you bind from a sync source is given its Historian ID for you: the id the source keeps that point under. Import history uses it to put the source's past data on the point, so there is nothing to type. If something else already has that id, the point is left without one; set it on the point's panel.
 - A source reads **sending** while its sender keeps calling Plenum, and **quiet** when nothing has been heard for three of its intervals. Its sites read **ok** and **fail** the same way.
 
+## MQTT sources: points that are published to a broker
+
+Some devices and systems do not wait to be read. They publish their values to an MQTT broker, a server that passes each message on to whoever subscribed. Plenum can be one of the subscribers. Nothing is installed on the device's side, and Plenum never publishes.
+
+- On Data sources, the **MQTT** kind has four tools: **Sources**, **Groups**, **Expected every** and **Credentials**.
+- If the broker asks for a login, add it under **Credentials** first. Give Plenum a login of its own on the broker that may only read.
+- **Sources** lists each broker Plenum listens to. An admin adds one with **Add an MQTT source…**: the broker's name or address, its port, whether the connection is encrypted, the login, the topics to listen to and how its messages are read.
+- **Messages** is the layout: how a message becomes values. *LoRaWAN uplink* reads what a LoRaWAN network server publishes for an uplink it has decoded (ChirpStack's format): several values in one message, with the device's name, its application and the time. *JSON, several values in a message* and *One value per topic* cover most other publishers. **Custom** lets you say which part of the topic is the device and where in the message the values, the time and the names are.
+- **Client name** is the name Plenum connects under. A broker keeps one connection a name, so a name another system already uses would disconnect that system. Leave it empty and Plenum makes one.
+- A source's row shows whether Plenum is **connected**, how many messages it has heard, and how many its layout could not read. Hover the *not readable* count for the last reason. **no listener** means the listener service on the Plenum host is not running.
+- Devices and values list themselves the first time they are heard. There is nothing to learn. Once everything you want is bound you can switch **list new devices and values** off under **Edit…**.
+- To bind, come here to Data integration. Under **Devices** the source is one entry. It opens as a tree: its groups (for LoRaWAN, the applications), then the devices, then each device's values, each marked **Bound** or **Unbound**. Drag a value onto what it belongs to, as with a device's point.
+- Only a bound value keeps its samples. A sample carries the message's own time when the message has one; otherwise the time it arrived.
+- A message carries no unit. Set the unit on the point with Adjust and Convert. A counter that only goes up, such as a pulse count, is bound as it is; a virtual point turns it into a usage or a rate.
+- **Groups** lists the source's groups one row each, to switch one off. **Expected every** is how often a group is expected to be heard from: one hour unless changed. A group with bound values that has been silent for longer reads **fail**.
+- **Edit…** on a source changes any of it. The listener takes a change up within seconds. Unchecking **on** disconnects Plenum from that broker.
+
 ## Many points at once: a table
 
 Controllers of one kind run one program, so their points are the same objects under the same numbers. You do not bind two hundred boxes by hand, and you do not have to learn each one first. Work the first controller out, then give the agent a table with one row for each point:

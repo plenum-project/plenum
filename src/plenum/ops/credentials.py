@@ -466,6 +466,7 @@ def remove_credential(
 ) -> CredentialWrite:
     name = parse_ref(name)
     r = CredentialWrite(action="remove", name=name)
+    used: list[str] = []
     with conn.cursor() as cur:
         cur.execute(
             "select c.id, count(k.id) from credential c left join connection k "
@@ -478,6 +479,17 @@ def remove_credential(
         elif row[1]:
             r.problems.append(f"{row[1]} connection(s) use {name!r}; point them elsewhere first")
         else:
+            cur.execute(
+                "select n.code from mqtt_source m join acquisition_node n on n.id = m.node_id "
+                "where m.credential_id = %s order by n.code",
+                (row[0],),
+            )
+            used = [code for (code,) in cur.fetchall()]
+        if not r.problems and used:
+            r.problems.append(
+                f"the MQTT source {', '.join(used)} logs in with {name!r}; give it another first"
+            )
+        elif not r.problems:
             _event(cur, "remove", credential=name, actor=actor)  # before: it reads the source
             cur.execute("delete from credential where id = %s", (row[0],))
     return _finish(conn, r, commit)

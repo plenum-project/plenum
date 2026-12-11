@@ -20,7 +20,7 @@ from tests.test_points import BRICK_POINTS, ZAT, world  # noqa: F401  (fixture)
 
 assert BRICK_POINTS
 
-UP = "application/7c1e/device/24e124aa00000001/event/up"
+UP = "application/7c1e/device/a1b2c3d400000001/event/up"
 
 
 def _up(water=1204, time_="2026-12-11T20:56:01.123456789+00:00", name="Meter 1", **more):
@@ -45,8 +45,8 @@ def test_an_uplink_is_read_as_its_values_with_the_device_its_group_and_its_time(
     got = {r.name: r for r in mqtt.read_message(LORA, UP, _up())}
     assert set(got) == {"water", "battery", "temperature", "leak"}  # not fPort, not data
     r = got["water"]
-    assert (r.group, r.device, r.device_name) == ("Water meters", "24e124aa00000001", "Meter 1")
-    assert (r.value, r.kind, r.external_id) == (1204, "number", "24e124aa00000001/water")
+    assert (r.group, r.device, r.device_name) == ("Water meters", "a1b2c3d400000001", "Meter 1")
+    assert (r.value, r.kind, r.external_id) == (1204, "number", "a1b2c3d400000001/water")
     assert sync._when(r.ts) == dt.datetime(2026, 12, 11, 20, 56, 1, 123456)
     assert got["leak"].kind == "bool" and got["temperature"].value == 21.5
 
@@ -236,6 +236,9 @@ def test_a_source_is_changed_and_only_what_is_given_changes(source):
         ["application/#"],
         "broker",
     )
+    # a login a source uses is not removed from under it
+    kept = creds.remove_credential(db, "broker")
+    assert not kept.ok and "the MQTT source lora logs in" in kept.problems[0]
     assert mqtt.set_mqtt_source(db, "lora", credential="", enabled=False, commit=True).ok
     s = _one(db)
     assert s.credential is None and s.status == "off"
@@ -526,7 +529,7 @@ def test_the_listener_against_a_real_broker(source, broker):
         _publish(
             broker,
             (UP, _up(water=1400)),
-            ("site/a/b/24e124aa00000001/up", _up(water=1500, time_=None)),
+            ("site/a/b/a1b2c3d400000001/up", _up(water=1500, time_=None)),
         )
         _until(lambda: len(_samples_of(db, point)) == 2, step)
         assert [v for _, v in _samples_of(db, point)] == [1300.0, 1500.0]
@@ -558,6 +561,6 @@ def test_check_tries_a_source_and_writes_nothing(source, broker):
     assert got["devices"]["Water meters / Meter 1"]["values"]["water"] == 1204
     assert _one(db).points == 0 and _one(db).status == "no listener"
 
-    cfg.password = "wrong"
+    cfg.password = cfg.password[::-1]  # not the broker's
     bad = listener.check(cfg, seconds=2.5)
     assert not bad["connected"] and "refused" in bad["error"]

@@ -737,6 +737,179 @@ token gets nothing from a node's.
 - **Removing a source.** Its groups can be removed like devices and its
   token revoked; the source itself stays listed.
 
+## MQTT sources (0.31.0)
+
+A third way samples arrive, and the first where nothing is written or
+installed for the source.
+
+| Kind | Who stamps the time | How the samples arrive |
+|---|---|---|
+| A device | Plenum, when it reads the value | A node polls it |
+| A sync source | The source | A sender on the source's side calls Plenum |
+| An **MQTT source** | The message, where it carries a time; otherwise Plenum, when it arrives | The source publishes to a broker, and Plenum subscribes |
+
+An MQTT source is a **broker**: a server that devices and systems publish
+messages to, under topics, and that passes each message to whoever
+subscribed. Plenum is one more subscriber. The publisher calls out to the
+broker, nothing connects into it, and the same source serves anything that
+can publish. Plenum only subscribes. It never publishes.
+
+The broker is not Plenum's in this release: it is one a site already runs.
+A broker that Plenum installs and manages where a site has none is the
+next step, and connects to this same source.
+
+### It is held as a sync source
+
+An MQTT source is stored exactly as a sync source is: an `acquisition_node`
+of kind `sync`, its groups as `connection` rows, its values as learned
+points. What sends is Plenum's own listener, which calls the intake a
+sender calls (`sync.take_points`, `sync.take_samples`) in the same process,
+with no token because it is not outside Plenum. So the tree on Data
+integration, binding, the Historian ID, publishing, the stream and the
+rules about what is taken are the ones above, unchanged, and are not
+written twice. `sync_sources` lists it with `via = "mqtt"`. What a sender
+has and an MQTT source does not (a token, a project, Learn) is refused for
+it with the reason.
+
+What is its own is two tables (migration 0074): `mqtt_source`, what a
+person says about the broker and its messages, and `mqtt_status`, what the
+listener last saw.
+
+### Layouts: how a message is read
+
+Plain MQTT says nothing about what a message holds. There is no point
+list, no unit and no fixed shape. So a person says how a source's messages
+are read, once, as a **layout**:
+
+| Field | What it says |
+|---|---|
+| `kind` | `json`: the message is a JSON object holding one or more values. `value`: the message is one value and its topic names it |
+| `device_part` | Which part of the topic names the device, counted from 1 (`a/b/c`: `b` is 2). Empty: the whole topic |
+| `values_at` | Where the values are in the message, as names joined by dots (`object`). Empty: the top level |
+| `time_at` | Where the message's own time is (`time`). Empty: a sample is stamped when its message arrives |
+| `name_at` | Where a name for the device is, shown in place of the topic part |
+| `group_at` | Where the name of what the device belongs to is (an application, a site) |
+
+Three layouts come with Plenum (`mqtt.PRESETS`):
+
+- **LoRaWAN uplink** (`lorawan-uplink`). What a LoRaWAN network server
+  publishes for an uplink it has decoded: topic
+  `application/+/device/+/event/up`, the values under `object`, the time
+  at `time`, the device's name and its application under `deviceInfo`.
+  This is ChirpStack's event format. An uplink that no decoder turned into
+  values has no `object` and is counted as not readable.
+- **JSON, several values in a message** (`json`). The general case.
+- **One value per topic** (`value`). The message is `21.4`, `true` or a
+  short text; the last part of the topic names the value and the rest
+  names the device.
+
+In a JSON message a value inside a value is read to four levels and named
+by its path (`fan.speed`); a short list of plain values is read as
+`name.0`, `name.1`; a list of records is not read. A number, true or false
+and a text of up to 200 characters are values. At most 200 values are read
+from one message and a message over 1 MB is not read.
+
+### How it maps to the tree
+
+| In the message | In Plenum |
+|---|---|
+| The group (`group_at`) | A site of the source: one `connection`, one row under **Groups** on Data sources. A message that names none is in a group named for the source |
+| The device (`device_part`, shown by `name_at`) | An equipment level in the Bind tree (`attributes.equip`) |
+| A value's name | A learned point, `external_id` = `<device>/<name>` |
+
+**Devices and values list themselves.** The first time the listener hears
+a value it adds it to the list (up to 50,000 a source). There is no Learn
+to click and no window to wait for; **list new devices and values** on the
+source can be switched off once everything wanted is bound. A value that
+stops arriving is never marked missing: plain MQTT has no way to say a
+device is gone.
+
+A unit is not read from a message, since messages do not carry one in any
+standard place. It is set on the point, with Adjust and Convert, as for
+any learned point. A counter (a pulse count that only goes up) is bound as
+it is and turned into a rate or a usage by a virtual point.
+
+### The time of a sample
+
+The message's own time is used where the layout names one and the message
+has it: a sensor that reports every fifteen minutes through a gateway is
+stamped when it measured, not when the message got through. A time is
+text with its zone or a number of seconds or milliseconds since 1970.
+Where there is none, or it cannot be read, the sample is stamped when the
+message arrived at the listener. The rules of a sync source then apply:
+nothing older than Postgres keeps, nothing more than five minutes ahead
+of Plenum's clock, and the same device, value and time again replaces the
+value (a broker may deliver a message twice).
+
+### The listener
+
+`plenum mqtt run` is one process on the Plenum host (service
+`plenum-mqtt`, runbook 8.11), in `plenum/mqtt_listener.py`. For each
+source that is on it keeps one connection to the source's broker. Every
+five seconds it reads the sources again, so a change a person makes is
+taken up without a restart; writes what arrived; and records how each
+connection stands. `ops/mqtt.py` holds everything that decides what a
+message means (`read_message`, `Collector`, `store`); the listener is the
+connection and the loop.
+
+- **MQTT 3.1.1, QoS 1, a session that is kept.** The broker holds messages
+  for Plenum while the listener is restarted, as far as the broker is
+  configured to.
+- **Its own client name.** A broker keeps one connection a client name
+  and disconnects the earlier holder of it. Plenum makes a name for each
+  source (`plenum-<code>-<random>`), shows it, and refuses a name another
+  of its sources has. It cannot know the names other systems use: do not
+  give it one of theirs.
+- **Topics taken away are unsubscribed.** A broker remembers a client's
+  subscriptions, so the listener keeps what it last subscribed to
+  (`mqtt_status.subscribed`) and lets go of the rest.
+- **While Postgres is away** samples are held in memory (up to 200,000)
+  and written when it is back.
+- **Status.** `connected`; `not connected`, with the broker's reason;
+  `no listener`, when the service has not reported for two minutes; `off`.
+  Counted for each source: messages heard, messages its layout could not
+  read with the last reason, and values nobody bound.
+
+A group of an MQTT source has failed when Plenum is not listening, or when
+it has bound values and no sample has come for as long as the group is
+**expected to be heard from**: one hour unless changed (Data sources,
+MQTT, Expected every). That is the sync kind's tuning profile read the
+other way round: nothing is asked of an MQTT device, so the interval is
+what is expected, not what is requested.
+
+`plenum mqtt check CODE` tries a source before anything is bound: it
+connects under a name of its own with no kept session, listens for 20
+seconds, prints the devices and values the layout read, and writes
+nothing.
+
+### Security
+
+- **Encrypted by default.** TLS with the host's certificate authorities,
+  or a CA file for a broker with a private certificate. A plain
+  connection is a choice, shown on the source's row as *not encrypted*:
+  the login and every message then cross the network in the clear.
+- **The login is in the credential store**, encrypted as a controller's
+  is, under the source kind `mqtt`, and is never returned by the API, the
+  tools or the shell. Only the listener, on the host, decrypts it.
+- **Read only.** Plenum subscribes and never publishes. Give it a login
+  of its own on the broker that may only read the topics it needs.
+- **An admin's.** Adding or changing a source says where Plenum connects
+  out to and with which login. Reading the sources is any signed-in
+  user's; binding is an operator's.
+
+### Not in 0.31.0
+
+- **A broker Plenum installs and manages.** Next.
+- **Sparkplug B.** It adds a point list, units and a birth and death of
+  each device to MQTT, which is what plain MQTT lacks.
+- **Decoding a raw device payload.** A message has to arrive as values. A
+  LoRaWAN network server does that with its device decoders.
+- **A client certificate as the login**, and MQTT 5.
+- **Publishing**: writing a setpoint to a broker.
+- **Removing a source.** As with a sync source: it can be switched off.
+- **Past data.** MQTT is live. What a system held before it started
+  publishing comes by history import.
+
 ## Finding the owner and the points (0.25.1)
 
 Tried on a real building, the form for a new virtual point was slow in
