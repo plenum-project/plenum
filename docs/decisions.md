@@ -4024,3 +4024,16 @@ got there.
   example of a system that holds history. An example product in the app
   reads as a dependency Plenum does not have. A protocol or a product is
   named where there is a data source or a sender for it, and nowhere else.
+
+- **2026-12-11, 0.30.7: a binding to a sync source is also the match for
+  its past data.** The first part of matching a source's points to
+  Plenum's (the rest, proposals for points a device is read for, follows).
+  - **The binding is the match.** A person who binds a source's point has
+    already said which point it is. Asking for the same id again as a
+    historian id was the same answer twice.
+  - **It is written as the historian id, not as a second way to match.**
+    The copy keeps one rule (the published historian id), a person sees
+    the id on the point and can change it, and nothing about it is
+    particular to one kind of source.
+  - **A person's own word wins.** An id already carried by something is
+    not taken from it.

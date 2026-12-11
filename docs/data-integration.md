@@ -727,9 +727,11 @@ token gets nothing from a node's.
 - **A sender for a particular historian.** The reference sender reads files.
   The first real one is the next release.
 - **A source's past data for its own points.** History import (0.29.0)
-  matches landing rows by historian id. Matching them by a synced point's
-  binding is not built yet, so for now a synced point's history before
-  `keep_from` needs its historian id set like any other point's.
+  matches landing rows by historian id, so in 0.30.0 a synced point's
+  history before `keep_from` needed its historian id set like any other
+  point's. From 0.30.7 binding sets it: the point's historian id is the id
+  the source lists the point under (`acquisition._claim_history`), unless
+  something already carries that id. The copy itself did not change.
 - **Data quality rules that know a source runs behind.** A synced point
   that trails by a day can be found "stopped" by the checks as they are.
 - **Removing a source.** Its groups can be removed like devices and its
