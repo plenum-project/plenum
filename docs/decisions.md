@@ -4018,3 +4018,9 @@ got there.
   - **Same identity as an owner's own.** The class has the IRI an owner's
     hand-added "Steam Meter" has, so one already there is kept with its
     meters and is not doubled.
+- **2026-12-10, 0.30.6: Plenum's own text names another product only where
+  Plenum connects to it.** The documents were cleared of such names the same
+  day; the Help for Historian ID and its tip still gave one product as the
+  example of a system that holds history. An example product in the app
+  reads as a dependency Plenum does not have. A protocol or a product is
+  named where there is a data source or a sender for it, and nowhere else.

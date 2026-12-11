@@ -360,6 +360,11 @@ def test_the_screens_the_tools_and_the_shell_read_the_same(real, capsys, monkeyp
     _go(real)
     monkeypatch.setattr(quality.core, "open_store", lambda conn, actor=None: real["store"])
     monkeypatch.setattr(real["store"], "close", lambda: None)
+    # The tools and the shell take no clock, so device health would look back
+    # from the day the test runs and find nothing once the samples above are
+    # more than a week old. Look back from NOW, as the other tests do.
+    week = dt.timedelta(days=quality.HEALTH_DAYS)
+    monkeypatch.setattr(quality, "_since", lambda now: NOW.replace(tzinfo=None) - week)
     app = build_app(TEST_URL)
     since = {"since": "2026-12-01"}
     ask = {"building": b, "start": "2026-09-01", "end": "2026-09-02"}

@@ -83,7 +83,7 @@ A custom item taken off the diagram is kept. It is listed under **Custom items n
 - **Meter ID**: your own number for the meter. Click **Save**.
 - **Utility account**: the utility's account number for it. One account can be on several meters; a meter that shares its account lists the others under the box.
 
-- **Historian ID**: the meter's record ID in the system that holds its history today (SkySpark, for example). It is what lets a published model be matched to the data you already have. Leave it empty if there is none.
+- **Historian ID**: the meter's record ID in the system that holds its history today. It is what lets a published model be matched to the data you already have. Leave it empty if there is none.
 
 A Meter ID and a Historian ID can each be on one meter only: Plenum refuses a number that another meter already has and tells you which meter. Empty a box and save to take a number off.
 

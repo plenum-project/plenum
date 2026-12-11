@@ -243,7 +243,7 @@ Points are bound, named and changed on **Data integration**, not here. This scre
 
 ### Historian ID
 
-Select an equipment and fill in **Historian ID**, then click **Save**. This is the equipment's record ID in the system that holds its history today (SkySpark, for example). Plenum's own ID stays the equipment's identity; the Historian ID is what lets a published model be matched to the data you already have.
+Select an equipment and fill in **Historian ID**, then click **Save**. This is the equipment's record ID in the system that holds its history today. Plenum's own ID stays the equipment's identity; the Historian ID is what lets a published model be matched to the data you already have.
 
 - One ID can be on one equipment only. Plenum refuses an ID another equipment has, and names that equipment.
 - Empty the box and save to take it off.
