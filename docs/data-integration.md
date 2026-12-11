@@ -843,8 +843,15 @@ value (a broker may deliver a message twice).
 
 ### The listener
 
-`plenum mqtt run` is one process on the Plenum host (service
-`plenum-mqtt`, runbook 8.11), in `plenum/mqtt_listener.py`. For each
+The listener is in `plenum/mqtt_listener.py`. Since 0.31.1 the web app
+starts it by itself, in a thread of its own, so a source works with
+nothing installed or started; `plenum mqtt run` is the same listener as a
+process of its own, for a site that wants it apart from the web app
+(runbook 8.11). **One listens at a time for a database**: the one that
+holds a Postgres advisory lock. Any other (a second web worker, the
+service beside the web app) asks again every 30 seconds and takes over
+when the first is gone. `PLENUM_MQTT=off` keeps the web app from
+listening. For each
 source that is on it keeps one connection to the source's broker. Every
 five seconds it reads the sources again, so a change a person makes is
 taken up without a restart; writes what arrived; and records how each
@@ -853,7 +860,7 @@ message means (`read_message`, `Collector`, `store`); the listener is the
 connection and the loop.
 
 - **MQTT 3.1.1, QoS 1, a session that is kept.** The broker holds messages
-  for Plenum while the listener is restarted, as far as the broker is
+  for Plenum while Plenum is restarted, as far as the broker is
   configured to.
 - **Its own client name.** A broker keeps one connection a client name
   and disconnects the earlier holder of it. Plenum makes a name for each
@@ -866,7 +873,9 @@ connection and the loop.
 - **While Postgres is away** samples are held in memory (up to 200,000)
   and written when it is back.
 - **Status.** `connected`; `not connected`, with the broker's reason;
-  `no listener`, when the service has not reported for two minutes; `off`.
+  `no listener`, when no listener has reported for two minutes; `off`.
+  A broker that closes the connection before it answers (an access list
+  on its host, a firewall) is said as that, not as a bare disconnect.
   Counted for each source: messages heard, messages its layout could not
   read with the last reason, and values nobody bound.
 

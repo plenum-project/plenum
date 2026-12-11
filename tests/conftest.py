@@ -14,6 +14,9 @@ import pytest
 from plenum.db import connect, migrate
 
 TEST_URL = os.environ.get("PLENUM_TEST_DATABASE_URL")
+# the web app starts the MQTT listener by itself (0.31.1): not in an app a test
+# builds, where it would outlive the test. tests/test_mqtt.py starts its own.
+os.environ.setdefault("PLENUM_MQTT", "off")
 
 
 def _fresh_connection():

@@ -1,6 +1,7 @@
-"""The MQTT listener (0.31.0): `plenum mqtt run`.
+"""The MQTT listener (0.31.0). The web app runs it in a thread of its own
+(0.31.1); `plenum mqtt run` runs it as a process. One listens at a time.
 
-One process on the Plenum host. For each MQTT source that is switched on it
+On the Plenum host. For each MQTT source that is switched on it
 keeps one connection to the source's broker, subscribed to the source's
 topics. Every few seconds it reads the sources again (so a change a person
 makes is taken up without a restart), hands what has arrived to `ops.mqtt`
@@ -33,6 +34,12 @@ log = logging.getLogger("plenum.mqtt")
 
 EVERY = 5.0  # seconds between two writes
 KEEPALIVE = 60
+# One listener for a database, whoever starts it: the web app starts one by
+# itself (0.31.1) and `plenum mqtt run` is another way to. Two would hold the
+# same client names and throw each other off the broker. The one that holds
+# this Postgres advisory lock listens; the others wait for it to go.
+LOCK = 0x706C6D71  # "plmq"
+WAIT = 30.0  # seconds a listener that is not the one waits before it asks again
 
 
 def _client(cfg: mqtt.ListenConfig, client_id: str | None = None, keep_session: bool = True):
@@ -63,8 +70,10 @@ class Link:
         self.error: str | None = cfg.problem
         self.subscribed: list[str] | None = None  # set once, when a subscribe has gone out
         self.client: Any = None
+        self.stopped = False  # let go of the broker, to be connected again (`_step`)
 
     def start(self) -> None:
+        self.stopped = False
         if self.cfg.problem:
             return
         try:
@@ -81,6 +90,7 @@ class Link:
             log.warning("%s: cannot start: %s", self.cfg.code, self.error)
 
     def stop(self) -> None:
+        self.stopped = True
         if self.client is None:
             return
         try:
@@ -108,10 +118,19 @@ class Link:
     def _on_disconnect(self, _client, _userdata, _flags, reason_code, _properties=None) -> None:
         was = self.connected
         self.connected = False
-        if was or not self.error:
-            # a refusal is followed by a disconnect that says less: keep the refusal
+        if was:
             self.error = f"disconnected: {reason_code}"
-            log.warning("%s: %s", self.cfg.code, self.error)
+        elif not self.error:
+            # reached, and hung up on before any answer: not a login problem,
+            # which a broker answers. An access list in front of it does this.
+            self.error = (
+                "the broker closed the connection before answering. If the address and "
+                "port are right, the broker's host may not allow connections from this "
+                "address (an access list or a firewall in front of it)"
+            )
+        else:
+            return  # a refusal is followed by a disconnect that says less: keep the refusal
+        log.warning("%s: %s", self.cfg.code, self.error)
 
     def _on_connect_fail(self, _client, _userdata) -> None:
         self.connected = False
@@ -137,6 +156,8 @@ def _step(conn: psycopg.Connection, links: dict[str, Link]) -> None:
         else:
             # how messages are read may change with the connection kept
             link.collector.layout, link.collector.discover = cfg.layout, cfg.discover
+            if link.stopped:  # let go of while Postgres was away: what it holds is kept
+                link.start()
         drained = link.collector.drain()
         try:
             got = mqtt.store(
@@ -165,7 +186,9 @@ def run(
     every: float = EVERY,
     stop: threading.Event | None = None,
 ) -> int:
-    """Listen until stopped (SIGTERM, Ctrl-C, or `stop` set)."""
+    """Listen until stopped (SIGTERM, Ctrl-C, or `stop` set). Only one
+    listener listens for a database (`LOCK`): another waits, and takes over
+    when the first is gone."""
     import paho.mqtt.client  # noqa: F401 - say now, not at the first source, that it is missing
 
     stop = stop or threading.Event()
@@ -174,21 +197,31 @@ def run(
         signal.signal(signal.SIGINT, lambda *_: stop.set())
     links: dict[str, Link] = {}
     conn: psycopg.Connection | None = None
-    log.info("listening; sources are read every %s s", every)
+    mine = False  # this is the listener that listens
     try:
         while not stop.is_set():
             try:
                 if conn is None or conn.closed:
-                    conn = connect(database_url)
+                    conn, mine = connect(database_url), False
+                if not mine:
+                    mine = _take(conn)
+                    if not mine:
+                        stop.wait(WAIT)
+                        continue
+                    log.info("listening; sources are read every %s s", every)
                 _step(conn, links)
             except psycopg.Error as exc:
+                # the lock went with the connection: let go of the brokers, so a
+                # listener that takes it meanwhile is not thrown off by this one
+                for link in links.values():
+                    link.stop()
                 log.warning("Postgres: %s; samples are held and tried again", exc)
                 try:
                     if conn is not None:
                         conn.close()
                 except psycopg.Error:
                     pass
-                conn = None
+                conn, mine = None, False
             stop.wait(every)
     finally:
         for link in links.values():
@@ -201,6 +234,31 @@ def run(
                 pass
             conn.close()
     return 0
+
+
+def _take(conn: psycopg.Connection) -> bool:
+    """Is this the listener that listens? Held until the connection closes."""
+    with conn.cursor() as cur:
+        cur.execute("select pg_try_advisory_lock(%s)", (LOCK,))
+        got = cur.fetchone()[0]
+    conn.commit()
+    return bool(got)
+
+
+def start_in_background(database_url: str | None = None) -> threading.Event | None:
+    """Start the listener in a thread of this process, as the web app does.
+    -> the event that stops it, or None when the MQTT library is not
+    installed (an install from before it was part of Plenum)."""
+    try:
+        import paho.mqtt.client  # noqa: F401
+    except ModuleNotFoundError:
+        log.warning("paho-mqtt is not installed: MQTT sources are not listened to")
+        return None
+    stop = threading.Event()
+    threading.Thread(
+        target=run, args=(database_url, EVERY, stop), name="plenum-mqtt", daemon=True
+    ).start()
+    return stop
 
 
 def check(cfg: mqtt.ListenConfig, seconds: float = 20.0) -> dict[str, Any]:

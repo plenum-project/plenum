@@ -4109,3 +4109,31 @@ got there.
   - **A client library, not Plenum's own protocol code.** Eclipse Paho,
     as an optional extra, so an install with no MQTT source carries
     nothing for it.
+
+- **2026-12-11, 0.31.1: the web app runs the MQTT listener; one listens
+  at a time.** This takes back 0.31.0's "a separate service".
+  - **Why.** The first install of 0.31.0 needed a terminal on the Plenum
+    host twice (an extra, a systemd unit) before a source added on the
+    screen did anything. A source is added in Plenum; it should work from
+    there. What a person sets up is the product, and a step outside it is
+    a step some sites will not get past.
+  - **The two reasons for a service, answered.** *It would run once in
+    each worker*: the listener that holds a Postgres advisory lock
+    listens, any other asks again every 30 seconds. The lock is held by a
+    connection, so it is let go when its holder dies, with nothing to
+    clean up. *It would stop with every restart*: it does, for the
+    seconds a restart takes, and the broker holds what arrives meanwhile
+    for a client it knows (a kept session, QoS 1). A site that wants more
+    runs `plenum mqtt run` as before; the same lock keeps the two apart.
+  - **A listener that loses Postgres lets go of its brokers.** It no
+    longer holds the lock, so another may have taken it, and two clients
+    under one name throw each other off. What it had heard and not yet
+    written is kept and written when it listens again.
+  - **The library is a dependency, not an extra.** A part of Plenum that
+    starts by itself cannot depend on something the install may lack. It
+    is one small package with no dependencies of its own. The `mqtt`
+    extra stays as an empty name.
+  - **"The broker closed the connection before answering."** A broker
+    answers a wrong login. A connection that is reached and closed with
+    no answer is something in front of the broker, and the message now
+    says so. Seen at the first real site: a host access list.

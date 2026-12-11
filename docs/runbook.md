@@ -69,7 +69,6 @@ command with it named.
 | `distech` | Learning Distech ECLYPSE controllers over REST (section 8.7). |
 | `modbus` | Reading a Modbus device from the Plenum host (section 8.8). |
 | `xlsx` | The agent reading a register list that is a spreadsheet. |
-| `mqtt` | Listening to an MQTT broker (section 8.11). |
 
 A command whose extra is missing says which one to install. An upgrade
 (the Upgrading section) installs the new wheel with no brackets: the
@@ -1095,15 +1094,22 @@ nothing installed on their side: Plenum subscribes. `data-integration.md`
 route from the Plenum host to the broker's port (8883 with TLS, 1883
 without). Plenum never publishes.
 
-1. **Install the extra**, once, and check the route:
+Since 0.31.1 nothing is installed or started for it: the web app
+listens by itself (`plenum-web`), and a source added on the screen is
+taken up within seconds.
+
+1. **Check the route** from the Plenum host:
 
    ```
-   /opt/plenum/venv/bin/pip install "/path/to/plenum-X.Y.Z-py3-none-any.whl[mqtt]"
    nc -vz broker.example.org 8883
    ```
-2. **Run the listener as a service.** It reads `plenum.env` as the web app
-   does, and needs the master key to open the broker's login (8.6), so it
-   runs as the same user.
+2. **Optional: the listener as a service of its own.** Only for a site
+   that wants listening to go on while the web app is restarted. It reads
+   `plenum.env` as the web app does, and needs the master key to open the
+   broker's login (8.6), so it runs as the same user. One listener listens
+   at a time, whoever started it: with this service running, the web app's
+   own waits and takes over if the service stops. `PLENUM_MQTT=off` in
+   `plenum.env` keeps the web app from listening at all.
 
    ```ini
    # /etc/systemd/system/plenum-mqtt.service
@@ -1128,7 +1134,8 @@ without). Plenum never publishes.
    ```
 
    With no source yet it idles. It takes up a source, or a change to one,
-   within seconds; it is restarted only after an upgrade.
+   within seconds; it is restarted only after an upgrade. To go back to
+   the web app alone: `sudo systemctl disable --now plenum-mqtt`.
 3. **On the broker, give Plenum a login of its own** that may only read the
    topics it needs. Do not reuse another system's login or client name: a
    broker keeps one connection a client name and would disconnect the
@@ -1168,10 +1175,16 @@ without). Plenum never publishes.
 Things to know:
 
 - **Only bound values keep samples.** The rest are counted and dropped.
-- **`no listener`** on a source means `plenum-mqtt` is not running or
-  cannot reach Postgres: `systemctl status plenum-mqtt`.
+- **`no listener`** on a source means nothing has listened for two
+  minutes: restart `plenum-web` (and look for `PLENUM_MQTT=off` in
+  `plenum.env`). `journalctl -u plenum-web | grep plenum.mqtt` shows what
+  the listener said.
 - **`not connected`** carries the broker's reason. *Not authorized* is the
-  login; a time-out is the route or the port.
+  login; a time-out is the route or the port. *The broker closed the
+  connection before answering* is the broker's host turning Plenum's
+  address away before the broker sees the login: an access list on that
+  host (`/etc/hosts.allow`, where the broker is built to use it) or a
+  firewall. The broker's own log names the address it turned away.
 - **Not readable** messages are ones the layout does not fit. For a
   LoRaWAN network server the usual cause is a device with no decoder: its
   uplinks carry raw data and no values.
@@ -1814,6 +1827,7 @@ A fresh install needs none of this table.
 | 0.30.8 | none | **A point's panel shows its Historian ID and its data source.** The panel gains a Historian ID line that can be edited, names the data source under Read from, and calls a sync source's point *synced* instead of judging it by a poll interval. No migration. Install, restart `plenum-web`. The node packages are unchanged but for the version number. |
 | 0.30.9 | 0073 | **The placeholder source kind is removed.** Data sources no longer lists the fourth polled kind, which never had a driver. `plenum migrate` stops with a message if a device of that kind was typed in; remove it with `plenum conn remove` and run it again. |
 | 0.31.0 | 0074 | **MQTT sources: Plenum listens to a broker.** A third kind of data source beside devices and sync sources: a broker that devices and systems already publish to. An admin adds one on **Data sources**, under the new **MQTT** kind, or with `plenum mqtt add`: the broker, TLS or not, a login from the credential store, the topics, and a layout that says how its messages are read (LoRaWAN uplink, JSON with several values, one value per topic, or custom). Devices and values list themselves as they are heard and are bound on Data integration, where the source opens as a tree; only a bound value keeps its samples, stamped with the message's own time where it has one. `plenum mqtt check CODE` tries a source and writes nothing. Plenum never publishes. **Also do, to use it:** install the wheel with the `mqtt` extra (`pip install "plenum-0.31.0-py3-none-any.whl[mqtt]"`) and add the `plenum-mqtt` service (section 8.11). An install that adds no MQTT source needs neither. Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
+| 0.31.1 | none | **Plenum listens to its MQTT sources by itself.** The web app starts the listener when it starts, and the MQTT library is part of the install: adding an MQTT source needs no extra and no service. One listener listens at a time for a database, so a `plenum-mqtt` service made for 0.31.0 may stay (the web app's own waits and takes over if it stops) or go (`sudo systemctl disable --now plenum-mqtt`); `PLENUM_MQTT=off` in `plenum.env` keeps the web app from listening. A broker that closes the connection before answering is now said as that, with the usual cause (its host does not allow Plenum's address), where 0.31.0 said *Unspecified error*. Install the three wheels (the new wheel brings the library with it, so the host needs its package index or the library's wheel beside it, unless 0.31.0 was installed with the `mqtt` extra), restart `plenum-web`. No migration. |
 
 **Swapping the node packages at 0.16.0.** The old and the new Distech
 package hold the same files, so take the old one out first. On the Plenum

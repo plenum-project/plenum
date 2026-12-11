@@ -2777,7 +2777,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "tls), the name of its login in the credential store (never the login), the "
             "client name Plenum connects under, the topics it subscribes to, the layout its "
             "messages are read by, and what the listener last saw: status (off; no listener: "
-            "the `plenum-mqtt` service is not running; connected; not connected, with "
+            "Plenum is not listening, restart it; connected; not connected, with "
             "last_error), messages heard, unreadable ones with the last reason "
             "(last_unreadable), values of points nobody bound (unbound), samples taken and "
             "not taken. `presets` are the layouts a source can be added with. Its devices and "
