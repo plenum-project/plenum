@@ -4137,3 +4137,11 @@ got there.
     answers a wrong login. A connection that is reached and closed with
     no answer is something in front of the broker, and the message now
     says so. Seen at the first real site: a host access list.
+  - **Also in 0.31.1: point data waits for the areas its points are on.**
+    Starting a building's point data asked for its mechanical area,
+    because a point's owner must be in the store. A meter is published
+    with utilities, and a building with meters and no equipment has no
+    mechanical area to publish, so its points could never be started
+    (found with the first MQTT water meter). The rule is now what the
+    reason always was: each area that holds an owner of one of the
+    building's points, and no other.

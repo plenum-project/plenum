@@ -27,6 +27,16 @@ worked: an extra to install and a service to create. Both are gone.
   It now says the broker closed the connection before answering, and what
   usually causes it.
 
+### Point data for a building with only meters
+
+- **Start streaming waits for the areas a building's points are on**:
+  Mechanical for points on equipment, Utilities for points on meters. It
+  asked for Mechanical always, so a building with meters and no equipment
+  could not be started: there was nothing to publish there.
+- **Trends says why a point shows nothing**, on the page: most often that
+  its building's point data has not been started on Publish. It was a
+  hover on the point's name.
+
 No migration. Restart Plenum after installing.
 
 ## 0.31.0

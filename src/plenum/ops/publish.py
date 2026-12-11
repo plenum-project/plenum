@@ -894,8 +894,14 @@ def _model_status(conn: psycopg.Connection) -> tuple[PublishStatus, dict[str, di
                 **vars(_state(current.get((bid, design.POINTS)), pscope.hash() if pscope else None))
             )
             points.count = pts.counts.get(bid, 0)
-            if points.status == "never" and mechanical.status == "never":
-                points.blocked = "publish this building's mechanical area first"
+            if points.status == "never":
+                # it waits for the areas its points' owners are in, and no other
+                published = {
+                    a for a in ("spatial", "mechanical", "utilities") if (bid, a) in current
+                }
+                wait = pts.waits_for(bid, published)
+                if wait:
+                    points.blocked = f"publish this building's {wait} area first"
             r.buildings.append(
                 BuildingState(
                     id=bid,
@@ -1340,8 +1346,12 @@ def _stage(
             result.problems.append(f"{name} is not a building")
         elif area in ("mechanical", "utilities") and (bid, "spatial") not in current:
             result.problems.append(f"publish {name}'s spatial area first")
-        elif area == design.POINTS and (bid, "mechanical") not in current:
-            result.problems.append(f"publish {name}'s mechanical area first")
+        elif area == design.POINTS and (
+            wait := publish_points.load(cur, [bid]).waits_for(
+                bid, {a for a in ("spatial", "mechanical", "utilities") if (bid, a) in current}
+            )
+        ):
+            result.problems.append(f"publish {name}'s {wait} area first")
         elif area == design.POINTS and not start and (bid, design.POINTS) not in current:
             result.problems.append(
                 f"{name}'s point data has not been started: a person starts it on the "

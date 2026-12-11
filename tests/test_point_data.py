@@ -108,6 +108,50 @@ def test_point_data_waits_for_the_mechanical_area(world):  # noqa: F811
     assert not r.ok and "mechanical area first" in r.problems[0]
 
 
+def test_a_meters_points_wait_for_utilities_and_not_for_equipment_there_is_none_of(world):  # noqa: F811
+    """0.31.1: a building with a meter and no equipment has no mechanical area
+    to publish. Its point data waits for the area its points are on."""
+    from plenum.ops import publish_points
+
+    assert publish_points.OWNER_AREA["meter"] == "utilities"
+    m = publish_points.Model(scopes={}, needs={"b": {"utilities"}})
+    assert m.waits_for("b", {"spatial"}) == "utilities"
+    assert m.waits_for("b", {"spatial", "utilities"}) is None  # mechanical is not asked for
+    m.needs["b"] = {"mechanical", "utilities", "spatial"}
+    assert m.waits_for("b", {"utilities"}) == "spatial"
+    assert m.waits_for("b", {"utilities", "spatial"}) == "mechanical"
+    assert m.waits_for("nothing bound", set()) is None
+
+
+def test_a_building_whose_points_are_on_a_meter_can_be_started(world, tmp_path):  # noqa: F811
+    db, store, building = world["db"], FakeStore(), world["building"]
+    ttl = tmp_path / "Brick-meters.ttl"
+    ttl.write_text(
+        BRICK_POINTS
+        + 'brick:Meter a owl:Class ; rdfs:label "Meter" ; rdfs:subClassOf brick:Equipment .\n'
+        + 'brick:Water_Meter a owl:Class ; rdfs:label "Water Meter" ; '
+        + "rdfs:subClassOf brick:Meter .\n"
+    )
+    ops.brick_load(db, ttl)
+    r = ops.add_equipment(db, "WM-1", "brick:Water_Meter", located_in=building, commit=True)
+    assert r.ok, r.problems
+    r = ops.bind_points(
+        db, r.target.id, [{"point": world["cp"]["ZN-T"], "brick_class": ZAT}], commit=True
+    )
+    assert r.committed, r.problems
+    assert pub.publish(db, "spatial", building, commit=True, store=store).ok
+    assert _state(db, building).blocked == "publish this building's utilities area first"
+    r = stream.start_streaming(db, building, commit=True, store=store)
+    assert not r.ok and "utilities area first" in r.problems[0]
+    assert pub.publish(db, "utilities", building, commit=True, store=store).ok
+    state = next(b for b in pub.publish_status(db).buildings if b.id == building)
+    assert state.mechanical.status == "never"  # not asked for: no point is on equipment
+    assert state.points.blocked is None and state.points.count == 1
+    r = stream.start_streaming(db, building, by="sam", commit=True, store=store)
+    assert r.ok and r.committed, r.problems
+    assert _state(db, building).streaming
+
+
 def test_a_person_starts_a_building_and_its_points_are_published(bound):
     db, store, b = bound["db"], bound["store"], bound["building"]
     s = _state(db, b)

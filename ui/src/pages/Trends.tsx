@@ -920,6 +920,12 @@ export default function Trends() {
   }, [result, ticked]);
   const shown = useMemo(() => points.filter((p) => !p.problem), [points]);
   const g = useMemo(() => (view === "table" ? grid(shown) : null), [view, shown]);
+  // why a ticked point has nothing to show, said on the page (0.31.1), not only on hover
+  const why = useMemo(() => {
+    const by = new Map<string, string[]>();
+    for (const p of points) if (p.problem) by.set(p.problem, [...(by.get(p.problem) ?? []), title(p)]);
+    return [...by].map(([problem, names]) => ({ problem, names }));
+  }, [points]);
 
   const zoom = (a: number, b: number) => {
     if (b - a < 2 * MIN) return;
@@ -961,7 +967,20 @@ export default function Trends() {
       </Empty>
     );
   else if (!result) body = busy ? <Loading /> : null;
-  else if (!shown.length) body = <Empty>None of the ticked points has anything to show. Hover a name above for why.</Empty>;
+  else if (!shown.length)
+    body = (
+      <Empty>
+        None of the ticked points has anything to show.
+        {why.map((w) => (
+          <div key={w.problem} style={{ marginTop: 6 }}>
+            <b>{w.names.join(", ")}</b>: {w.problem}.
+          </div>
+        ))}
+        {why.some((w) => w.problem.includes("not published yet")) ? (
+          <div style={{ marginTop: 6 }}>Start the building's point data on the Publish page: Trends shows what is published.</div>
+        ) : null}
+      </Empty>
+    );
   else if (view === "table") body = <Table shown={shown} g={g!} />;
   else body = <Charts shown={shown} slots={slots} r={result} onZoom={zoom} />;
 
@@ -1065,6 +1084,13 @@ export default function Trends() {
           ) : null}
           {note ? <div className="err">{note}</div> : null}
           {err ? <div className="err">{err}</div> : null}
+          {shown.length
+            ? why.map((w) => (
+                <div key={w.problem} className="muted small">
+                  Not shown: {w.names.join(", ")} ({w.problem}).
+                </div>
+              ))
+            : null}
           <div className={"tr-body" + (busy ? " busy" : "")}>{body}</div>
         </div>
       </SplitPanes>
