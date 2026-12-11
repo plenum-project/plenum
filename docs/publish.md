@@ -845,8 +845,9 @@ Not done in 0.29.0, each left for its own release:
 - An owner whose history is already in a table of the same store still
   sends it to the landing table. Reading such a table in place is the
   first bullet of the section above and is not built.
-- Matching a source's points to Plenum's is by the historian ids a person
-  gave. Proposing those matches, and checking a match by comparing the two
+- A point bound to a sync source's point has that point's id as its
+  historian id from the binding (0.30.7). For every other point, matching
+  a source's points to Plenum's is by the historian ids a person gave. Proposing those matches, and checking a match by comparing the two
   systems' recent values, is designed and not built.
 
 Not measured: how long one month of a large building takes to copy. The

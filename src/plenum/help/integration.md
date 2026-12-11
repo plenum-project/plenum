@@ -191,6 +191,7 @@ Some points are not on a device Plenum can read. They are held by another system
 - **How often** is how often the source is asked to send what is new: every 15 minutes unless changed.
 - A synced point's samples carry the source's times. They can arrive hours late and still land at the right time. They have no alarm, fault or override flags.
 - A sample older than Plenum keeps (Settings, Keep samples in Plenum) is not taken this way. Past data goes through Import history on the Publish page.
+- A point you bind from a sync source is given its Historian ID for you: the id the source keeps that point under. Import history uses it to put the source's past data on the point, so there is nothing to type. If something else already has that id, the point is left without one; set it on the point's panel.
 - A source reads **sending** while its sender keeps calling Plenum, and **quiet** when nothing has been heard for three of its intervals. Its sites read **ok** and **fail** the same way.
 
 ## Many points at once: a table
@@ -255,4 +256,3 @@ Each is a dry run until `--commit`.
 - A template that reads a point of other equipment, or adds up the meters under one.
 - One setting for the same point on many equipment of a kind.
 - A sender for a particular historian: the one shipped reads files, as an example.
-- Past data of a sync source matched by its binding: Import history matches by historian id.

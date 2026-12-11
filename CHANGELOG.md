@@ -5,6 +5,27 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.30.7
+
+### A point bound to a sync source's point takes that point's past data
+
+A sync source sends its new data to the points you bind. Its past data,
+the years before, goes to the landing table and is copied by History import
+to the point whose Historian ID is the source's id for it. That id had to be
+typed on each point.
+
+- **Binding fills it in.** When you bind a sync source's point (Data
+  integration, Bind), the new point's Historian ID is the id the source
+  keeps that point under. Its past data then finds it with nothing typed.
+  This is for any sync source, whatever system is behind it.
+- **Yours is never replaced.** If something already carries that id, the
+  new point is left without one, and you can set or change a point's
+  Historian ID on its panel as before.
+- **Points bound before this release** are given theirs by the migration,
+  where they have none.
+- A device's points are not changed: a device holds no history.
+- Migration 0072. Run `plenum migrate`.
+
 ## 0.30.6
 
 ### Historian ID no longer names a product

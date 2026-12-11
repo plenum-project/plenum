@@ -1537,6 +1537,7 @@ def _bind_one(
         "insert into identifier (entity_id, source_system, external_id) values (%s, %s, %s)",
         (pid, source, topic),
     )
+    _claim_history(cur, pid, cp_id, ext)
     if equipment_id:
         cur.execute(
             "insert into relationship (subject_id, predicate, object_id, source_system) "
@@ -1551,6 +1552,29 @@ def _bind_one(
         )
     cur.execute("select curie from brick_class where iri = %s", (class_iri,))
     return Sample(pid, display, cur.fetchone()[0], topic)
+
+
+def _claim_history(cur: psycopg.Cursor, pid: str, cp_id: str, ext: str) -> None:
+    """A point bound to a sync source's point is that point (0.30.7): the
+    source holds its history under the id it was listed with, so that id is
+    the point's historian id, and its past data finds it with nothing typed
+    (ops/history.py). Not for a device's point: a device holds no history.
+    Left alone when another thing already carries the id, or it is too long
+    to be one: a person's own word is never displaced."""
+    cur.execute(
+        "select c.kind from connection_point cp join connection c on c.id = cp.connection_id "
+        "where cp.id = %s",
+        (cp_id,),
+    )
+    row = cur.fetchone()
+    if row is None or row[0] != "sync" or not ext or len(ext) > 100:
+        return
+    cur.execute(
+        "insert into identifier (entity_id, source_system, external_id) "
+        "select %s, 'historian', %s where not exists ("
+        "  select 1 from identifier where source_system = 'historian' and external_id = %s)",
+        (pid, ext, ext),
+    )
 
 
 def _target(cur: psycopg.Cursor, target: str) -> tuple[str | None, str | None, Sample]:

@@ -421,6 +421,61 @@ def test_a_synced_point_is_published_and_streamed_as_one(source):
     assert sent[-1]["ts"] == late and len(sent) == 4
 
 
+def _historian_id(db, point):
+    with db.cursor() as cur:
+        cur.execute(
+            "select external_id from identifier "
+            "where entity_id = %s and source_system = 'historian'",
+            (point,),
+        )
+        row = cur.fetchone()
+    db.rollback()
+    return row[0] if row else None
+
+
+def test_a_bound_point_claims_the_sources_history_of_it(source):
+    """0.30.7: the source keeps the point's past under the id it listed it
+    with, so binding makes that id the point's historian id, which is what
+    history import matches a landing row by. Nobody types it."""
+    db = source["db"]
+    point = _bind(source)
+    assert _historian_id(db, point) == "p:1"
+    # it is published with the point, which is where the copy reads it
+    store = FakeStore()
+    for area in ("spatial", "mechanical"):
+        assert pub.publish(db, area, source["building"], by="sam", commit=True, store=store).ok
+    r = stream.start_streaming(db, source["building"], by="sam", commit=True, store=store)
+    assert r.ok and r.committed, r.problems
+    row = next(p for p in store.tables["point"] if p["point_id"] == point)
+    assert row["historian_id"] == "p:1"
+    # an id a person already gave something else is theirs: the point goes without
+    assert ops.set_historian_id(db, source["vav"], "p:2", by="sam", commit=True).committed
+    other = _bind(source, name="Main kWh", cls=ZSP)
+    assert _historian_id(db, other) is None
+    # and a person can still say otherwise on the point itself
+    assert ops.set_historian_id(db, point, "elsewhere:9", by="sam", commit=True).committed
+    assert _historian_id(db, point) == "elsewhere:9"
+
+
+def test_points_bound_before_0_30_7_are_given_theirs(source):
+    """Migration 0072 does for the points already bound what binding now does."""
+    from importlib import resources
+
+    db = source["db"]
+    point = _bind(source)
+    mine = _bind(source, name="Main kWh", cls=ZSP)
+    with db.cursor() as cur:
+        cur.execute("delete from identifier where source_system = 'historian'")
+    db.commit()
+    assert ops.set_historian_id(db, mine, "typed:1", by="sam", commit=True).committed
+    sql = resources.files("plenum.db.migrations").joinpath("0072_sync_historian_id.sql").read_text()
+    with db.cursor() as cur:
+        cur.execute(sql)
+    db.commit()
+    assert _historian_id(db, point) == "p:1"
+    assert _historian_id(db, mine) == "typed:1"  # a person's own is left
+
+
 def test_the_screens_the_tools_and_the_shell_do_the_same(source, capsys, monkeypatch):
     import anyio
     from mcp import Client
