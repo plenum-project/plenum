@@ -28,9 +28,8 @@ Distech ECLYPSE (REST) and Modbus devices polled by
 [VOLTTRON](https://volttron.org), publishing to ClickHouse, and data
 quality, virtual points, trends and diagnostics on top of that. Expect
 changes between releases; [`CHANGELOG.md`](CHANGELOG.md) says what each one
-brings, and the runbook's Upgrading section what each one needs. A
-connector for Niagara (Jasper) is a placeholder; a new kind of source
-implements [`docs/connector-interface.md`](docs/connector-interface.md).
+brings, and the runbook's Upgrading section what each one needs. A new
+kind of source implements [`docs/connector-interface.md`](docs/connector-interface.md).
 
 ## The idea in one paragraph
 

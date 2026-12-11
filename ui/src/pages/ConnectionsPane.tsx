@@ -18,7 +18,6 @@ const KIND_LABELS: Record<string, string> = {
   bacnet: "BACnet",
   modbus: "Modbus",
   "distech-rest": "Distech REST",
-  jasper: "Niagara (Jasper)",
   sync: "Sync sources",
 };
 

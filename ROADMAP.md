@@ -14,8 +14,11 @@ brought is in [`CHANGELOG.md`](CHANGELOG.md); how the plan got here is in
   source), each with a file as the example sender. 0.30.1 adds a sender
   that runs inside one historian (`contrib/skyspark-pod`). Next: proposing
   which of its points is which of Plenum's.
-- **A Niagara connector.** Today it is a placeholder. The contract a
-  connector implements is [`docs/connector-interface.md`](docs/connector-interface.md).
+- **An MQTT source.** Plenum subscribes to a site's broker, so any system
+  that can publish its points is a source without a module written for it;
+  then a broker Plenum installs and manages where a site has none. The
+  contract a polled connector implements is
+  [`docs/connector-interface.md`](docs/connector-interface.md).
 - **An easier first run.** One command that starts Plenum, Postgres and the
   sample building in containers, and a package on PyPI.
 - **More data sources.** Utility data that arrives as files or from a
@@ -33,7 +36,7 @@ brought is in [`CHANGELOG.md`](CHANGELOG.md); how the plan got here is in
 
 ## Where help is most wanted
 
-- **Connectors** for the building systems you run (Niagara first).
+- **Connectors** for the building systems you run.
 - **Adapters** for the space-management system you run.
 - **Corrections to the model** where it does not fit your buildings: open
   an issue and say what your building has that Plenum cannot say.

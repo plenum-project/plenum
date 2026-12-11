@@ -11,7 +11,7 @@ set search_path = plenum, public;
 
 create table tuning_profile (
     id          uuid primary key default gen_random_uuid(),
-    kind        text not null check (kind in ('bacnet', 'distech-rest', 'modbus', 'jasper')),
+    kind        text not null check (kind in ('bacnet', 'distech-rest', 'modbus')),
     name        text not null,
     interval_s  integer not null check (interval_s > 0),
     use_cov     boolean not null default false,
@@ -44,8 +44,7 @@ where t.kind = c.kind and t.interval_s = c.interval_s and t.use_cov = c.use_cov;
 insert into tuning_profile (kind, name, interval_s, use_cov) values
     ('bacnet', '1 min', 60, false),
     ('distech-rest', '1 min', 60, false),
-    ('modbus', '1 min', 60, false),
-    ('jasper', '1 min', 60, false)
+    ('modbus', '1 min', 60, false)
 on conflict (kind, name) do nothing;
 
 alter table connection alter column tuning_id set not null;

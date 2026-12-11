@@ -3580,7 +3580,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         annotations=WRITE,
         description=(
             "One device as the acquisition layer reaches it: node, kind (bacnet | modbus | "
-            "distech-rest | jasper), label, address — for BACnet the URI "
+            "distech-rest), label, address — for BACnet the URI "
             "bacnet://10.0.0.11/202201 or, behind a router, "
             "bacnet://10.0.0.201/101004?dnet=1010&dadr=04 (host = the router) — device_path "
             "(campus/building/device), group, tuning profile name, vendor, model. "

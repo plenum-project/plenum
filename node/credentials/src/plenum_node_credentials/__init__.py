@@ -12,7 +12,7 @@ from plenum_node_credentials.client import (
     token_path,
 )
 
-__version__ = "0.30.8"
+__version__ = "0.30.9"
 
 __all__ = [
     "REF_SCHEME",

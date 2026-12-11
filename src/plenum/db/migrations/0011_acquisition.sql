@@ -62,7 +62,7 @@ create table network (
     node_id         uuid not null references acquisition_node (id) on delete cascade,
     kind            text not null check (kind in (
                         'bacnet-ip', 'bacnet-mstp', 'bacnet-virtual',
-                        'distech-rest', 'modbus-tcp', 'modbus-rtu', 'jasper', 'other')),
+                        'distech-rest', 'modbus-tcp', 'modbus-rtu', 'other')),
     label           text not null,
     bacnet_network  integer,            -- BACnet network number
     router_address  text,               -- MS/TP and virtual nets: the IP of the router that reaches them
@@ -79,7 +79,7 @@ create table connection (
     id              uuid primary key default gen_random_uuid(),
     node_id         uuid not null references acquisition_node (id) on delete cascade,
     network_id      uuid references network (id),
-    kind            text not null check (kind in ('bacnet', 'distech-rest', 'modbus', 'jasper')),
+    kind            text not null check (kind in ('bacnet', 'distech-rest', 'modbus')),
     label           text not null,
     "group"         text,               -- the operator's folder for it (AHU, TerminalUnits ...)
     address         text not null,      -- '10.0.0.11', '1010:3', 'https://host'

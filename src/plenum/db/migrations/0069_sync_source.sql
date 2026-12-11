@@ -29,12 +29,12 @@ alter table acquisition_node
 alter table connection drop constraint connection_kind_check;
 alter table connection
     add constraint connection_kind_check
-    check (kind in ('bacnet', 'distech-rest', 'modbus', 'jasper', 'sync'));
+    check (kind in ('bacnet', 'distech-rest', 'modbus', 'sync'));
 
 alter table tuning_profile drop constraint tuning_profile_kind_check;
 alter table tuning_profile
     add constraint tuning_profile_kind_check
-    check (kind in ('bacnet', 'distech-rest', 'modbus', 'jasper', 'sync'));
+    check (kind in ('bacnet', 'distech-rest', 'modbus', 'sync'));
 
 -- For a sync source the interval is how often the sender is asked to send.
 insert into tuning_profile (kind, name, interval_s, notes) values

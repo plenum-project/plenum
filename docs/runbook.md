@@ -696,7 +696,7 @@ passes only a fixed source port, name one in `plenum.env`
 
 ### 8.6 Credentials: the master key, logins, node tokens
 
-Logins a device needs (Distech REST, later Jasper) live in Plenum's
+Logins a device needs (Distech REST today) live in Plenum's
 credential store, encrypted before they reach the database (decisions
 2026-11-09). Devices refer to one by name, `secret://plenum/NAME`; the node
 fetches it from Plenum with its own token and holds it in memory only.
@@ -1719,6 +1719,7 @@ A fresh install needs none of this table.
 | 0.30.6 | none | **Historian ID no longer names a product.** The Help for Historian ID (Mechanical, Utilities) and the tip on the field say "the system that holds its history today" with no product given as the example. Wording only. Install and restart `plenum-web`. The node packages are unchanged but for the version number. |
 | 0.30.7 | 0072 | **A point bound to a sync source's point takes that point's past data.** Binding fills the point's Historian ID with the id the source lists it under, which is what History import matches a landing row by; one a person set is never replaced. The migration does the same for sync points bound earlier that have none. Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
 | 0.30.8 | none | **A point's panel shows its Historian ID and its data source.** The panel gains a Historian ID line that can be edited, names the data source under Read from, and calls a sync source's point *synced* instead of judging it by a poll interval. No migration. Install, restart `plenum-web`. The node packages are unchanged but for the version number. |
+| 0.30.9 | 0073 | **The placeholder source kind is removed.** Data sources no longer lists the fourth polled kind, which never had a driver. `plenum migrate` stops with a message if a device of that kind was typed in; remove it with `plenum conn remove` and run it again. |
 
 **Swapping the node packages at 0.16.0.** The old and the new Distech
 package hold the same files, so take the old one out first. On the Plenum

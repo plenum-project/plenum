@@ -5,6 +5,22 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.30.9
+
+### The placeholder source kind is removed
+
+Data sources listed a fourth kind of polled source that never had a driver:
+a device of it could be named but not read.
+
+- **Gone from Data sources.** The kind no longer appears on the Data
+  sources page, in the Bind tree's labels, in Credentials, or as a choice
+  of `plenum conn add` and `plenum conn tuning`.
+- **What replaces it, later.** A system that collects its own points will
+  publish to an MQTT broker that Plenum subscribes to. That source is
+  planned and not built ([`docs/plan.md`](docs/plan.md)).
+- Migration 0073. Run `plenum migrate`. It stops with a message if a
+  device of the removed kind was ever typed in; remove it and run it again.
+
 ## 0.30.8
 
 ### A point's panel shows its Historian ID and where its data comes from

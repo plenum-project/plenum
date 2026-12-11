@@ -772,7 +772,7 @@ got there.
   and a *Haystack connector* export (`haystack-conn`), named by their shape;
   `connectors/niagara_export.py` is folded into `device_list.py`, the
   `import-niagara` aliases (ops, CLI, web path) are gone, the sample files
-  renamed. Niagara appears only as the Jasper connector kind. The history
+  renamed. The history
   above stays as written.
 - **The VOLTTRON side, rehearsed before the pilot host** (0.5.3, 2026-11-07). The
   whole chain ran in a container: a bacpypes3 device on loopback, Plenum
@@ -819,7 +819,7 @@ got there.
 
 - **Credentials: one store, inside Plenum, for every connector kind.**
   Decided before the first connector that needs a login (Distech REST),
-  so Jasper, a future BACnet/SC certificate and anything else use the same
+  so a future BACnet/SC certificate and anything else use the same
   path. A `credential` holds a name, a kind (login, token, certificate),
   the username and the secret; connections reference it by name as
   `secret://plenum/<name>`, so many controllers share one login. Reason:
@@ -943,7 +943,7 @@ got there.
     told apart from "no answer". The result is shown on the row (response
     time, or the reason) and nothing is stored. It is the connector
     contract's `health`, per device (`Health` gains `latency_ms`); a new
-    kind (Modbus, Jasper) is not done until it has one. It runs from the
+    kind (Modbus, any later one) is not done until it has one. It runs from the
     Plenum host, like Learn; a ping *from the node* is for when nodes run on
     other hosts. Also `plenum conn ping` and the agent's `ping_devices`.
     Not yet seen live: the v2 login check (one object collection asked for
@@ -4052,3 +4052,19 @@ got there.
     be days old. Calling that "not sampling" in red was a false alarm. The
     panel says *synced* and how old the newest sample is, and leaves the
     question of whether the source is sending to the source's own status.
+
+- **2026-12-11, 0.30.9: no module per product for a system that collects
+  its own points; it publishes, Plenum subscribes.** The placeholder kind
+  for a station-side JSON module is removed.
+  - **Why not a module.** Any module installed on a station has to be
+    signed, installed with a restart, and rebuilt when the station's
+    platform changes version, by whoever maintains it. Reading a station
+    through a query protocol asks it for work on every request and needs
+    a user account on it.
+  - **Why MQTT.** The system calls out to a broker with its own login or
+    certificate, nothing connects into it, and one source in Plenum serves
+    every product that can publish. It is live data; past data comes by
+    history import.
+  - **A placeholder is not left in the product.** A kind that can be
+    picked and cannot work reads as a promise. The MQTT source appears
+    when it is built.

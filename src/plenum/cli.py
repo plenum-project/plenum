@@ -3297,7 +3297,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--dry-run", action="store_true")
     c = cs.add_parser("add", help="one device")
     c.add_argument("node")
-    c.add_argument("kind", choices=["bacnet", "distech-rest", "modbus", "jasper"])
+    c.add_argument("kind", choices=["bacnet", "distech-rest", "modbus"])
     c.add_argument("label")
     c.add_argument(
         "address",
@@ -3328,7 +3328,7 @@ def main(argv: list[str] | None = None) -> int:
     t = ts.add_parser("list")
     t.add_argument("--kind")
     t = ts.add_parser("add")
-    t.add_argument("kind", choices=["bacnet", "distech-rest", "modbus", "jasper"])
+    t.add_argument("kind", choices=["bacnet", "distech-rest", "modbus"])
     t.add_argument("name", help="e.g. '30 s', '5 min'")
     t.add_argument("--interval", type=int, required=True, help="seconds")
     t.add_argument("--cov", action="store_true")
