@@ -2170,6 +2170,7 @@ export type SyncSource = {
   scope: string | null; // the one project at the source it is for; null: any
   points_asked_at: string | null; // a learn was asked and no whole list has ended since
   listed: number | null; // how many points its last whole list had
+  via: "sender" | "mqtt"; // who sends: a sender outside Plenum, or Plenum's own MQTT listener
 };
 export type SyncSourceWrite = {
   code: string;
@@ -2228,4 +2229,66 @@ export const syncApi = {
     call<SyncSourceWrite>(`/api/sync-sources/${encodeURIComponent(code)}/learn`, { method: "POST", body: JSON.stringify({ commit }) }),
   renew: (code: string, commit: boolean) =>
     call<SyncSourceWrite>(`/api/sync-sources/${encodeURIComponent(code)}/token`, { method: "POST", body: JSON.stringify({ commit }) }),
+};
+
+// MQTT sources (0.31.0; docs/data-integration.md): brokers Plenum listens to.
+// A source's devices and values are a sync source's tree (syncApi.tree with
+// its code); what is here is the broker, the layout and what the listener saw.
+export type MqttLayout = {
+  kind: "json" | "value";
+  device_part?: number | null; // which part of the topic is the device, from 1
+  values_at?: string; // where the values are in the message; "" the top level
+  time_at?: string | null;
+  name_at?: string | null;
+  group_at?: string | null;
+};
+export type MqttPreset = { label: string; about: string; topics: string[]; layout: MqttLayout };
+export type MqttSource = {
+  code: string;
+  label: string;
+  host: string;
+  port: number;
+  tls: boolean;
+  ca_file: string | null;
+  credential: string | null; // the login's name in the credential store, never the login
+  client_id: string;
+  topics: string[];
+  layout: MqttLayout;
+  discover: boolean;
+  enabled: boolean;
+  groups: number;
+  points: number;
+  bound_points: number;
+  samples: number;
+  refused: number;
+  last_refusal: string | null;
+  status: "off" | "no listener" | "connected" | "not connected";
+  since: string | null;
+  last_error: string | null;
+  last_message_at: string | null;
+  messages: number;
+  unreadable: number;
+  unbound: number;
+  last_unreadable: string | null;
+};
+export type MqttSourceWrite = { code: string; label: string; client_id: string; committed: boolean; problems: string[] };
+export type MqttSourceBody = {
+  label?: string | null;
+  host?: string;
+  port?: number | null;
+  tls?: boolean;
+  topics?: string[];
+  layout?: string | MqttLayout;
+  credential?: string | null;
+  ca_file?: string | null;
+  client_id?: string | null;
+  discover?: boolean;
+  enabled?: boolean;
+};
+export const mqttApi = {
+  sources: () => call<{ sources: MqttSource[]; presets: Record<string, MqttPreset> }>("/api/mqtt-sources"),
+  add: (code: string, host: string, body: MqttSourceBody, commit: boolean) =>
+    call<MqttSourceWrite>("/api/mqtt-sources", { method: "POST", body: JSON.stringify({ code, host, ...body, commit }) }),
+  set: (code: string, body: MqttSourceBody, commit: boolean) =>
+    call<MqttSourceWrite>(`/api/mqtt-sources/${encodeURIComponent(code)}`, { method: "POST", body: JSON.stringify({ ...body, commit }) }),
 };

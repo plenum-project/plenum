@@ -44,6 +44,7 @@ from plenum.ops import activity as activity_ops
 from plenum.ops import alerts as alerts_ops
 from plenum.ops import credentials as credential_ops
 from plenum.ops import diagnostics as diagnostics_ops
+from plenum.ops import mqtt as mqtt_ops
 from plenum.ops import node_sync
 from plenum.ops import publish as publish_ops
 from plenum.ops import quality as quality_ops
@@ -172,6 +173,35 @@ class SyncSourceIn(BaseModel):
 
 class SyncSourceSetIn(BaseModel):
     scope: str | None = None
+    commit: bool = False
+
+
+class MqttSourceIn(BaseModel):
+    code: str
+    host: str
+    label: str | None = None
+    port: int | None = None
+    tls: bool = True
+    topics: list[str] | None = None
+    layout: str | dict = "lorawan-uplink"  # a preset's name, or a layout's fields
+    credential: str | None = None
+    ca_file: str | None = None
+    client_id: str | None = None
+    commit: bool = False
+
+
+class MqttSourceSetIn(BaseModel):
+    label: str | None = None
+    host: str | None = None
+    port: int | None = None
+    tls: bool | None = None
+    topics: list[str] | None = None
+    layout: str | dict | None = None
+    credential: str | None = None
+    ca_file: str | None = None
+    client_id: str | None = None
+    discover: bool | None = None
+    enabled: bool | None = None
     commit: bool = False
 
 
@@ -487,7 +517,13 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # adds its logins; their activity is an operator's to read, not a viewer's.
 # Diagnostics names hosts, versions and disks: an admin's to read (0.24.0).
 ADMIN_ANY = ("/api/users", "/api/auth/events", "/api/diagnostics")
-ADMIN_WRITE = ("/api/settings", "/api/nodes", "/api/brick/upgrade", "/api/sync-sources")
+ADMIN_WRITE = (
+    "/api/settings",
+    "/api/nodes",
+    "/api/brick/upgrade",
+    "/api/sync-sources",
+    "/api/mqtt-sources",
+)
 OPERATOR_ANY = ("/api/credentials/events",)
 
 
@@ -2325,6 +2361,59 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
         return run(
             lambda c: sync_ops.renew_sync_token(
                 c, code, by=_who(request), commit=body.commit
+            ).to_dict()
+        )
+
+    # --- MQTT sources (0.31.0) ------------------------------------------------
+    #
+    # A broker Plenum listens to (docs/data-integration.md, MQTT sources). Any
+    # signed-in user reads them; adding or changing one is an admin's
+    # (ADMIN_WRITE), since it says where Plenum connects out to and with which
+    # login. The login itself is in the credential store and is never returned.
+
+    @app.get("/api/mqtt-sources")
+    def mqtt_sources():
+        return run(lambda c: mqtt_ops.mqtt_sources(c).to_dict())
+
+    @app.post("/api/mqtt-sources")
+    def mqtt_sources_post(body: MqttSourceIn, request: Request):
+        return run(
+            lambda c: mqtt_ops.add_mqtt_source(
+                c,
+                body.code,
+                body.host,
+                body.label,
+                body.port,
+                body.tls,
+                body.topics,
+                body.layout,
+                body.credential,
+                body.ca_file,
+                body.client_id,
+                by=_who(request),
+                commit=body.commit,
+            ).to_dict()
+        )
+
+    @app.post("/api/mqtt-sources/{code}")
+    def mqtt_sources_set(code: str, body: MqttSourceSetIn, request: Request):
+        return run(
+            lambda c: mqtt_ops.set_mqtt_source(
+                c,
+                code,
+                body.label,
+                body.host,
+                body.port,
+                body.tls,
+                body.topics,
+                body.layout,
+                body.credential,
+                body.ca_file,
+                body.client_id,
+                body.discover,
+                body.enabled,
+                by=_who(request),
+                commit=body.commit,
             ).to_dict()
         )
 

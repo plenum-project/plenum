@@ -47,6 +47,7 @@ _EXTRA_FOR_MODULE = {
     "requests": "distech",
     "modbus_tk": "modbus",
     "openpyxl": "xlsx",
+    "paho": "mqtt",
 }
 
 
@@ -835,6 +836,142 @@ def cmd_sampling(args: argparse.Namespace) -> int:
                 f"{'' if r.committed else 'would set: ' if args.action == 'set' else 'would: '}"
                 f"{what}\n{r.points_changed} points kept differently ({where})\n{r.note}"
                 + ("" if r.committed else "\n(dry run; --commit to do it)")
+            )
+        _emit(args, r, text, r.problems)
+        return 0 if r.ok else 1
+
+
+def cmd_mqtt(args: argparse.Namespace) -> int:
+    """MQTT sources: brokers Plenum listens to (docs/data-integration.md,
+    MQTT sources)."""
+    from plenum.ops import mqtt
+
+    if args.action == "run":
+        import logging
+
+        from plenum import mqtt_listener
+
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+        return mqtt_listener.run(args.database_url, every=args.every)
+    if args.action == "presets":
+        for name, p in mqtt.PRESETS.items():
+            print(f"{name}: {p['label']}\n  {p['about']}\n  topics: {', '.join(p['topics'])}")
+            print(f"  layout: {json.dumps(p['layout'])}")
+        return 0
+    with connect(args.database_url) as conn:
+        if args.action == "list":
+            r = mqtt.mqtt_sources(conn)
+            lines = []
+            for s in r.sources:
+                where = f"{s.host}:{s.port}" + ("" if s.tls else " (not encrypted)")
+                lines.append(
+                    f"{s.code}  {s.label}: {s.status}"
+                    + (f" ({s.last_error})" if s.last_error and s.status == "not connected" else "")
+                )
+                lines.append(
+                    f"  broker {where}, login {s.credential or 'none'}, client name {s.client_id}"
+                )
+                lines.append(f"  topics: {', '.join(s.topics)}")
+                heard = (
+                    f"last message {s.last_message_at:%Y-%m-%d %H:%M} UTC"
+                    if s.last_message_at
+                    else "no message yet"
+                )
+                lines.append(
+                    f"  {s.messages:,} messages ({s.unreadable:,} not readable), {heard}"
+                    + (f"; last not readable: {s.last_unreadable}" if s.last_unreadable else "")
+                )
+                lines.append(
+                    f"  {s.points:,} values in {s.groups:,} groups, {s.bound_points:,} bound; "
+                    f"{s.samples:,} samples taken, {s.refused:,} not taken"
+                    + (f" (last: {s.last_refusal})" if s.last_refusal else "")
+                )
+            _emit(args, r, "\n".join(lines) or "no MQTT sources")
+            return 0
+        if args.action == "check":
+            from plenum import mqtt_listener
+
+            cfg = next((c for c in mqtt.listen_config(conn) if c.code == args.code), None)
+            if cfg is None:
+                print(f"no MQTT source {args.code!r} that is switched on", file=sys.stderr)
+                return 1
+            print(
+                f"connecting to {cfg.host}:{cfg.port} and listening for {args.seconds:g} s "
+                f"to {', '.join(cfg.topics)} ..."
+            )
+            got = mqtt_listener.check(cfg, args.seconds)
+            if args.json:
+                print(json.dumps(got, indent=2, default=str))
+                return 0 if got["connected"] else 1
+            if not got["connected"]:
+                print(f"not connected: {got['error']}", file=sys.stderr)
+                return 1
+            print(
+                f"connected. {got['messages']:,} messages, {got['unreadable']:,} not readable"
+                + (f" (last: {got['last_unreadable']})" if got["last_unreadable"] else "")
+            )
+            for device, d in list(got["devices"].items())[: args.show]:
+                values = ", ".join(f"{k}={v}" for k, v in list(d["values"].items())[:12])
+                print(f"  {device}: {values}  [time: {d['time']}]")
+            if len(got["devices"]) > args.show:
+                print(f"  ... and {len(got['devices']) - args.show:,} more devices")
+            print("nothing was written")
+            return 0
+        layout = args.layout
+        if layout and layout.lstrip().startswith("{"):
+            try:
+                layout = json.loads(layout)
+            except ValueError:
+                print("--layout is a preset's name or a JSON object", file=sys.stderr)
+                return 1
+        tls = None if args.tls is None else args.tls == "on"
+        if args.action == "add":
+            r = mqtt.add_mqtt_source(
+                conn,
+                args.code,
+                args.host,
+                args.label,
+                args.port,
+                True if tls is None else tls,
+                args.topic or None,
+                layout or "lorawan-uplink",
+                args.credential,
+                args.ca_file,
+                args.client_id,
+                by=_cli_actor(),
+                commit=args.commit,
+            )
+            text = (
+                f"{'added' if r.committed else 'would add'} MQTT source {r.code} ({r.label}), "
+                f"connecting as {r.client_id}"
+                + (
+                    "\nthe listener (plenum mqtt run) takes it up within seconds; "
+                    f"try it with: plenum mqtt check {r.code}"
+                    if r.committed
+                    else "\n(dry run; --commit to add it)"
+                )
+            )
+        else:
+            switch = {"on": True, "off": False}
+            r = mqtt.set_mqtt_source(
+                conn,
+                args.code,
+                args.label,
+                args.host,
+                args.port,
+                tls,
+                args.topic or None,
+                layout,
+                args.credential,
+                args.ca_file,
+                args.client_id,
+                switch.get(args.discover),
+                switch.get(args.enabled),
+                by=_cli_actor(),
+                commit=args.commit,
+            )
+            text = f"{'changed' if r.committed else 'would change'} MQTT source {r.code}" + (
+                "" if r.committed else "\n(dry run; --commit to change it)"
             )
         _emit(args, r, text, r.problems)
         return 0 if r.ok else 1
@@ -2794,6 +2931,54 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("code", help="the sync source")
     x.add_argument("--commit", action="store_true", help="renew; the default is a dry run")
     s.set_defaults(func=cmd_sync)
+
+    s = sub.add_parser(
+        "mqtt",
+        help="MQTT sources: brokers Plenum listens to, and the listener itself "
+        "(docs/data-integration.md)",
+    )
+    ym = s.add_subparsers(dest="action", required=True)
+    ym.add_parser("list", help="the MQTT sources, and what the listener last saw of each")
+    ym.add_parser("presets", help="the layouts a source's messages can be read by")
+    x = ym.add_parser(
+        "run", help="the listener: connect to every source's broker and keep its samples"
+    )
+    x.add_argument("--every", type=float, default=5.0, help="seconds between writes (default 5)")
+    x = ym.add_parser(
+        "check",
+        help="try a source's broker, login, topics and layout: listen a while, show what "
+        "came, write nothing",
+    )
+    x.add_argument("code", help="the MQTT source")
+    x.add_argument("--seconds", type=float, default=20.0, help="how long to listen (default 20)")
+    x.add_argument("--show", type=int, default=20, help="devices to show (default 20)")
+
+    def _mqtt_fields(x: argparse.ArgumentParser, adding: bool) -> None:
+        x.add_argument("--label", help="what people call it")
+        x.add_argument("--port", type=int, help="default 8883 with TLS, 1883 without")
+        x.add_argument("--tls", choices=("on", "off"), help="encrypt the connection (default on)")
+        x.add_argument("--ca-file", help="for a broker with a private certificate: its CA file")
+        x.add_argument("--credential", help="the broker login's name in the credential store")
+        x.add_argument("--client-id", help="the name Plenum connects under (default: made)")
+        x.add_argument("--topic", action="append", help="a topic to listen to; may repeat")
+        x.add_argument(
+            "--layout",
+            help="how messages are read: a preset (plenum mqtt presets) or a JSON object"
+            + (" (default lorawan-uplink)" if adding else ""),
+        )
+        x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+
+    x = ym.add_parser("add", help="add an MQTT source")
+    x.add_argument("code", help="a short name: lowercase letters, digits and dashes")
+    x.add_argument("host", help="the broker's name or address")
+    _mqtt_fields(x, True)
+    x = ym.add_parser("set", help="change an MQTT source; only what is given changes")
+    x.add_argument("code", help="the MQTT source")
+    x.add_argument("--host", help="the broker's name or address")
+    x.add_argument("--discover", choices=("on", "off"), help="list values not seen before")
+    x.add_argument("--enabled", choices=("on", "off"), help="off: disconnect from its broker")
+    _mqtt_fields(x, False)
+    s.set_defaults(func=cmd_mqtt)
 
     s = sub.add_parser(
         "sampling",

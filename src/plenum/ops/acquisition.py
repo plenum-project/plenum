@@ -983,12 +983,15 @@ def connections(
                    cs.interval_s, cs.use_cov, cs.enabled, cs.equipment_id::text, cs.vendor,
                    cs.model, cs.learned_points, cs.bound_points, cs.learned_at,
                    cs.pushed_at, cs.last_sample_at, cs.route_unknown, cr.name,
-                   k.check_ok, k.check_detail, k.checked_at, now(), sc.seen_at, sc.sender
+                   k.check_ok, k.check_detail, k.checked_at, now(), sc.seen_at, sc.sender,
+                   mq.node_id is not null, ms.heard_at, ms.connected, ms.last_error
             from connection_status cs
             join acquisition_node a on a.id = cs.node_id
             join connection k on k.id = cs.id
             left join credential cr on cr.id = k.credential_id
             left join sync_contact sc on sc.node_id = cs.node_id
+            left join mqtt_source mq on mq.node_id = cs.node_id
+            left join mqtt_status ms on ms.node_id = cs.node_id
             where (%(node)s::uuid is null or cs.node_id = %(node)s::uuid)
               and (%(group)s::text is null or cs."group" = %(group)s)
             order by a.code, cs."group" nulls last, cs.label
@@ -997,8 +1000,22 @@ def connections(
         )
         out = ConnectionsResult()
         for row in cur.fetchall():
-            *fields, check_ok, check_detail, checked_at, now, seen_at, sender = row
+            *fields, check_ok, check_detail, checked_at, now, seen_at, sender = row[:-4]
+            mqtt, heard_at, connected, broker_error = row[-4:]
             c = Connection(*fields)
+            if mqtt:
+                c.status, c.status_detail, c.status_at = mqtt_status(
+                    c.enabled,
+                    c.bound_points,
+                    c.interval_s,
+                    c.last_sample_at,
+                    heard_at,
+                    bool(connected),
+                    broker_error,
+                    now,
+                )
+                out.connections.append(c)
+                continue
             if c.kind == "sync":
                 c.status, c.status_detail, c.status_at = sync_status(
                     c.enabled, c.interval_s, seen_at, sender, now
@@ -1092,6 +1109,42 @@ def sync_status(
             seen_at,
         )
     return "fail", f"nothing heard from {who} for {_span(age)}", seen_at
+
+
+MQTT_SILENT_S = 120  # the listener reports every few seconds
+
+
+def mqtt_status(
+    enabled: bool,
+    bound_points: int,
+    interval_s: int,
+    last_sample_at: datetime | None,
+    heard_at: datetime | None,
+    connected: bool,
+    broker_error: str | None,
+    now: datetime,
+) -> tuple[str, str | None, datetime | None]:
+    """The status of one group of an MQTT source's values (0.31.0). Nothing
+    is polled and nothing asks: devices publish when they choose. So a group
+    has failed when Plenum is not listening (its listener is not running, or
+    is not connected to the broker), or when it has bound values and none
+    has come for as long as the group is expected to be heard from."""
+    if not enabled:
+        return "disabled", "disabled in Plenum: its samples are not taken", None
+    if heard_at is None or (now - heard_at).total_seconds() > MQTT_SILENT_S:
+        return "fail", "the MQTT listener is not running on the Plenum host", heard_at
+    if not connected:
+        why = f": {broker_error}" if broker_error else ""
+        return "fail", f"not connected to the broker{why}", heard_at
+    if not bound_points:
+        return "ok", "listening; none of its values is bound, so no samples are kept", heard_at
+    if last_sample_at is None:
+        return "unknown", "listening; no samples yet", heard_at
+    age = (now - last_sample_at).total_seconds()
+    every = f"expected at least every {_span(interval_s)}"
+    if age <= max(interval_s, 1):
+        return "ok", f"newest sample {_span(age)} ago ({every})", last_sample_at
+    return "fail", f"no samples for {_span(age)} ({every})", last_sample_at
 
 
 def _record_checks(conn: psycopg.Connection, checks: list[tuple[str, bool, str | None]]) -> None:

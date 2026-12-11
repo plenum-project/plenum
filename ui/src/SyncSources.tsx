@@ -71,7 +71,7 @@ function Token({ made, onClose }: { made: SyncSourceWrite; onClose: () => void }
 
 // The source's points that are in the model: what each is called there and
 // at the source, where it sits at the source, and how far it has been sent.
-function BoundPoints({ source, onClose }: { source: SyncSource; onClose: () => void }) {
+export function BoundPoints({ source, onClose }: { source: Pick<SyncSource, "code" | "label" | "bound_points" | "points">; onClose: () => void }) {
   const [points, setPoints] = useState<SyncBoundPoint[] | null>(null);
   const [find, setFind] = useState("");
   useEffect(() => {
@@ -158,7 +158,8 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
   const load = useCallback(() => {
     syncApi
       .sources()
-      .then((r) => setList(r.sources))
+      // an MQTT source is held as one, and is set up under MQTT
+      .then((r) => setList(r.sources.filter((s) => s.via !== "mqtt")))
       .catch((e) => setErr((e as Error).message));
   }, []);
   // while a learn is waiting for the sender, look more often

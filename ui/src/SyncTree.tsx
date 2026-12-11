@@ -213,11 +213,11 @@ export default function SyncTree({
   const narrow = { find, unbound, tick };
   return (
     <div>
-      <div className={"tnode" + (open ? " sel" : "")} onClick={onToggle} title="a sync source: it holds its own samples and sends them">
+      <div className={"tnode" + (open ? " sel" : "")} onClick={onToggle} title={source.via === "mqtt" ? "an MQTT source: Plenum listens to its broker" : "a sync source: it holds its own samples and sends them"}>
         <ClassIcon curie="connection" kind="connection" />
         <span>{source.label}</span>
         <span className="cls">
-          sync · {source.bound_points}/{source.points}
+          {source.via === "mqtt" ? "mqtt" : "sync"} · {source.bound_points}/{source.points}
         </span>
       </div>
       {open ? (
@@ -231,7 +231,7 @@ export default function SyncTree({
           {sites === null ? (
             <Loading inline />
           ) : !sites.some((s) => s.points) ? (
-            <span className="muted small">{find || unbound ? "Nothing matches." : "The source has sent no point list yet."}</span>
+            <span className="muted small">{find || unbound ? "Nothing matches." : source.via === "mqtt" ? "Nothing heard from its broker yet." : "The source has sent no point list yet."}</span>
           ) : (
             sites.filter((s) => s.points).map((s) => (
               <SiteNode key={s.id} code={source.code} site={s} narrow={narrow} picked={picked} setPicked={setPicked} drag={drag} />
