@@ -60,6 +60,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
+      # a real broker for the MQTT source's tests (tests/test_mqtt.py starts its own on a free port)
+      - run: sudo apt-get update && sudo apt-get install -y mosquitto
       # the Distech client Plenum learns with: the node package, without VOLTTRON
       - run: pip install --no-deps -e node/distech
       - run: ruff check .

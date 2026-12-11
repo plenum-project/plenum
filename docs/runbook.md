@@ -69,6 +69,7 @@ command with it named.
 | `distech` | Learning Distech ECLYPSE controllers over REST (section 8.7). |
 | `modbus` | Reading a Modbus device from the Plenum host (section 8.8). |
 | `xlsx` | The agent reading a register list that is a spreadsheet. |
+| `mqtt` | Listening to an MQTT broker (section 8.11). |
 
 A command whose extra is missing says which one to install. An upgrade
 (the Upgrading section) installs the new wheel with no brackets: the
@@ -1086,6 +1087,98 @@ Things to know:
 - **A proxy in front of Plenum** must pass `/api/sync/` like the rest of
   `/api/`, and allow a request body of 8 MB.
 
+### 8.11 MQTT sources: listening to a broker (0.31.0)
+
+Devices and systems that publish to an MQTT broker are a source with
+nothing installed on their side: Plenum subscribes. `data-integration.md`
+(MQTT sources) has the design. It needs no node and no VOLTTRON: only a
+route from the Plenum host to the broker's port (8883 with TLS, 1883
+without). Plenum never publishes.
+
+1. **Install the extra**, once, and check the route:
+
+   ```
+   /opt/plenum/venv/bin/pip install "/path/to/plenum-X.Y.Z-py3-none-any.whl[mqtt]"
+   nc -vz broker.example.org 8883
+   ```
+2. **Run the listener as a service.** It reads `plenum.env` as the web app
+   does, and needs the master key to open the broker's login (8.6), so it
+   runs as the same user.
+
+   ```ini
+   # /etc/systemd/system/plenum-mqtt.service
+   [Unit]
+   Description=Plenum MQTT listener
+   After=network-online.target postgresql.service
+
+   [Service]
+   User=YOURUSER
+   EnvironmentFile=/opt/plenum/plenum.env
+   ExecStart=/opt/plenum/venv/bin/plenum mqtt run
+   Restart=always
+   RestartSec=5
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+   ```
+   sudo systemctl daemon-reload && sudo systemctl enable --now plenum-mqtt
+   journalctl -u plenum-mqtt -f
+   ```
+
+   With no source yet it idles. It takes up a source, or a change to one,
+   within seconds; it is restarted only after an upgrade.
+3. **On the broker, give Plenum a login of its own** that may only read the
+   topics it needs. Do not reuse another system's login or client name: a
+   broker keeps one connection a client name and would disconnect the
+   other system.
+4. **Store that login**, as an operator: Data sources, MQTT, Credentials;
+   or
+
+   ```
+   /opt/plenum/venv/bin/plenum secrets set broker --username plenum --source mqtt
+   ```
+5. **Add the source**, as an admin: Data sources, MQTT, Sources, **Add an
+   MQTT source…**; or
+
+   ```
+   /opt/plenum/venv/bin/plenum mqtt add lorawan broker.example.org \
+       --label "LoRaWAN sensors" --credential broker --layout lorawan-uplink --commit
+   ```
+
+   `plenum mqtt presets` lists the layouts. For a broker with no TLS add
+   `--tls off` (port 1883); for one with a private certificate,
+   `--ca-file /path/to/ca.crt`.
+6. **Try it** before binding anything:
+
+   ```
+   /opt/plenum/venv/bin/plenum mqtt check lorawan
+   ```
+
+   It connects under a name of its own, listens for 20 seconds, prints the
+   devices and values it read, and writes nothing. Devices that report
+   every few minutes need `--seconds 300`.
+7. **Bind the values** on Data integration: the source is one entry under
+   Devices and opens as its groups, their devices and their values.
+8. **Check it**: `plenum mqtt list`, or the source's row, says whether the
+   listener is connected, how many messages it heard, how many were not
+   readable with the last reason, and how many samples were taken.
+
+Things to know:
+
+- **Only bound values keep samples.** The rest are counted and dropped.
+- **`no listener`** on a source means `plenum-mqtt` is not running or
+  cannot reach Postgres: `systemctl status plenum-mqtt`.
+- **`not connected`** carries the broker's reason. *Not authorized* is the
+  login; a time-out is the route or the port.
+- **Not readable** messages are ones the layout does not fit. For a
+  LoRaWAN network server the usual cause is a device with no decoder: its
+  uplinks carry raw data and no values.
+- **A plain connection** sends the login and every message in the clear.
+  Use it only on a network you trust, and move to TLS when the broker
+  offers it.
+
 ## 9. Publishing: the analytics store
 
 The model is published to ClickHouse by a person, from the *Publish* page
@@ -1720,6 +1813,7 @@ A fresh install needs none of this table.
 | 0.30.7 | 0072 | **A point bound to a sync source's point takes that point's past data.** Binding fills the point's Historian ID with the id the source lists it under, which is what History import matches a landing row by; one a person set is never replaced. The migration does the same for sync points bound earlier that have none. Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
 | 0.30.8 | none | **A point's panel shows its Historian ID and its data source.** The panel gains a Historian ID line that can be edited, names the data source under Read from, and calls a sync source's point *synced* instead of judging it by a poll interval. No migration. Install, restart `plenum-web`. The node packages are unchanged but for the version number. |
 | 0.30.9 | 0073 | **The placeholder source kind is removed.** Data sources no longer lists the fourth polled kind, which never had a driver. `plenum migrate` stops with a message if a device of that kind was typed in; remove it with `plenum conn remove` and run it again. |
+| 0.31.0 | 0074 | **MQTT sources: Plenum listens to a broker.** A third kind of data source beside devices and sync sources: a broker that devices and systems already publish to. An admin adds one on **Data sources**, under the new **MQTT** kind, or with `plenum mqtt add`: the broker, TLS or not, a login from the credential store, the topics, and a layout that says how its messages are read (LoRaWAN uplink, JSON with several values, one value per topic, or custom). Devices and values list themselves as they are heard and are bound on Data integration, where the source opens as a tree; only a bound value keeps its samples, stamped with the message's own time where it has one. `plenum mqtt check CODE` tries a source and writes nothing. Plenum never publishes. **Also do, to use it:** install the wheel with the `mqtt` extra (`pip install "plenum-0.31.0-py3-none-any.whl[mqtt]"`) and add the `plenum-mqtt` service (section 8.11). An install that adds no MQTT source needs neither. Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
 
 **Swapping the node packages at 0.16.0.** The old and the new Distech
 package hold the same files, so take the old one out first. On the Plenum

@@ -21,6 +21,7 @@ import {
 import { Empty, Loading } from "../States";
 import { HealthMark } from "./DataQuality";
 import { SyncSourcesTool } from "../SyncSources";
+import { MqttSourcesTool } from "../MqttSources";
 
 // Data sources (decisions 2026-11-07): the source kinds across the top, that
 // kind's tools down the left, one thin row per device in the middle — built
@@ -30,7 +31,10 @@ import { SyncSourcesTool } from "../SyncSources";
 // 0.30.0: a fifth kind, Sync sources. Its "devices" are the groups of points
 // a source sent; nothing is pinged, learned or added by hand, and the Add tool
 // is the list of sources with their tokens.
-type Kind = "bacnet" | "modbus" | "distech-rest" | "sync";
+// 0.31.0: a sixth, MQTT. A broker Plenum listens to. It is held as a sync
+// source is (its groups are connections of kind "sync"), so it shares that
+// kind's screens; what tells the two apart is whose source a group is.
+type Kind = "bacnet" | "modbus" | "distech-rest" | "sync" | "mqtt";
 const KINDS: { kind: Kind; label: string; address: string; hint: string; ready: boolean }[] = [
   {
     kind: "bacnet",
@@ -48,6 +52,7 @@ const KINDS: { kind: Kind; label: string; address: string; hint: string; ready: 
   },
   { kind: "distech-rest", label: "Distech REST", address: "controller URL (REST API v1 or v2, detected)", hint: "https://10.0.0.30", ready: true },
   { kind: "sync", label: "Sync sources", address: "", hint: "", ready: true },
+  { kind: "mqtt", label: "MQTT", address: "", hint: "", ready: true },
 ];
 
 type Tool = "devices" | "add" | "tuning" | "discovery" | "credentials" | "templates";
@@ -849,6 +854,7 @@ export default function DataSources() {
   const [nodes, setNodes] = useState<AcqNode[]>([]);
   const [conns, setConns] = useState<Connection[]>([]);
   const [syncCount, setSyncCount] = useState(0);
+  const [mqttCodes, setMqttCodes] = useState<Set<string>>(new Set());
   const [profiles, setProfiles] = useState<TuningProfile[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
@@ -867,7 +873,13 @@ export default function DataSources() {
       .catch(() => {});
     api.nodes().then((r) => setNodes(r.nodes)).catch((e) => setErr(e.message));
     api.connections().then((r) => setConns(r.connections)).catch(() => {});
-    syncApi.sources().then((r) => setSyncCount(r.sources.length)).catch(() => {});
+    syncApi
+      .sources()
+      .then((r) => {
+        setSyncCount(r.sources.filter((s) => s.via !== "mqtt").length);
+        setMqttCodes(new Set(r.sources.filter((s) => s.via === "mqtt").map((s) => s.code)));
+      })
+      .catch(() => {});
     api.tuning().then((r) => setProfiles(r.profiles)).catch(() => {});
   };
   useEffect(() => {
@@ -881,22 +893,27 @@ export default function DataSources() {
     setPointsId(null);
     if (!usesCredentials(kind)) setTool((t) => (t === "credentials" ? "devices" : t));
     if (kind !== "modbus") setTool((t) => (t === "templates" ? "devices" : t));
-    if (kind === "sync") setTool("add");
+    if (kind === "sync" || kind === "mqtt") setTool("add");
   }, [kind]);
 
-  const kindProfiles = profiles.filter((t) => t.kind === kind);
+  // a sync source and an MQTT source: nothing is polled, pinged or added by hand
+  const pushed = kind === "sync" || kind === "mqtt";
+  const kindOf = (c: Connection): string => (c.kind === "sync" && mqttCodes.has(c.node) ? "mqtt" : c.kind);
+  // how often an MQTT source's group is expected to be heard from is one of the sync kind's profiles
+  const profileKind = kind === "mqtt" ? "sync" : kind;
+  const kindProfiles = profiles.filter((t) => t.kind === profileKind);
   const f = filter.trim().toLowerCase();
   const rows = useMemo(
     () =>
       conns.filter(
         (c) =>
-          c.kind === kind &&
+          (c.kind === "sync" && mqttCodes.has(c.node) ? "mqtt" : c.kind) === kind &&
           (!f || c.label.toLowerCase().includes(f) || c.address.includes(f) || (c.group ?? "").toLowerCase().includes(f)),
       ),
-    [conns, kind, f],
+    [conns, kind, f, mqttCodes],
   );
   const open = conns.find((c) => c.id === openId) ?? null;
-  const pointsOf = (tool === "devices" && conns.find((c) => c.id === pointsId && c.kind === kind)) || null;
+  const pointsOf = (tool === "devices" && conns.find((c) => c.id === pointsId && kindOf(c) === kind)) || null;
   const only = selected.size === 1 ? [...selected][0] : null;
   // with the points open, selecting another single device shows that device's
   useEffect(() => {
@@ -904,8 +921,9 @@ export default function DataSources() {
   }, [only, pointsId]);
   const counts = new Map<string, number>();
   for (const c of conns) counts.set(c.kind, (counts.get(c.kind) ?? 0) + 1);
-  // sync sources are counted as sources, not as their sites
+  // sync sources and MQTT sources are counted as sources, not as their groups
   counts.set("sync", syncCount);
+  counts.set("mqtt", mqttCodes.size);
 
   async function applyBulk() {
     if (!bulkTuning || !selected.size) return;
@@ -1003,9 +1021,9 @@ export default function DataSources() {
           {(
             [
               // a sync source is one data source: its sites are secondary
-              ...(kind === "sync" ? [["add", "Sources"], ["devices", "Sites"]] : [["devices", "Devices"], ["add", "Add device"]]),
-              ["tuning", kind === "sync" ? "How often" : "Tuning"],
-              ...(kind === "sync" ? [] : [["discovery", "Discovery"]]),
+              ...(pushed ? [["add", "Sources"], ["devices", kind === "mqtt" ? "Groups" : "Sites"]] : [["devices", "Devices"], ["add", "Add device"]]),
+              ["tuning", kind === "mqtt" ? "Expected every" : kind === "sync" ? "How often" : "Tuning"],
+              ...(pushed ? [] : [["discovery", "Discovery"]]),
               ...(usesCredentials(kind) ? [["credentials", "Credentials"]] : []),
               ...(kind === "modbus" ? [["templates", "Templates"]] : []),
             ] as [Tool, string][]
@@ -1020,7 +1038,7 @@ export default function DataSources() {
           style={pointsOf && rowSplit.pct !== null ? ({ "--ds-list-h": rowSplit.pct + "%" } as React.CSSProperties) : undefined}
         >
           {err ? <div className="err">{err}</div> : null}
-          {tool === "tuning" ? <TuningTool kind={kind} profiles={kindProfiles} onDone={load} /> : null}
+          {tool === "tuning" ? <TuningTool kind={profileKind} profiles={kindProfiles} onDone={load} /> : null}
           {tool === "credentials" && usesCredentials(kind) ? (
             <CredentialsTool source={kind} label={KINDS.find((k) => k.kind === kind)?.label ?? kind} />
           ) : null}
@@ -1028,13 +1046,14 @@ export default function DataSources() {
             <TemplatesTool devices={conns.filter((c) => c.kind === "modbus")} onDone={load} />
           ) : null}
           {tool === "add" && kind === "sync" ? <SyncSourcesTool onDone={load} /> : null}
-          {tool === "add" && kind !== "sync" ? <AddTool kind={kind} nodes={nodes} profiles={kindProfiles} onDone={load} /> : null}
+          {tool === "add" && kind === "mqtt" ? <MqttSourcesTool onDone={load} /> : null}
+          {tool === "add" && !pushed ? <AddTool kind={kind} nodes={nodes} profiles={kindProfiles} onDone={load} /> : null}
           {tool === "devices" ? (
             <div className="panel ds-list" ref={listRef}>
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <span>
                   <b>{rows.length}</b>{" "}
-                  <span className="muted">{kind === "sync" ? "sites, as the sources sent them" : `${KINDS.find((k) => k.kind === kind)?.label} devices`}</span>
+                  <span className="muted">{kind === "mqtt" ? "groups of devices, as their messages name them" : kind === "sync" ? "sites, as the sources sent them" : `${KINDS.find((k) => k.kind === kind)?.label} devices`}</span>
                   {selected.size ? (
                     <span className="row" style={{ display: "inline-flex", marginLeft: 12, gap: 4 }}>
                       <span className="muted">{selected.size} selected ·</span>
@@ -1058,12 +1077,12 @@ export default function DataSources() {
                       >
                         Points
                       </button>
-                      {kind !== "sync" ? (
+                      {!pushed ? (
                         <button disabled={!!progress} onClick={() => void runPing()} title="does each selected device answer? reads nothing but its identity">
                           Ping selected
                         </button>
                       ) : null}
-                      {kind !== "modbus" && kind !== "sync" ? (
+                      {kind !== "modbus" && !pushed ? (
                         <button disabled={!!progress} onClick={() => void runBulk("learn")} title="read each selected device's object list, one at a time">
                           Learn selected
                         </button>
@@ -1084,7 +1103,13 @@ export default function DataSources() {
               </div>
               {rows.length === 0 ? (
                 <Empty>
-                  {kind === "sync" ? (
+                  {kind === "mqtt" ? (
+                    f ? (
+                      "Nothing matches."
+                    ) : (
+                      "Nothing heard from an MQTT source yet. Add a source under Sources; its devices appear here, grouped as their messages name them, when the listener hears them."
+                    )
+                  ) : kind === "sync" ? (
                     f ? (
                       "Nothing matches."
                     ) : (
@@ -1110,13 +1135,13 @@ export default function DataSources() {
                           onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((c) => c.id)) : new Set())}
                         />
                       </th>
-                      <th>{kind === "sync" ? "site" : "device"}</th>
+                      <th>{kind === "mqtt" ? "group" : kind === "sync" ? "site" : "device"}</th>
                       <th>status</th>
                       <th>address</th>
                       {kind === "distech-rest" ? <th>credential</th> : null}
-                      <th>{kind === "sync" ? "folder" : "group"}</th>
-                      <th>{kind === "sync" ? "source" : "node"}</th>
-                      <th>{kind === "sync" ? "how often" : "tuning"}</th>
+                      <th>{pushed ? "folder" : "group"}</th>
+                      <th>{pushed ? "source" : "node"}</th>
+                      <th>{kind === "mqtt" ? "expected every" : kind === "sync" ? "how often" : "tuning"}</th>
                       <th>points</th>
                       <th>last</th>
                       <th data-tip="the last 7 days. Delivery: of the samples that were due, the share that arrived. Data: of those that arrived, the share with no finding against them. Data quality lists the findings.">delivery · data</th>

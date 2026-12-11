@@ -43,6 +43,8 @@ NOT_WATCHED = {
     "sync_mark": "written by a sync source, with every batch of samples",
     "sync_contact": "written by a sync source, with every call",
     "sync_list": "written by a sync source, while its point list arrives",
+    "mqtt_source": "a broker and how its messages are read: nothing published",
+    "mqtt_status": "written by the MQTT listener, every few seconds",
     "sync_setting": "which project a sync source is for and a learn asked of it: nothing published",
     "quality_building": "written by the data quality job, every five minutes",
     "quality_point": "written by the data quality job, every five minutes",

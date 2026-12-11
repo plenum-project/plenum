@@ -381,6 +381,8 @@ ADMIN_TOOLS = frozenset(
         "diagnostics",
         "add_sync_source",
         "renew_sync_token",
+        "add_mqtt_source",
+        "set_mqtt_source",
     }
 )
 OPERATOR_READS = frozenset({"read_modbus"})  # reads a live device, like its screen route
@@ -2767,6 +2769,101 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
 
         with db() as conn:
             return sync.sync_points(conn, source).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The MQTT sources: brokers Plenum listens to. For each: the broker (host, port, "
+            "tls), the name of its login in the credential store (never the login), the "
+            "client name Plenum connects under, the topics it subscribes to, the layout its "
+            "messages are read by, and what the listener last saw: status (off; no listener: "
+            "the `plenum-mqtt` service is not running; connected; not connected, with "
+            "last_error), messages heard, unreadable ones with the last reason "
+            "(last_unreadable), values of points nobody bound (unbound), samples taken and "
+            "not taken. `presets` are the layouts a source can be added with. Its devices and "
+            "values are a tree like a sync source's: sync_tree with the source's code, and "
+            "bind_points to keep a value's samples."
+        ),
+    )
+    @guard
+    def mqtt_sources() -> dict[str, Any]:
+        from plenum.ops import mqtt
+
+        with db() as conn:
+            return mqtt.mqtt_sources(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Add an MQTT source: a broker Plenum listens to. Plenum only subscribes; it never "
+            "publishes. `code` is a short name (lowercase letters, digits, dashes) that "
+            "starts its points' paths; `host` is the broker's name or address alone. `tls` "
+            "(default true) with `port` 8883, or false with 1883, unless a port is given; "
+            "a broker with a private certificate needs its CA file, a file on the Plenum host, "
+            "which is set on the screen or with `plenum mqtt set --ca-file`, not here. "
+            "`credential` names a broker login in the credential store (source kind mqtt): "
+            "ask the person to add it there, never take a password here. `layout` is a "
+            "preset's name (mqtt_sources lists them: lorawan-uplink, json, value) or a "
+            "layout's fields {kind, device_part, values_at, time_at, name_at, group_at}; "
+            "`topics` default to the preset's. `client_id` is the name Plenum connects "
+            "under; left out, Plenum makes one. It must not be a name another system uses on "
+            "that broker: a broker keeps one connection a name and would disconnect the "
+            "other. An admin's. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def add_mqtt_source(
+        code: str,
+        host: str,
+        label: str | None = None,
+        port: int | None = None,
+        tls: bool = True,
+        topics: list[str] | None = None,
+        layout: str | dict[str, Any] = "lorawan-uplink",
+        credential: str | None = None,
+        client_id: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        from plenum.ops import mqtt
+
+        with db() as conn:
+            return mqtt.add_mqtt_source(
+                conn, code, host, label, port, tls, topics, layout, credential, None,
+                client_id, by="agent", commit=commit,
+            ).to_dict()  # fmt: skip
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Change an MQTT source (`source`: its code); only what is given changes. The "
+            'fields are add_mqtt_source\'s. `credential` "" takes the login away. '
+            "`discover` false: devices and values not seen before are no longer listed. "
+            "`enabled` false: Plenum disconnects from its broker. The listener takes a change "
+            "up within seconds. An admin's. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_mqtt_source(
+        source: str,
+        label: str | None = None,
+        host: str | None = None,
+        port: int | None = None,
+        tls: bool | None = None,
+        topics: list[str] | None = None,
+        layout: str | dict[str, Any] | None = None,
+        credential: str | None = None,
+        client_id: str | None = None,
+        discover: bool | None = None,
+        enabled: bool | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        from plenum.ops import mqtt
+
+        with db() as conn:
+            return mqtt.set_mqtt_source(
+                conn, source, label, host, port, tls, topics, layout, credential, None,
+                client_id, discover, enabled, by="agent", commit=commit,
+            ).to_dict()  # fmt: skip
 
     @server.tool(
         annotations=WRITE,

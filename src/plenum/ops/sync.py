@@ -93,6 +93,9 @@ class SyncSource:
     # a person asked for the point list (Learn) and no whole list has ended since
     points_asked_at: dt.datetime | None = None
     listed: int | None = None  # how many points its last whole list had
+    # who sends: "sender" (a sender outside Plenum, with a token) or "mqtt"
+    # (Plenum's own listener on a broker: ops.mqtt, 0.31.0)
+    via: str = "sender"
 
 
 @dataclass
@@ -172,6 +175,17 @@ def _source_row(cur: psycopg.Cursor, ref: str) -> tuple[str, str, str]:
     return row[0], row[1], row[2]
 
 
+def _sender_only(cur: psycopg.Cursor, nid: str, code: str) -> None:
+    """A token, a project and Learn are a sender's. An MQTT source has no
+    sender outside Plenum (ops.mqtt)."""
+    cur.execute("select 1 from mqtt_source where node_id = %s", (nid,))
+    if cur.fetchone():
+        raise LookupError(
+            f"{code} is an MQTT source: Plenum listens to its broker itself, so it has "
+            "no token, project or Learn. Change it under Data sources, MQTT"
+        )
+
+
 def add_sync_source(
     conn: psycopg.Connection,
     code: str,
@@ -225,6 +239,7 @@ def renew_sync_token(
     with conn.cursor() as cur:
         try:
             _nid, out.code, out.label = _source_row(cur, source)
+            _sender_only(cur, _nid, out.code)
         except LookupError as exc:
             out.problems.append(str(exc))
             conn.rollback()
@@ -262,6 +277,7 @@ def set_sync_source(
     with conn.cursor() as cur:
         try:
             nid, out.code, out.label = _source_row(cur, source)
+            _sender_only(cur, nid, out.code)
         except LookupError as exc:
             out.problems.append(str(exc))
         if out.problems or not commit:
@@ -288,6 +304,7 @@ def ask_points(
     with conn.cursor() as cur:
         try:
             nid, out.code, out.label = _source_row(cur, source)
+            _sender_only(cur, nid, out.code)
         except LookupError as exc:
             out.problems.append(str(exc))
             conn.rollback()
@@ -337,6 +354,7 @@ def sync_sources(conn: psycopg.Connection) -> SyncSourcesResult:
                          and (k.points_at is null or k.points_at < g.points_asked_at)
                         then g.points_asked_at end,
                    k.points,
+                   exists (select 1 from mqtt_source m where m.node_id = n.id),
                    now()
             from acquisition_node n
             left join sync_contact k on k.node_id = n.id
@@ -346,8 +364,9 @@ def sync_sources(conn: psycopg.Connection) -> SyncSourcesResult:
             """,
             (KIND,),
         )
-        for *row, interval_s, scope, asked, listed, now in cur.fetchall():
+        for *row, interval_s, scope, asked, listed, mqtt, now in cur.fetchall():
             s = SyncSource(*row)
+            s.via = "mqtt" if mqtt else "sender"
             s.interval_s = interval_s or _default_interval(cur)
             s.scope, s.points_asked_at, s.listed = scope, asked, listed
             if s.seen_at is not None:
@@ -679,7 +698,6 @@ def receive_points(
         run = "whole"
     if not isinstance(run, str) or not _RUN.match(run):
         raise ValueError("run is up to 64 letters, digits, _ . -")
-    out = {"added": 0, "changed": 0, "invalid": 0, "missing": 0, "unmapped_units": []}
     with conn.cursor() as cur:
         try:
             nid, code = _sender(cur, token)
@@ -688,87 +706,106 @@ def receive_points(
             raise
         _check_scope(conn, cur, nid, scope)
         _seen(cur, nid, body.get("sender"))
-        cur.execute("select label from acquisition_node where id = %s", (nid,))
-        node_label = cur.fetchone()[0]
+        out = take_points(cur, nid, code, points, run=run, last=last)
+    conn.commit()
+    return {"source": code, "complete": last, **out}
+
+
+def take_points(
+    cur: psycopg.Cursor,
+    nid: str,
+    code: str,
+    points: list[Any],
+    run: str = "whole",
+    last: bool = True,
+    listing: bool = True,
+) -> dict[str, Any]:
+    """Hold a source's points where a device's learned points are held: what
+    `receive_points` does once it knows who is sending. Also what a source
+    that Plenum itself listens to (`ops.mqtt`) calls with the points it has
+    seen. `listing` false: the points are added to, never a whole list, so
+    nothing is marked missing and no list is kept. The caller commits."""
+    out = {"added": 0, "changed": 0, "invalid": 0, "missing": 0, "unmapped_units": []}
+    cur.execute("select label from acquisition_node where id = %s", (nid,))
+    node_label = cur.fetchone()[0]
+    if listing:
         # a list that never ended is forgotten when another begins
         cur.execute("delete from sync_list where node_id = %s and run <> %s", (nid, run))
-        groups: dict[str, list[dict]] = {}
-        units: dict[str | None, tuple[str | None, str | None]] = {}
-        unmapped: set[str] = set()
-        for p in points:
-            ext = _text(p.get("id"), MAX_ID) if isinstance(p, dict) else None
-            if ext is None:
-                out["invalid"] += 1
-                continue
-            raw_unit = _text(p.get("unit"), 60)
-            if raw_unit not in units:
-                units[raw_unit] = resolve_unit(cur, raw_unit)
-                if units[raw_unit][0] is None and units[raw_unit][1]:
-                    unmapped.add(units[raw_unit][1])
-            attributes = p.get("attributes") if isinstance(p.get("attributes"), dict) else {}
-            if len(json.dumps(attributes)) > MAX_ATTRIBUTES:
-                attributes = {}
-            kind = p.get("kind") if p.get("kind") in KINDS else "number"
-            groups.setdefault(_text(p.get("group"), MAX_NAME) or "", []).append(
-                {
-                    "external_id": ext,
-                    "name": _text(p.get("name"), MAX_NAME) or ext,
-                    "description": _text(p.get("description"), 1000),
-                    "kind": kind,
-                    "unit": units[raw_unit][0],
-                    "unit_raw": units[raw_unit][1],
-                    "attributes": attributes,
-                }
-            )
-        for group, rows in groups.items():
-            cid = _group(cur, nid, code, node_label, group)
-            # the same id twice in one part: the last one said is the point
-            rows = list({r["external_id"]: r for r in rows}.values())
-            cur.execute(_UPSERT, {"cid": cid, "rows": json.dumps(rows)})
-            for (new,) in cur.fetchall():
-                out["added" if new else "changed"] += 1
+    groups: dict[str, list[dict]] = {}
+    units: dict[str | None, tuple[str | None, str | None]] = {}
+    unmapped: set[str] = set()
+    for p in points:
+        ext = _text(p.get("id"), MAX_ID) if isinstance(p, dict) else None
+        if ext is None:
+            out["invalid"] += 1
+            continue
+        raw_unit = _text(p.get("unit"), 60)
+        if raw_unit not in units:
+            units[raw_unit] = resolve_unit(cur, raw_unit)
+            if units[raw_unit][0] is None and units[raw_unit][1]:
+                unmapped.add(units[raw_unit][1])
+        attributes = p.get("attributes") if isinstance(p.get("attributes"), dict) else {}
+        if len(json.dumps(attributes)) > MAX_ATTRIBUTES:
+            attributes = {}
+        kind = p.get("kind") if p.get("kind") in KINDS else "number"
+        groups.setdefault(_text(p.get("group"), MAX_NAME) or "", []).append(
+            {
+                "external_id": ext,
+                "name": _text(p.get("name"), MAX_NAME) or ext,
+                "description": _text(p.get("description"), 1000),
+                "kind": kind,
+                "unit": units[raw_unit][0],
+                "unit_raw": units[raw_unit][1],
+                "attributes": attributes,
+            }
+        )
+    for group, rows in groups.items():
+        cid = _group(cur, nid, code, node_label, group)
+        # the same id twice in one part: the last one said is the point
+        rows = list({r["external_id"]: r for r in rows}.values())
+        cur.execute(_UPSERT, {"cid": cid, "rows": json.dumps(rows)})
+        for (new,) in cur.fetchall():
+            out["added" if new else "changed"] += 1
+        if listing:
             cur.execute(
                 "insert into sync_list (node_id, run, connection_id, external_id) "
                 "select %s, %s, %s, x from unnest(%s::text[]) as x on conflict do nothing",
                 (nid, run, cid, [r["external_id"] for r in rows]),
             )
-            # a bound point follows its source point's unit, unless a person set it
-            cur.execute(
-                "update point p set unit = cp.unit from connection_point cp "
-                "where cp.id = p.connection_point_id and cp.connection_id = %s "
-                "and p.unit_origin = 'source' and p.unit is distinct from cp.unit",
-                (cid,),
-            )
-        if last:
-            cur.execute(
-                """
-                update connection_point cp set missing_since = now()
-                from connection c
-                where c.id = cp.connection_id and c.node_id = %s and cp.missing_since is null
-                  and not exists (select 1 from sync_list l where l.node_id = c.node_id
-                        and l.run = %s and l.connection_id = cp.connection_id
-                        and l.external_id = cp.external_id)
-                """,
-                (nid, run),
-            )
-            out["missing"] = cur.rowcount
-            cur.execute(
-                "select count(*) from sync_list where node_id = %s and run = %s", (nid, run)
-            )
-            listed = cur.fetchone()[0]
-            cur.execute("delete from sync_list where node_id = %s", (nid,))
-            cur.execute(
-                "update sync_contact set points_at = now(), points = %s where node_id = %s",
-                (listed, nid),
-            )
-            cur.execute(
-                "update connection set learned_at = now() where node_id = %s "
-                "and (learned_at is null or learned_at < now() - interval '1 day')",
-                (nid,),
-            )
-        out["unmapped_units"] = sorted(unmapped)
-    conn.commit()
-    return {"source": code, "complete": last, **out}
+        # a bound point follows its source point's unit, unless a person set it
+        cur.execute(
+            "update point p set unit = cp.unit from connection_point cp "
+            "where cp.id = p.connection_point_id and cp.connection_id = %s "
+            "and p.unit_origin = 'source' and p.unit is distinct from cp.unit",
+            (cid,),
+        )
+    if last and listing:
+        cur.execute(
+            """
+            update connection_point cp set missing_since = now()
+            from connection c
+            where c.id = cp.connection_id and c.node_id = %s and cp.missing_since is null
+              and not exists (select 1 from sync_list l where l.node_id = c.node_id
+                    and l.run = %s and l.connection_id = cp.connection_id
+                    and l.external_id = cp.external_id)
+            """,
+            (nid, run),
+        )
+        out["missing"] = cur.rowcount
+        cur.execute("select count(*) from sync_list where node_id = %s and run = %s", (nid, run))
+        listed = cur.fetchone()[0]
+        cur.execute("delete from sync_list where node_id = %s", (nid,))
+        cur.execute(
+            "update sync_contact set points_at = now(), points = %s where node_id = %s",
+            (listed, nid),
+        )
+        cur.execute(
+            "update connection set learned_at = now() where node_id = %s "
+            "and (learned_at is null or learned_at < now() - interval '1 day')",
+            (nid,),
+        )
+    out["unmapped_units"] = sorted(unmapped)
+    return out
 
 
 def _iso(ts: dt.datetime | None) -> str | None:
@@ -924,7 +961,6 @@ def receive_samples(
     )
     if total > MAX_SAMPLES:
         raise ValueError(f"at most {MAX_SAMPLES} samples a call: send them in parts")
-    out = {"accepted": 0, "unbound": 0, "too_old": 0, "too_new": 0, "invalid": 0}
     with conn.cursor() as cur:
         try:
             nid, code = _sender(cur, token)
@@ -933,94 +969,106 @@ def receive_samples(
             raise
         _check_scope(conn, cur, nid, scope)
         _seen(cur, nid, body.get("sender"))
-        cur.execute(
-            """
-            select coalesce(c.driver_config ->> 'sync_group', ''), cp.external_id,
-                   cp.id::text, p.topic
-            from connection c
-            join connection_point cp on cp.connection_id = c.id
-            join point p on p.connection_point_id = cp.id
-            where c.node_id = %s and c.enabled and p.topic is not null
-            """,
-            (nid,),
-        )
-        bound = {(g, ext): (cp, topic) for g, ext, cp, topic in cur.fetchall()}
-        keep_from = _keep_from(cur)
-        cur.execute("select now() at time zone 'UTC'")
-        newest = cur.fetchone()[0] + AHEAD
-        rows: dict[tuple[str, dt.datetime], str] = {}  # (topic, time) -> value
-        marks: dict[str, list] = {}  # learned point -> [newest time, samples]
-        for p in body["points"]:
-            if not isinstance(p, dict) or not isinstance(p.get("samples"), list):
-                out["invalid"] += 1
-                continue
-            key = (_text(p.get("group"), MAX_NAME) or "", _text(p.get("id"), MAX_ID))
-            if key not in bound:
-                out["unbound"] += len(p["samples"])
-                continue
-            cp, topic = bound[key]
-            for s in p["samples"]:
-                ts = _when(s[0]) if isinstance(s, (list, tuple)) and len(s) == 2 else None
-                value = _value(s[1]) if ts is not None else None
-                if value is None:
-                    out["invalid"] += 1
-                elif ts < keep_from:
-                    out["too_old"] += 1
-                elif ts > newest:
-                    out["too_new"] += 1
-                else:
-                    if (topic, ts) not in rows:
-                        mark = marks.setdefault(cp, [ts, 0])
-                        mark[0] = max(mark[0], ts)
-                        mark[1] += 1
-                    rows[(topic, ts)] = value
-        if rows:
-            topics = sorted({t for t, _ in rows})
-            cur.execute(
-                "insert into volttron.topics (topic_name) select x from unnest(%s::text[]) as x "
-                "on conflict (topic_name) do nothing",
-                (topics,),
-            )
-            for day in sorted({ts.date() for _, ts in rows}):
-                cur.execute("select volttron_ensure_day(%s)", (day,))
-            cur.execute(
-                """
-                insert into volttron.data (ts, topic_id, value_string)
-                select v.ts, t.topic_id, v.value
-                from unnest(%s::text[], %s::timestamp[], %s::text[]) as v(topic, ts, value)
-                join volttron.topics t on t.topic_name = v.topic
-                on conflict (topic_id, ts) do update set value_string = excluded.value_string
-                """,
-                ([t for t, _ in rows], [ts for _, ts in rows], list(rows.values())),
-            )
-            out["accepted"] = len(rows)
-            cur.execute(
-                """
-                insert into sync_mark (connection_point_id, received_through, samples)
-                select * from unnest(%s::uuid[], %s::timestamp[], %s::bigint[])
-                on conflict (connection_point_id) do update set
-                    received_through = greatest(sync_mark.received_through,
-                                                excluded.received_through),
-                    samples = sync_mark.samples + excluded.samples, received_at = now()
-                """,
-                (list(marks), [m[0] for m in marks.values()], [m[1] for m in marks.values()]),
-            )
-        refused = sum(out[k] for k in ("unbound", "too_old", "too_new", "invalid"))
-        why = ", ".join(
-            f"{out[k]:,} {label}"
-            for k, label in (
-                ("unbound", "of points nobody bound"),
-                ("too_old", "older than Plenum keeps"),
-                ("too_new", "ahead of Plenum's clock"),
-                ("invalid", "not a time and a value"),
-            )
-            if out[k]
-        )
-        cur.execute(
-            "update sync_contact set samples = samples + %s, refused = refused + %s, "
-            "samples_at = case when %s > 0 then now() else samples_at end, "
-            "last_refusal = case when %s > 0 then %s else last_refusal end where node_id = %s",
-            (out["accepted"], refused, out["accepted"], refused, why or None, nid),
-        )
+        out, keep_from = take_samples(cur, nid, body["points"])
     conn.commit()
     return {"source": code, **out, "keep_from": _iso(keep_from)}
+
+
+def take_samples(
+    cur: psycopg.Cursor, nid: str, points: list[Any]
+) -> tuple[dict[str, int], dt.datetime]:
+    """Write a source's samples where a node's historian writes: what
+    `receive_samples` does once it knows who is sending, and what a source
+    Plenum listens to (`ops.mqtt`) calls. -> (the counts, the oldest time
+    taken). The caller commits."""
+    out = {"accepted": 0, "unbound": 0, "too_old": 0, "too_new": 0, "invalid": 0}
+    cur.execute(
+        """
+        select coalesce(c.driver_config ->> 'sync_group', ''), cp.external_id,
+               cp.id::text, p.topic
+        from connection c
+        join connection_point cp on cp.connection_id = c.id
+        join point p on p.connection_point_id = cp.id
+        where c.node_id = %s and c.enabled and p.topic is not null
+        """,
+        (nid,),
+    )
+    bound = {(g, ext): (cp, topic) for g, ext, cp, topic in cur.fetchall()}
+    keep_from = _keep_from(cur)
+    cur.execute("select now() at time zone 'UTC'")
+    newest = cur.fetchone()[0] + AHEAD
+    rows: dict[tuple[str, dt.datetime], str] = {}  # (topic, time) -> value
+    marks: dict[str, list] = {}  # learned point -> [newest time, samples]
+    for p in points:
+        if not isinstance(p, dict) or not isinstance(p.get("samples"), list):
+            out["invalid"] += 1
+            continue
+        key = (_text(p.get("group"), MAX_NAME) or "", _text(p.get("id"), MAX_ID))
+        if key not in bound:
+            out["unbound"] += len(p["samples"])
+            continue
+        cp, topic = bound[key]
+        for s in p["samples"]:
+            ts = _when(s[0]) if isinstance(s, (list, tuple)) and len(s) == 2 else None
+            value = _value(s[1]) if ts is not None else None
+            if value is None:
+                out["invalid"] += 1
+            elif ts < keep_from:
+                out["too_old"] += 1
+            elif ts > newest:
+                out["too_new"] += 1
+            else:
+                if (topic, ts) not in rows:
+                    mark = marks.setdefault(cp, [ts, 0])
+                    mark[0] = max(mark[0], ts)
+                    mark[1] += 1
+                rows[(topic, ts)] = value
+    if rows:
+        topics = sorted({t for t, _ in rows})
+        cur.execute(
+            "insert into volttron.topics (topic_name) select x from unnest(%s::text[]) as x "
+            "on conflict (topic_name) do nothing",
+            (topics,),
+        )
+        for day in sorted({ts.date() for _, ts in rows}):
+            cur.execute("select volttron_ensure_day(%s)", (day,))
+        cur.execute(
+            """
+            insert into volttron.data (ts, topic_id, value_string)
+            select v.ts, t.topic_id, v.value
+            from unnest(%s::text[], %s::timestamp[], %s::text[]) as v(topic, ts, value)
+            join volttron.topics t on t.topic_name = v.topic
+            on conflict (topic_id, ts) do update set value_string = excluded.value_string
+            """,
+            ([t for t, _ in rows], [ts for _, ts in rows], list(rows.values())),
+        )
+        out["accepted"] = len(rows)
+        cur.execute(
+            """
+            insert into sync_mark (connection_point_id, received_through, samples)
+            select * from unnest(%s::uuid[], %s::timestamp[], %s::bigint[])
+            on conflict (connection_point_id) do update set
+                received_through = greatest(sync_mark.received_through,
+                                            excluded.received_through),
+                samples = sync_mark.samples + excluded.samples, received_at = now()
+            """,
+            (list(marks), [m[0] for m in marks.values()], [m[1] for m in marks.values()]),
+        )
+    refused = sum(out[k] for k in ("unbound", "too_old", "too_new", "invalid"))
+    why = ", ".join(
+        f"{out[k]:,} {label}"
+        for k, label in (
+            ("unbound", "of points nobody bound"),
+            ("too_old", "older than Plenum keeps"),
+            ("too_new", "ahead of Plenum's clock"),
+            ("invalid", "not a time and a value"),
+        )
+        if out[k]
+    )
+    cur.execute(
+        "update sync_contact set samples = samples + %s, refused = refused + %s, "
+        "samples_at = case when %s > 0 then now() else samples_at end, "
+        "last_refusal = case when %s > 0 then %s else last_refusal end where node_id = %s",
+        (out["accepted"], refused, out["accepted"], refused, why or None, nid),
+    )
+    return out, keep_from

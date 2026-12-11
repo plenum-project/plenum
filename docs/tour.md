@@ -43,7 +43,7 @@ One app; its workflows are listed down the left side:
   person publishes; nothing is sent on a schedule
   ([`docs/publish.md`](publish.md)).
 - **Data sources** — every device the acquisition layer reaches, by source
-  kind (BACnet, Distech REST, Modbus and Sync sources). One
+  kind (BACnet, Distech REST, Modbus, Sync sources and MQTT). One
   thin row per device, double-click for the popup (address, tuning profile,
   for Distech the credential, Learn, points, Remove). Select rows for bulk tuning, Learn or Remove.
   Nothing is imported from this page: bulk loads go through the agent.
