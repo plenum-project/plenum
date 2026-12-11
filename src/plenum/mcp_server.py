@@ -2799,7 +2799,8 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "publishes. `code` is a short name (lowercase letters, digits, dashes) that "
             "starts its points' paths; `host` is the broker's name or address alone. `tls` "
             "(default true) with `port` 8883, or false with 1883, unless a port is given; "
-            "`ca_file` is a file on the Plenum host for a broker with a private certificate. "
+            "a broker with a private certificate needs its CA file, a file on the Plenum host, "
+            "which is set on the screen or with `plenum mqtt set --ca-file`, not here. "
             "`credential` names a broker login in the credential store (source kind mqtt): "
             "ask the person to add it there, never take a password here. `layout` is a "
             "preset's name (mqtt_sources lists them: lorawan-uplink, json, value) or a "
@@ -2820,7 +2821,6 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         topics: list[str] | None = None,
         layout: str | dict[str, Any] = "lorawan-uplink",
         credential: str | None = None,
-        ca_file: str | None = None,
         client_id: str | None = None,
         commit: bool = False,
     ) -> dict[str, Any]:
@@ -2828,7 +2828,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
 
         with db() as conn:
             return mqtt.add_mqtt_source(
-                conn, code, host, label, port, tls, topics, layout, credential, ca_file,
+                conn, code, host, label, port, tls, topics, layout, credential, None,
                 client_id, by="agent", commit=commit,
             ).to_dict()  # fmt: skip
 
@@ -2852,7 +2852,6 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         topics: list[str] | None = None,
         layout: str | dict[str, Any] | None = None,
         credential: str | None = None,
-        ca_file: str | None = None,
         client_id: str | None = None,
         discover: bool | None = None,
         enabled: bool | None = None,
@@ -2862,7 +2861,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
 
         with db() as conn:
             return mqtt.set_mqtt_source(
-                conn, source, label, host, port, tls, topics, layout, credential, ca_file,
+                conn, source, label, host, port, tls, topics, layout, credential, None,
                 client_id, discover, enabled, by="agent", commit=commit,
             ).to_dict()  # fmt: skip
 
