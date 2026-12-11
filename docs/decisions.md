@@ -4037,3 +4037,18 @@ got there.
     particular to one kind of source.
   - **A person's own word wins.** An id already carried by something is
     not taken from it.
+
+- **2026-12-11, 0.30.8: a point's panel says where its data comes from and
+  what its history is matched by.** 0.30.7 wrote a historian id on a point
+  and its text said the panel showed it; the panel did not.
+  - **The id is shown where it is used.** A person who binds a source's
+    point has to be able to see, and correct, the id its past data will be
+    matched by. It is the same control an equipment has.
+  - **The data source is named.** A device's name does not say which node
+    reads it, and for a sync source the "device" is only a site of the
+    source. The panel names the source first.
+  - **A sync source's point is not judged by a poll interval.** Plenum does
+    not poll it; the source sends what it has, which for metered data can
+    be days old. Calling that "not sampling" in red was a false alarm. The
+    panel says *synced* and how old the newest sample is, and leaves the
+    question of whether the source is sending to the source's own status.

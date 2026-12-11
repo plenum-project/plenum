@@ -11,12 +11,14 @@ export default function HistorianId({
   canEdit,
   busy,
   run,
+  what = "equipment",
 }: {
   id: string;
   value: string | null;
   canEdit: boolean;
   busy: boolean;
   run: (fn: () => Promise<EditResult>) => Promise<void> | void;
+  what?: "equipment" | "point"; // a point carries one too: imported history finds it by it (0.30.8)
 }) {
   const [text, setText] = useState(value ?? "");
   useEffect(() => setText(value ?? ""), [id, value]);
@@ -35,7 +37,11 @@ export default function HistorianId({
           value={text}
           disabled={!canEdit}
           aria-label="historian ID"
-          data-tip="its record ID in the system that holds its history today. On one equipment only"
+          data-tip={
+            what === "point"
+              ? "its ID in the system that holds its history today: what Import history puts that system's past data on this point by. On one point only"
+              : "its record ID in the system that holds its history today. On one equipment only"
+          }
           onChange={(e) => setText(e.target.value)}
         />
         {canEdit ? <button className="small" disabled={busy || !changed}>Save</button> : null}

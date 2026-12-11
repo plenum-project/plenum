@@ -706,6 +706,13 @@ def test_point_sampling_states():
     assert point_sampling(True, True, 300, ago(840), now)[0] == "ok"
     assert point_sampling(True, False, 60, ago(30), now)[0] == "disabled"
     assert point_sampling(True, False, 60, None, now)[0] == "disabled"
+    # a sync source's point is not judged by how old its newest sample is (0.30.8)
+    assert point_sampling(True, True, 900, ago(2 * 86400), now, synced=True) == (
+        "synced",
+        "sent by its source; newest sample 2 d ago",
+    )
+    assert point_sampling(True, True, 900, None, now, synced=True)[0] == "synced"
+    assert point_sampling(True, False, 900, ago(60), now, synced=True)[0] == "disabled"
 
 
 def test_a_point_says_whether_it_is_sampled_and_since_when(db):
@@ -734,6 +741,7 @@ def test_a_point_says_whether_it_is_sampled_and_since_when(db):
 
     zn = point("ZN-T")
     assert zn["sampling"] == "ok" and zn["sampling_why"] == "sampling, every 60 s"
+    assert zn["historian_id"] is None  # a device holds no history: nothing is filled in
     assert zn["first_ts"].replace(tzinfo=None) == first
     assert zn["last_ts"].replace(tzinfo=None) == now - timedelta(seconds=20)
     assert zn["object"] == "AI1" and zn["interval_s"] == 60

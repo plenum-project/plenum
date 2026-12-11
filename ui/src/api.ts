@@ -198,8 +198,11 @@ export type NodePoint = {
   last_ts: string | null;
   last_value: string | null;
   // is it being sampled, and since when is there history (0.18.10)
-  sampling: "ok" | "stale" | "never" | "disabled" | "unbound";
+  sampling: "ok" | "stale" | "never" | "disabled" | "unbound" | "synced"; // synced: a sync source's point (0.30.8)
   sampling_why: string;
+  historian_id?: string | null; // its record id in the system that holds its history (0.30.8)
+  data_source?: string | null; // the data source it comes through, by name (0.30.8)
+  synced?: boolean; // that source is a sync source: its device is a site of the source
   interval_s: number | null;
   first_ts: string | null; // the oldest sample still kept
   object: string | null; // the object on the device, short: AV1, BI3

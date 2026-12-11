@@ -440,6 +440,11 @@ def test_a_bound_point_claims_the_sources_history_of_it(source):
     db = source["db"]
     point = _bind(source)
     assert _historian_id(db, point) == "p:1"
+    # the point's panel shows it, and does not call a source's point "not sampling" (0.30.8)
+    shown = ops.tree(db, point, 0).roots[0].point
+    assert shown["historian_id"] == "p:1" and shown["sampling"] == "synced"
+    # and names the sync source it comes from
+    assert shown["synced"] is True and shown["data_source"]
     # it is published with the point, which is where the copy reads it
     store = FakeStore()
     for area in ("spatial", "mechanical"):

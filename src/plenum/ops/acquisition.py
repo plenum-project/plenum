@@ -158,11 +158,17 @@ def point_sampling(
     interval_s: int | None,
     last_ts: datetime | None,
     now: datetime,
+    synced: bool = False,
 ) -> tuple[str, str]:
     """Whether one model point is being sampled -> (state, in words). The rule
     is the device's (`device_status`): a sample within the last few poll
     intervals is sampling.
 
+    synced    it is a sync source's point (0.30.8): nothing is polled, and
+              its samples carry the source's times, which may run days
+              behind (utility interval data does). It is not judged by the
+              age of its newest sample; whether the source is still sending
+              is the source's status, on Data sources.
     unbound   it is read from no device.
     disabled  its device is switched off in Plenum.
     never     bound, and no sample has arrived.
@@ -170,6 +176,13 @@ def point_sampling(
     stale     it has samples, and none lately."""
     if not bound:
         return "unbound", "not bound to a device"
+    if synced:
+        if enabled is False:
+            return "disabled", "its site is switched off in Plenum: its samples are not taken"
+        if last_ts is None:
+            return "synced", "sent by its source; no samples yet"
+        age = max((now - last_ts).total_seconds(), 0.0)
+        return "synced", f"sent by its source; newest sample {_span(age)} ago"
     every = f"every {interval_s} s" if interval_s else "at its device's interval"
     if last_ts is None:
         if enabled is False:

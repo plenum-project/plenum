@@ -5,6 +5,26 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.30.8
+
+### A point's panel shows its Historian ID and where its data comes from
+
+0.30.7 said a point's Historian ID could be read and changed on its panel.
+The panel had no such line. It has one now.
+
+- **Historian ID on the point.** A point's panel shows its Historian ID
+  under Read from, with the same edit control an equipment has. A point
+  bound from a sync source shows the id binding gave it.
+- **Data source by name.** Read from starts with the data source the point
+  comes through: the node that reads its device, or the sync source that
+  sends it. For a sync source's point the lines below read Site, Name at
+  the source and Unit at the source, since there is no device.
+- **A sync source's point is no longer called "not sampling".** Plenum does
+  not poll it, so judging it by a poll interval was wrong. It reads
+  *synced*, with how long ago its newest sample came. Whether the source
+  itself is sending is on Data sources, as before.
+- No migration.
+
 ## 0.30.7
 
 ### A point bound to a sync source's point takes that point's past data
