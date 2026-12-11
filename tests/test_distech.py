@@ -257,18 +257,18 @@ def test_a_credential_belongs_to_one_kind_of_data_source(store):
     """0.6.2: credentials are managed with their data source and attach only
     to devices of that kind; their activity is listed per source too."""
     creds.set_credential(store, "lakeside", "pw", username="ops")  # distech-rest by default
-    creds.set_credential(store, "station", "pw", username="svc", source_kind="jasper")
+    creds.set_credential(store, "station", "pw", username="svc", source_kind="modbus")
     assert [c.name for c in creds.credentials(store, "distech-rest").credentials] == ["lakeside"]
-    assert [c.name for c in creds.credentials(store, "jasper").credentials] == ["station"]
+    assert [c.name for c in creds.credentials(store, "modbus").credentials] == ["station"]
     assert len(creds.credentials(store).credentials) == 2
     r = ops.set_connection(store, "BF01-VAV-101", credential="station", commit=True)
-    assert not r.ok and "jasper credential" in r.problems[0]
+    assert not r.ok and "modbus credential" in r.problems[0]
     assert ops.set_connection(store, "BF01-VAV-101", credential="lakeside", commit=True).ok
     # a replaced secret keeps the source it was made for
     creds.set_credential(store, "station", "pw2", source_kind="distech-rest")
-    assert [c.name for c in creds.credentials(store, "jasper").credentials] == ["station"]
+    assert [c.name for c in creds.credentials(store, "modbus").credentials] == ["station"]
     assert creds.remove_credential(store, "station").ok
-    ev = creds.credential_events(store, source_kind="jasper").events
+    ev = creds.credential_events(store, source_kind="modbus").events
     assert [e.action for e in ev] == ["remove", "replace", "set"]  # kept after the removal
     assert all(
         e.credential == "lakeside"

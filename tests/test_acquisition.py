@@ -662,7 +662,7 @@ def test_object_tag_is_the_short_form_people_say():
     assert object_tag("modbus", "Run", {"table": "coil", "address": 5}) == "C5"
     assert object_tag("modbus", "kW_Total", None) is None
     # nothing is made up for an identifier that is not a type and an instance
-    assert object_tag("jasper", "/points/zn-t") is None
+    assert object_tag("sync", "/points/zn-t") is None
     assert object_tag("bacnet", "proprietary-900,1") is None
     assert object_tag("bacnet", None) is None
 

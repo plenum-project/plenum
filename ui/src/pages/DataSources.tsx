@@ -30,7 +30,7 @@ import { SyncSourcesTool } from "../SyncSources";
 // 0.30.0: a fifth kind, Sync sources. Its "devices" are the groups of points
 // a source sent; nothing is pinged, learned or added by hand, and the Add tool
 // is the list of sources with their tokens.
-type Kind = "bacnet" | "modbus" | "distech-rest" | "jasper" | "sync";
+type Kind = "bacnet" | "modbus" | "distech-rest" | "sync";
 const KINDS: { kind: Kind; label: string; address: string; hint: string; ready: boolean }[] = [
   {
     kind: "bacnet",
@@ -47,7 +47,6 @@ const KINDS: { kind: Kind; label: string; address: string; hint: string; ready: 
     ready: true,
   },
   { kind: "distech-rest", label: "Distech REST", address: "controller URL (REST API v1 or v2, detected)", hint: "https://10.0.0.30", ready: true },
-  { kind: "jasper", label: "Niagara (Jasper)", address: "station URL", hint: "https://jace.example/jasper", ready: false },
   { kind: "sync", label: "Sync sources", address: "", hint: "", ready: true },
 ];
 

@@ -428,20 +428,17 @@ Phase 4 item 2 is written N-node from the first commit (migration 0011):
 `acquisition_node`, `connection`; every node's historian writes
 to the one database, and `node_status` is the per-node health.
 
-### Niagara: Jasper (decided 2026-11-05)
+### Systems that publish their data: MQTT (direction 2026-12-11)
 
-Niagara stations (JACEs, supervisors) are connected through
-Jasper, an MIT-licensed
-JSON-over-HTTP protocol with station-side modules (`jasper-n4`,
-`jasper-ax`), not through nHaystack. Jasper asks a station for only what a
-poller needs — about, sources, typed point ids, batch reads, writes,
-discovery — and leaves modeling to the caller, which is the same split as
-"VOLTTRON acquires, Plenum models"; nHaystack asks the station to be a
-Haystack server and to be tagged first. The work is a
-`volttron-lib-jasper-driver` beside the Distech one (same base class, REST,
-no network discovery to fight). Jasper is the Niagara connector only: it
-does not change how Distech REST, BACnet or Modbus are connected, and it
-is not Plenum's internal connector contract. After pilots 1–3.
+A system that already collects its own points, a building automation
+station or supervisor for one, is not connected by a module written for
+that product. It publishes to an MQTT broker and Plenum subscribes: the
+system calls out, nothing connects into it, and the same source serves
+every product that can publish. This replaces the placeholder kind for a
+station-side JSON module that 0.30.9 removed; nothing was ever built on
+it. The MQTT source is planned, not built: Plenum as a subscriber to a
+site's broker first, then a broker Plenum installs and manages where a
+site has none.
 
 **Done when:** the soak runs 30 days on one building with no controller
 degradation and no unplanned restart; values and status match the existing

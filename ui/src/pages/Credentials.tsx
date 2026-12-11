@@ -12,7 +12,6 @@ const KIND_HELP: Record<string, string> = {
 // What each kind of data source logs in with; the first is the default.
 const SOURCE_CREDENTIAL_KINDS: Record<string, string[]> = {
   "distech-rest": ["login"],
-  jasper: ["login", "token", "certificate"],
 };
 export const usesCredentials = (source: string) => source in SOURCE_CREDENTIAL_KINDS;
 
