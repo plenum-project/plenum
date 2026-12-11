@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 
 import psycopg
 
+from plenum.brick.load import STARTER_CLASSES
 from plenum.ops.edit import OPERATOR, EditResult, _finish, _log
 from plenum.ops.mechanical import (
     _ANY,
@@ -862,7 +863,14 @@ def add_equipment_class(
         )
         clash = cur.fetchone()
         if clash:
-            whose = "you already added" if clash[0].startswith(OWN_PREFIX) else "Brick already has"
+            starters = {OWN_PREFIX + s[0] for s in STARTER_CLASSES}
+            whose = (
+                "Plenum already has"
+                if clash[0] in starters
+                else "you already added"
+                if clash[0].startswith(OWN_PREFIX)
+                else "Brick already has"
+            )
             result.problems.append(f"{whose} {clash[1]} ({clash[0]}): use it")
             return _finish(conn, result, commit)
         cur.execute("select 1 from brick_class where iri = %s", (OWN_IRI + local,))

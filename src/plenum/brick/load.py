@@ -64,7 +64,13 @@ def _ontology(path: str | Path | None = None):
 # (`urn:plenum:own#…`, brick_version 'owner'), so the export says each is a
 # subclass of its Brick parent. Migration 0035 adds the same seven to a
 # database whose Brick is already loaded.
-STARTER_CLASSES = (
+# 0.30.5: steam. Brick has no steam meter, and every owner with district or
+# plant steam was adding one by hand under a name of their own. Steam Meter
+# sits directly under Meter, so steam is a utility like gas; Building Steam
+# Meter is also a Building Meter, which is what makes a meter the one a
+# building's total is read from. A class is added after its parents, so the
+# order below matters. Migration 0071 adds the two to a loaded database.
+STARTER_CLASSES: tuple[tuple[str, str, str | tuple[str, ...]], ...] = (
     ("Irrigation_Water_Meter", "Irrigation Water Meter", "brick:Water_Meter"),
     ("Domestic_Water_Meter", "Domestic Water Meter", "brick:Water_Meter"),
     ("Fire_Water_Meter", "Fire Water Meter", "brick:Water_Meter"),
@@ -72,20 +78,24 @@ STARTER_CLASSES = (
     ("Makeup_Water_Meter", "Makeup Water Meter", "brick:Water_Meter"),
     ("Heating_Hot_Water_Meter", "Heating Hot Water Meter", "brick:Hot_Water_Meter"),
     ("Domestic_Hot_Water_Meter", "Domestic Hot Water Meter", "brick:Hot_Water_Meter"),
+    ("Steam_Meter", "Steam Meter", "brick:Meter"),
+    ("Building_Steam_Meter", "Building Steam Meter", ("own:Steam_Meter", "brick:Building_Meter")),
 )
 OWN_IRI = "urn:plenum:own#"
 
 
 def _add_starter_classes(conn: psycopg.Connection) -> None:
-    """Each starter class whose Brick parent is loaded and which is not there
+    """Each starter class whose parents are all loaded and which is not there
     yet. One an owner already added under that name is left as it is."""
     with conn.cursor() as cur:
         for local, label, parent in STARTER_CLASSES:
+            parents = (parent,) if isinstance(parent, str) else parent
             cur.execute(
-                "select iri from brick_class where curie = %s and not deprecated", (parent,)
+                "select iri from brick_class where curie = any(%s) and not deprecated",
+                (list(parents),),
             )
-            row = cur.fetchone()
-            if row is None:
+            iris = [r[0] for r in cur.fetchall()]
+            if len(iris) < len(parents):
                 continue
             cur.execute(
                 "insert into brick_class (iri, curie, local_name, label, kind, brick_version) "
@@ -93,10 +103,11 @@ def _add_starter_classes(conn: psycopg.Connection) -> None:
                 (OWN_IRI + local, "own:" + local, local, label),
             )
             if cur.rowcount:
-                cur.execute(
-                    "insert into brick_subclass (class_iri, parent_iri) values (%s, %s)",
-                    (OWN_IRI + local, row[0]),
-                )
+                for iri in iris:
+                    cur.execute(
+                        "insert into brick_subclass (class_iri, parent_iri) values (%s, %s)",
+                        (OWN_IRI + local, iri),
+                    )
 
 
 def parse_release(raw: bytes, name: str, validating: bool = False):

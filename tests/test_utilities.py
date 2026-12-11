@@ -198,18 +198,29 @@ def test_a_virtual_meter_is_marked_and_nothing_is_calculated(world):
 
 def test_an_owner_adds_a_meter_brick_does_not_have(world):
     db, w = world["db"], world
-    added = ops.add_equipment_class(db, "Steam Meter", "brick:Meter", by="sam", commit=True)
-    assert added.ok and added.target.curie == "own:Steam_Meter"
-    steam = _ok(ops.add_equipment(db, "STM-1", "own:Steam_Meter", located_in=w["a"], commit=True))
+    added = ops.add_equipment_class(
+        db, "Compressed Air Meter", "brick:Meter", by="sam", commit=True
+    )
+    assert added.ok and added.target.curie == "own:Compressed_Air_Meter"
+    air = _ok(
+        ops.add_equipment(db, "CAM-1", "own:Compressed_Air_Meter", located_in=w["a"], commit=True)
+    )
     res, m = _meters(db)
-    assert (m["STM-1"].utility, m["STM-1"].utility_label) == ("Steam_Meter", "Steam")
-    assert "Steam" in [u.label for u in res.utilities]
-    assert ops.meter_link(db, steam, "meters", w["a"], commit=True).ok
+    assert (m["CAM-1"].utility, m["CAM-1"].utility_label) == (
+        "Compressed_Air_Meter",
+        "Compressed Air",
+    )
+    assert "Compressed Air" in [u.label for u in res.utilities]
+    assert ops.meter_link(db, air, "meters", w["a"], commit=True).ok
     # refused: Brick has it; added twice; not under equipment; not a name
     has = ops.add_equipment_class(db, "electrical meter", "brick:Meter", commit=True)
     assert "Brick already has" in _problem(has)
-    again = ops.add_equipment_class(db, "Steam Meter", "brick:Meter", commit=True)
+    again = ops.add_equipment_class(db, "Compressed Air Meter", "brick:Meter", commit=True)
     assert "you already added" in _problem(again)
+    # one Plenum brings is not said to be the owner's (0.30.5)
+    assert "Plenum already has" in _problem(
+        ops.add_equipment_class(db, "steam meter", "brick:Meter", commit=True)
+    )
     assert "not an equipment type" in _problem(
         ops.add_equipment_class(db, "Odd Thing", "brick:Point", commit=True)
     )
@@ -498,7 +509,10 @@ def test_water_meters_by_use_come_with_plenum_as_additions_to_brick(more):
         "Makeup Water Meter": ("Water Meter", True),
         "Heating Hot Water Meter": ("Hot Water Meter", True),
         "Domestic Hot Water Meter": ("Hot Water Meter", True),
+        "Steam Meter": ("Meter", True),  # 0.30.5
+        "Building Steam Meter": (own["Building Steam Meter"][0], True),
     }
+    assert own["Building Steam Meter"][0] in ("Steam Meter", "Building Meter")
     wm = _ok(
         ops.add_equipment(db, "MU-1", "own:Makeup_Water_Meter", located_in=more["a"], commit=True)
     )
@@ -516,9 +530,57 @@ def test_water_meters_by_use_come_with_plenum_as_additions_to_brick(more):
         cur.execute("select count(*) from brick_class where curie like 'own:%%Water_Meter'")
         assert cur.fetchone()[0] == 7
         cur.execute("select count(*) from brick_subclass where class_iri like 'urn:plenum:own#%%'")
-        assert cur.fetchone()[0] == 7
+        assert cur.fetchone()[0] == 10  # the seven, Steam Meter, and Building Steam Meter's two
     db.rollback()
     assert wm and hw
+
+
+def test_steam_meters_come_with_plenum(more):
+    """0.30.5: Brick has no steam meter. Steam Meter is a utility of its own;
+    Building Steam Meter is the one a building's steam total is read from."""
+    db = more["db"]
+    r = ops.brick_classes(db, kind="Equipment", under="brick:Meter", own_only=True)
+    own = {c.label for c in r.classes if c.own}
+    assert {"Steam Meter", "Building Steam Meter"} <= own
+    _ok(ops.add_equipment(db, "STM-1", "own:Steam_Meter", located_in=more["a"], commit=True))
+    _ok(
+        ops.add_equipment(
+            db, "STM-B", "own:Building_Steam_Meter", located_in=more["a"], commit=True
+        )
+    )
+    _, m = _meters(db)
+    assert (m["STM-1"].utility_label, m["STM-1"].building_meter) == ("Steam", False)
+    assert (m["STM-B"].utility_label, m["STM-B"].building_meter) == ("Steam", True)
+    assert m["STM-B"].utility == m["STM-1"].utility == "Steam_Meter"
+    with db.cursor() as cur:
+        cur.execute(
+            "select p.curie from brick_subclass s join brick_class p on p.iri = s.parent_iri "
+            "where s.class_iri = 'urn:plenum:own#Building_Steam_Meter' order by 1"
+        )
+        assert [x[0] for x in cur.fetchall()] == ["brick:Building_Meter", "own:Steam_Meter"]
+    db.rollback()
+
+
+def test_a_steam_meter_an_owner_added_is_kept(more):
+    """An owner who added Steam Meter by hand before 0.30.5 keeps it and its
+    meters: the class Plenum now brings has the same identity."""
+    db = more["db"]
+    with db.cursor() as cur:
+        cur.execute("delete from brick_class where iri like 'urn:plenum:own#%%Steam_Meter'")
+    db.commit()
+    r = ops.add_equipment_class(db, "Steam Meter", "brick:Meter", commit=True)
+    assert r.committed and r.target.curie == "own:Steam_Meter"
+    mine = _ok(
+        ops.add_equipment(db, "STM-OLD", "own:Steam_Meter", located_in=more["a"], commit=True)
+    )
+    ops.brick_load(db)
+    with db.cursor() as cur:
+        cur.execute("select count(*) from brick_class where curie = 'own:Steam_Meter'")
+        assert cur.fetchone()[0] == 1
+        cur.execute("select count(*) from brick_class where curie = 'own:Building_Steam_Meter'")
+        assert cur.fetchone()[0] == 1
+    assert _meters(db)[1]["STM-OLD"].utility_label == "Steam" and mine
+    db.rollback()
 
 
 def test_custom_and_copy_over_http(more):
