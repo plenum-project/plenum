@@ -35,7 +35,7 @@ export default function HistorianId({
           value={text}
           disabled={!canEdit}
           aria-label="historian ID"
-          data-tip="its record ID in the system that holds its history today (SkySpark, for example). On one equipment only"
+          data-tip="its record ID in the system that holds its history today. On one equipment only"
           onChange={(e) => setText(e.target.value)}
         />
         {canEdit ? <button className="small" disabled={busy || !changed}>Save</button> : null}

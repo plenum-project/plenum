@@ -5,6 +5,17 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.30.6
+
+### Historian ID no longer names a product
+
+The Help for Historian ID on Mechanical and Utilities, and the tip on the
+field itself, gave one product as the example of "the system that holds its
+history today". They now say only that. Nothing else changed.
+
+- No migration. Install and restart `plenum-web`.
+- The node packages are unchanged but for the version number.
+
 ## 0.30.5
 
 ### Steam meters come with Plenum
