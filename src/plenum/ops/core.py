@@ -767,7 +767,8 @@ def tree(
                            cp.id is not null, now(),
                            (select s.raw from sample s where s.point_id = p.id
                              order by s.ts desc limit 1),
-                           p.adjust_mul, p.adjust_div, p.adjust_add, p.convert_from
+                           p.adjust_mul, p.adjust_div, p.adjust_add, p.convert_from,
+                           (select n.label from acquisition_node n where n.id = c.node_id)
                     from point p
                     left join connection_point cp on cp.id = p.connection_point_id
                     left join connection c on c.id = cp.connection_id
@@ -782,7 +783,7 @@ def tree(
                 if row:
                     from plenum.ops import acquisition as _acq  # local: core is loaded first
 
-                    *row, last_raw, mul, div, add, convert_from = row
+                    *row, last_raw, mul, div, add, convert_from, source = row
                     *row, first_ts, interval_s, enabled, conn_kind, modbus, bound, now = row
                     node.point = dict(
                         zip(
@@ -813,8 +814,26 @@ def tree(
                     )
                     # is it being sampled, and since when is there history (0.18.10)
                     state, why = _acq.point_sampling(
-                        bound, enabled, interval_s, node.point["last_ts"], now
+                        bound,
+                        enabled,
+                        interval_s,
+                        node.point["last_ts"],
+                        now,
+                        synced=conn_kind == "sync",
                     )
+                    # its record id in the system that holds its history (0.30.8):
+                    # what a row of imported history finds it by
+                    cur.execute(
+                        "select external_id from identifier "
+                        "where entity_id = %s and source_system = 'historian'",
+                        (entity_id,),
+                    )
+                    hid = cur.fetchone()
+                    node.point["historian_id"] = hid[0] if hid else None
+                    # the data source it comes through, by name, and whether that
+                    # is a sync source: its "device" is then a site of the source
+                    node.point["data_source"] = source
+                    node.point["synced"] = conn_kind == "sync"
                     node.point["sampling"] = state
                     node.point["sampling_why"] = why
                     node.point["interval_s"] = interval_s

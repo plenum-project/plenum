@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { trendsLink } from "./trendsLink";
 import PointHistory from "./PointHistory";
+import HistorianId from "./HistorianId";
 import { Link } from "react-router-dom";
 import { CHANGED, api, notifyChanged, type ClassOption, type EditResult, type MechRef, type Node } from "./api";
 import ClassPicker from "./ClassPicker";
@@ -233,7 +234,7 @@ export default function PointDetail({
           ) : (
             <span>{p.unit ?? <span className="muted">none</span>}</span>
           )}
-          <span className="muted small">{p.unit_origin === "operator" ? "set here" : p.unit ? "from the device" : "the device reports none"}</span>
+          <span className="muted small">{p.unit_origin === "operator" ? "set here" : p.unit ? (p.synced ? "from the source" : "from the device") : p.synced ? "the source reports none" : "the device reports none"}</span>
           {canEdit && p.unit_origin === "operator" && !p.adjust?.convert_from ? (
             <button
               className="small"
@@ -352,7 +353,7 @@ export default function PointDetail({
               </form>
             ) : (
               <div className="row" style={{ gap: 8 }}>
-                <span>{p.adjust ? p.adjust.words : <span className="muted">as the device sends it</span>}</span>
+                <span>{p.adjust ? p.adjust.words : <span className="muted">{p.synced ? "as the source sends it" : "as the device sends it"}</span>}</span>
                 {canEdit ? (
                   <button className="small" disabled={busy} data-tip="divide by 10, add an offset, or convert °F to °C" onClick={() => setAdj(formOf(n))}>
                     Adjust value…
@@ -395,12 +396,21 @@ export default function PointDetail({
         <h3>Read from</h3>
         <table>
           <tbody>
+            {p.data_source ? (
+              <tr>
+                <th data-tip={p.synced ? "the sync source that sends its samples" : "the node that reads its device"}>Data source</th>
+                <td>
+                  {p.data_source}
+                  {p.synced ? <span className="muted"> · sync source</span> : null}
+                </td>
+              </tr>
+            ) : null}
             <tr>
-              <th>Device</th>
+              <th>{p.synced ? "Site" : "Device"}</th>
               <td>{p.connection ?? <span className="muted">none</span>}</td>
             </tr>
             <tr>
-              <th>Name on the device</th>
+              <th>{p.synced ? "Name at the source" : "Name on the device"}</th>
               <td>
                 {p.source_name ?? ""}
                 {p.object ? (
@@ -411,7 +421,7 @@ export default function PointDetail({
               </td>
             </tr>
             <tr>
-              <th>Unit on the device</th>
+              <th>{p.synced ? "Unit at the source" : "Unit on the device"}</th>
               <td>
                 {p.source_unit ?? <span className="muted">none</span>}
                 {p.source_unit_raw && p.source_unit_raw !== p.source_unit ? <span className="muted"> ({p.source_unit_raw})</span> : null}
@@ -432,9 +442,9 @@ export default function PointDetail({
               <th>Sampling</th>
               <td>
                 <span className={"pill " + (p.sampling === "ok" ? "ok" : p.sampling === "stale" ? "bad" : "")}>
-                  {p.sampling === "ok" ? "sampling" : p.sampling === "stale" ? "not sampling" : p.sampling === "never" ? "no samples yet" : p.sampling === "disabled" ? "device disabled" : p.formula ? "worked out" : "not bound"}
+                  {p.sampling === "ok" ? "sampling" : p.sampling === "synced" ? "synced" : p.sampling === "stale" ? "not sampling" : p.sampling === "never" ? "no samples yet" : p.sampling === "disabled" ? "device disabled" : p.formula ? "worked out" : "not bound"}
                 </span>{" "}
-                <span className="muted">{p.sampling_why.replace(/^(sampling, |not sampling: |no samples yet |not bound to a device$)/, "")}</span>
+                <span className="muted">{p.sampling_why.replace(/^(sampling, |not sampling: |no samples yet |not bound to a device$|sent by its source; (?=no samples yet$))/, "")}</span>
               </td>
             </tr>
             {p.kept ? (
@@ -466,6 +476,9 @@ export default function PointDetail({
             </tr>
           </tbody>
         </table>
+
+        {/* what a row of imported history finds the point by (0.30.8) */}
+        <HistorianId id={n.id} value={p.historian_id ?? null} canEdit={canEdit} busy={busy} run={(fn) => run(fn)} what="point" />
 
         {canEdit ? (
           <div className="row" style={{ marginTop: 12 }}>
