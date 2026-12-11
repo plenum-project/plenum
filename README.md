@@ -43,6 +43,37 @@ only thing downstream consumers read. The model is Brick, with Haystack tags as
 the field vocabulary, and every fact carries its provenance so gaps are a query,
 not a guess. See [`docs/architecture.md`](docs/architecture.md).
 
+## How data flows
+
+```mermaid
+flowchart LR
+  subgraph sources["Data sources"]
+    direction TB
+    dev["Building devices<br/>BACnet · Distech REST · Modbus"]
+    held["Systems that already hold data<br/>sync sources · history files"]
+    rec["Space and equipment records<br/>exports from the systems you run"]
+  end
+  nodes["VOLTTRON nodes<br/>poll the devices"]
+  subgraph plenum["Plenum (Postgres)"]
+    direction TB
+    data["Point data<br/>checked, cleaned, virtual points"]
+    model["Model<br/>spaces, equipment, meters, points"]
+  end
+  store[("ClickHouse")]
+  readers["Agents · analysts · dashboards"]
+  dev --> nodes --> data
+  held --> data
+  rec --> model
+  data -- "continuously" --> store
+  model -- "a person publishes" --> store
+  store --> readers
+```
+
+Devices are polled by nodes you run; a system that already holds samples
+sends them; records of spaces and equipment are loaded from exports.
+Plenum builds the model and cleans the data in Postgres. ClickHouse is the
+one place anything downstream reads.
+
 ## Installing
 
 Start with [`docs/deploy.md`](docs/deploy.md): what the pieces are (Plenum,

@@ -59,7 +59,7 @@ got there.
   adapter; CSV is the reference adapter and keeps the core honest.
 - **Brick-modeled means exportable.** Tables export to RDF; SHACL validates
   it; the ClickHouse publish is a projection of that graph.
-- **Existing historian becomes the first connector.** Pull from SkySpark
+- **Existing historian becomes the first connector.** Pull from it
   over the Haystack API (watermark `hisRead`), don't modify its push.
   Meters first: small, known-messy, unblocks `dim_meter` and utility
   analytics. Run both paths in parallel; cut over per subset.
@@ -86,8 +86,8 @@ got there.
 
 - **Name: Plenum.** Org `plenum-project`, repo `plenum`, package `plenum`.
   Named for the ingest function, not the foundation.
-- **Scope = connectors + modeler + publish.** Compared with SkySpark: Folio
-  → Postgres, Axon/rules/views → the existing analytics stack, Clickpipe →
+- **Scope = connectors + modeler + publish.** Compared with the historian in use: its database
+  → Postgres, its rules and views → the existing analytics stack, its push to the store →
   the publish step. Only connectors and the modeler are new.
 - **Not adapted from Home Assistant.** Its playbook (integration contract,
   discovery inbox, config flows, quality tiers) transfers; its core (live
@@ -95,7 +95,7 @@ got there.
 - **Archibus adapter = the CSV adapter.** The first owner's spatial data arrives as
   CSV exports from the Archibus site; there is no API path today. The only
   work is a column mapping.
-- **Decisions live here, not in the BIP plan**, until the project is
+- **Decisions live here, not in any one site's plan**, until the project is
   further along.
 
 ## 2026-11-02
@@ -143,7 +143,7 @@ got there.
   short UX doc in Phase 1 because it dictates tables — proposals,
   confirmations, stage status. Screens come in Phase 5 once there is
   something to review. CLI is the interim operator surface.
-- **BACnet Studio (ACE IoT)** reviewed: a browser-only BACnet *network*
+- **A BACnet network planning tool** reviewed: a browser-only BACnet *network*
   planning tool (BBMD/BDT/FDR, subnets, SC, cabling) with versioned JSON
   export and an explicit agent-access guide. Adjacent, not overlapping:
   useful for planning the poller's network placement, and a UI pattern
@@ -166,8 +166,8 @@ got there.
 - **Pilot deployment target: a dedicated database host (the pilot host).**
   Plenum's Postgres runs on its own VM, not alongside the agent or the
   analytics store. Nothing deployed yet; the development database is
-  throwaway. The VOLTTRON spike may need the Novant pilot node stopped
-  while it runs, so it is scheduled, not opportunistic.
+  throwaway. The VOLTTRON spike may need another BACnet collector on the
+  same host stopped while it runs, so it is scheduled, not opportunistic.
 - **Area and height are optional; secondary sources enrich.** Not every
   owner has them (Archibus has area, not height). Both are attributes, so
   a room without them is valid and the completeness query names the gap.
@@ -235,7 +235,7 @@ got there.
   "discover" calls the proxy library directly and "adopt" pushes a device
   config through `add_node`. That is the Connections-view contract.
   (c) No BBMD or foreign-device registration anywhere in the stack;
-  unicast only. Fine for a routed VLAN with a unicast allow (how SkySpark
+  unicast only. Fine for a routed VLAN with a unicast allow (how the existing historian
   reaches the same controllers); a small patch to the proxy's NetworkPort
   for anyone who needs FDR, since bacpypes3 supports it. (d) The PyPI
   pre-releases are not a coherent set: platform-driver rc9 imports
@@ -471,7 +471,7 @@ got there.
   database, by the operator's call. Groupings within an owner (Health vs.
   Campus) are collections, not levels of the tree.
 - **Adding is "highlight the parent, add the child"** (the operator, from
-  SkySpark Builder): the owner offers New site; a site, New building; a
+  the builder the operator knew): the owner offers New site; a site, New building; a
   building, New level; a level, New room. Nothing else offers an add. The
   standalone New site button is gone.
 - **Link to source is the merge.** A location the operator created by
@@ -532,7 +532,7 @@ got there.
   Country (ISO 3166) is the next candidate and waits for a reason to carry
   the list.
 - **Loading starts from the tree, and the target is the context** (the
-  operator, from SkySpark Builder). Highlight a place → *Load a file…* →
+  operator, from the builder the operator knew). Highlight a place → *Load a file…* →
   the file loads into it: the owner takes a buildings export, a site its
   buildings, a building its floors or rooms, a level its rooms. The page
   says *Loading into Lakeside* and never asks where. `load_locations`
@@ -608,7 +608,7 @@ got there.
   `plenum conn maintain`), ClickHouse is where history goes (2026-10-30).
   The pilot measures rows/day per node (`node_status.samples_24h`) and that
   number, not a guess, decides whether the write path ever changes.
-- **Connections → learned points → model points, the SkySpark shape**
+- **Connections → learned points → model points, the shape the operator knew**
   (the operator: "I think theirs is really clean"). One Connections page
   makes every connection whatever the protocol — a `connection` row per
   device: node, network, kind, address, instance, poll interval, COV, and
@@ -616,7 +616,7 @@ got there.
   (`plenum conn export-config` → device config + registry CSV + a
   `vctl config store` script; nothing on the node is hand-edited). A
   **learn** reads the device's object list once into `connection_point`,
-  connector-side only, the way SkySpark's learn tree is not yet points. In
+  connector-side only, the way a historian's learn tree is not yet points. In
   Draft, a learned point dragged onto an equipment (or a room) becomes a
   `point` entity: `point.connection_point_id` is the one link between the
   model and the wire, the topic (`device_path/point_name`) is what the
@@ -631,9 +631,9 @@ got there.
   `location.parent_id`), and `point.equipment_id` / `point.location_id`
   likewise; `hasPoint` is also written to `relationship` for the Brick
   export. Model points start as `brick:Point`; classification is Phase 3.
-- **A SkySpark BACnet connector export makes the connections in one
-  load** (`plenum conn import-skyspark`): the device grid an owner leaving
-  SkySpark already has — name, instance, network, MAC, vendor, model, COV
+- **A historian's BACnet connector export makes the connections in one
+  load** (a `plenum conn` import command): the device grid an owner leaving
+  that historian already has — name, instance, network, MAC, vendor, model, COV
   — becomes `connection` and `network` rows (folders become the group);
   networks behind routers are created with the router left to set
   (`plenum network set --router`). Learning a routed device needs it.
@@ -652,7 +652,7 @@ got there.
   operator-made — and an equipment takes its points with it, migration
   0012); a point has Unbind. Highlight a level or room → *New equipment*,
   Builder-style.
-- **The right pane is the Connections pane** (SkySpark Builder's): the
+- **The right pane is the Connections pane** (the builder the operator knew): the
   Tree gets a third column listing connections and, opened, their learned
   points. Three drags: a **point onto an equipment or a room** binds it; a
   **controller onto an unplaced equipment** binds all its points; a
@@ -686,14 +686,14 @@ got there.
   left (Devices, Add device, Tuning, Discovery later), one thin row per
   device, double-click → a popup with everything about it, editable, Save
   closes. Bulk actions on selected rows.
-- **Tuning is a named profile per source kind** (from SkySpark's tuning
+- **Tuning is a named profile per source kind** (from the existing historian's tuning
   policies): "30 s", "1 min", "5 min" with the kind's knobs (COV,
   max-per-request, timeout …), and each device points at one — change the
   profile, every device on it follows; assign in bulk from the list.
   Migration 0013 moves the per-device interval/COV into `tuning_profile`
   (existing settings become profiles), and the VOLTTRON config export reads
   the profile. A device's popup shows a profile picker, never raw numbers.
-- **The device-list importer is Niagara's export, not SkySpark's.** The
+- **The device-list importer is Niagara's export, not a historian's.** The
   test file was a Niagara BACnet network export (`Bacnet Aws Device`);
   0.2.0–0.2.2 named it wrong everywhere. Renamed: `connectors/niagara_export.py`,
   `import_niagara_bacnet`, `plenum conn import-niagara`.
@@ -712,12 +712,12 @@ got there.
   `load_locations` commit). *Load a file* is gone from Draft's nav and the
   Tree's edit bar; the Data sources page has no import; both live in the
   agent. The importers remain as ops and CLI.
-- **A BACnet address is SkySpark's URI** (0.4.0, migration 0014):
+- **A BACnet address is a URI** (0.4.0, migration 0014):
   `bacnet://host/deviceID`, and for a device behind a router
   `bacnet://routerIP/deviceID?dnet=network&dadr=MAC` — host is the router's
   IP, `dnet` the destination network number, `dadr` the MS/TP MAC (hex).
   One string says how to reach the device and who it is, which is how
-  SkySpark operators already read it; the `network` table and its router
+  operators already read this form; the `network` table and its router
   column go away (0011's separate object was a second place to keep the
   same fact). A routed device whose router is not yet known is stored with
   host `unknown` and flagged `route_unknown`; the list shows "router?", the
@@ -738,11 +738,11 @@ got there.
 - **One device-list format; everything else is mapped into it** (0.4.2).
   Plenum's device list is `name,address,group,vendor,model,notes` with the
   address as the connector URI — downloadable as a template, imported as
-  is. A Niagara BACnet export and a SkySpark `bacnetConn` export are mapped
-  automatically (`connectors/device_list.py`; SkySpark: `dis` minus the
+  is. A Niagara BACnet export and a historian's `bacnetConn` export are mapped
+  automatically (`connectors/device_list.py`; the latter: `dis` minus the
   common site token → name, `uri` → address, disabled rows skipped); any
   other CSV is mapped by a `columns` map the agent proposes from the header
-  and the operator confirms. Reason: the operator's first real import was a SkySpark
+  and the operator confirms. Reason: the operator's first real import was such an
   export the Niagara-only importer refused, and a generic CSV could not be
   bulk-imported at all — the agent could only add devices one at a time
   from a 50-row preview. `import_devices` replaces `import_niagara_bacnet`
@@ -1003,7 +1003,7 @@ got there.
     unpolled, shows in the Tree's device pane, and is bound the same way.
     Nothing downstream of the device knows the difference. No migration.
   - **Every point is read live as it is built** (the operator, from how
-    Niagara does it and SkySpark does not): change a parameter and the
+    one tool the operator knew does it and another does not): change a parameter and the
     value on screen is read again from the device, before anything is
     saved, bound or polled. Guessing a register's setup one parameter at a
     time is the cost of Modbus; the editor also reads the same registers
@@ -1485,7 +1485,7 @@ got there.
     wheel. Both load only when the diagram is opened, so the rest of the app
     is no heavier.
   - **Next, in this order** (the operator's question was whether building on
-    the diagram, as Novant does, is too ambitious; it is three steps, not
+    the diagram, as some commercial tools do, is too ambitious; it is three steps, not
     one): 1 this, read-only; 2 linking by drawing — connect two boxes to
     make a feeds link, delete a line to remove one — which needs saved
     positions, since a layout that regenerates under an edit moves the boxes
@@ -1633,7 +1633,7 @@ got there.
     not in the Brick export, which has never exported any.
 - **Plenum's id is the identity; another system's id is a name it also goes
   by** (0.11.1; the operator, 2026-11-10, on moving from the existing
-  historian). The operator's worry: binding Plenum to SkySpark's records,
+  historian). The operator's worry: binding Plenum to the historian's records,
   against new records that match nothing in the time series. Neither: an
   equipment keeps its own id, and its record id in the system that holds
   its history today is written on it as an identifier — **Historian ID**,
@@ -2488,7 +2488,7 @@ got there.
     a better way to model, or a better store changes one part only.
   - **Contracts:** model → storage is defined (`publish.md`); model →
     ingestion (the point list) and ingestion → storage (the sample table)
-    are the points work; storage → readers is a known coupling (BIP queries
+    are the points work; storage → readers is a known coupling (a reader queries
     ClickHouse SQL directly), written down, not solved.
 - **An attribute load takes its rows in the call (0.14.4, no migration).**
   Found loading gross area and year built for the owner's buildings from a

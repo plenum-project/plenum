@@ -273,7 +273,7 @@ Covers R-6 to R-9, R-13, R-17, R-25, R-27.
 
 1. `equipment`, `point`, `meter` subtype tables; `meter_building` junction;
    `parent_meter` hierarchy (migration 0007).
-2. SkySpark connector over the Haystack API: discover meter equips and
+2. A historian connector over the Haystack API: discover meter equips and
    points, `hisRead` with a per-point watermark into a staging table.
 3. Cleaning pass, first cut (R-24): unit normalization, duplicate drop,
    stable id attached.
@@ -289,7 +289,7 @@ Covers R-6 to R-9, R-13, R-17, R-25, R-27.
 5. Parallel run against the existing push for 30 days; comparison script.
 
 **Done when:** every meter at the pilot site is in the model with its
-building(s) and hierarchy; meter history flows SkySpark → Postgres →
+building(s) and hierarchy; meter history flows historian → Postgres →
 ClickHouse continuously; row counts and values match the existing path
 within tolerance; a consumer can answer "what is downstream of this meter"
 from ClickHouse alone.
@@ -298,11 +298,11 @@ from ClickHouse alone.
 
 Covers R-19 to R-23.
 
-1. Extend the SkySpark connector to AHUs and terminals; relationships from
-   SkySpark refs where they exist.
+1. Extend the historian connector to AHUs and terminals; relationships from
+   the historian's refs where they exist.
 2. Alias dictionary and proposal engine (R-20): exact → normalized → fuzzy;
    confirmation recorded; auto-apply threshold.
-3. Relationship proposals (R-21) from naming and SkySpark topology.
+3. Relationship proposals (R-21) from naming and the historian's topology.
 4. Completeness report (R-23) as a CLI command.
 5. Publish `dim_point` and the edge/closure tables.
 
@@ -320,7 +320,7 @@ VOLTTRON is the acquisition layer. Its platform driver polls controllers
 through its maintained BACnet driver plus a small Distech Eclypse REST
 driver we write against `volttron-lib-base-driver`; its Postgres historian
 lands raw `topics`/`data` rows; Plenum's VOLTTRON connector reads those rows
-as its sample source, exactly as the SkySpark connector reads SkySpark.
+as its sample source, exactly as the historian connector reads the historian.
 Everything above the raw row — model, cleaning, provenance, publish — is
 Plenum's and unchanged.
 
@@ -346,7 +346,7 @@ Plenum's and unchanged.
    connection's `bacnet://` address), equipment and point subtypes, the
    historian's tables in schema `volttron` of Plenum's database
    (partitioned by day), `sample` as the one view over them, `plenum conn`
-   (import a SkySpark connector export, learn, bind, export the platform
+   (import a historian's connector export, learn, bind, export the platform
    driver's configs). The Connections page and the tree's right pane
    (connections → learned points → drag onto equipment or a room), and
    equipment and points in the Tree: ✔ same day (0.2.1, migration 0012).
@@ -395,7 +395,7 @@ pilot-site context, kept out of the repo.
 
 ### Scale: one Plenum, N acquisition nodes (decided 2026-11-05)
 
-The shape is SkySpark's, one server for many sites, with SkySpark's
+The shape is a familiar one, one server for many sites, with a
 cluster as the growth path — but without a cluster protocol, because the
 nodes only acquire and Plenum is the one system.
 
@@ -408,8 +408,8 @@ nodes only acquire and Plenum is the one system.
   Plenum generates.
 - A **BACnet network** is one stack: a local IP and port, serving a set
   of routers and devices. The limit is per stack, not per server (one
-  invoke-ID space per peer, one process parsing every APDU; SkySpark's
-  BACnet ext has the same ceiling), so a node runs as many stacks as its
+  invoke-ID space per peer, one process parsing every APDU; any
+  single-process BACnet stack has the same ceiling), so a node runs as many stacks as its
   buildings need — one VOLTTRON BACnet proxy per network, on its own
   port or IP alias — and devices are assigned to one. Directed Who-Is and
   reads work from any client port; only broadcast discovery cares about
@@ -431,7 +431,7 @@ to the one database, and `node_status` is the per-node health.
 ### Niagara: Jasper (decided 2026-11-05)
 
 Niagara stations (JACEs, supervisors) are connected through
-[Jasper](https://github.com/novant-io/jasper), Novant's MIT-licensed
+Jasper, an MIT-licensed
 JSON-over-HTTP protocol with station-side modules (`jasper-n4`,
 `jasper-ax`), not through nHaystack. Jasper asks a station for only what a
 poller needs — about, sources, typed point ids, batch reads, writes,

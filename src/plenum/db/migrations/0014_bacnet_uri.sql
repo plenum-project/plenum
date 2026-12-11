@@ -1,7 +1,7 @@
 -- 0014_bacnet_uri
 --
 -- A BACnet device's address is one URI that carries its own route (the
--- operator, 2026-11-07, SkySpark's form):
+-- operator, 2026-11-07, the form operators already read):
 --     bacnet://10.0.0.11/202201
 --     bacnet://10.0.0.201/101004?dnet=1010&dadr=04
 -- so the network table and its router column go: nothing to keep in step

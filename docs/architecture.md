@@ -6,6 +6,32 @@ Everything a downstream consumer reasons over — BMS points, alarms, meters,
 weather, documents' structured facts — lives in one analytics store; Postgres is
 where humans and the ingest service build, model and clean it before it gets there.
 
+## The flow in one picture
+
+```mermaid
+flowchart LR
+  subgraph sources["Data sources"]
+    direction TB
+    dev["Building devices<br/>BACnet · Distech REST · Modbus"]
+    held["Systems that already hold data<br/>sync sources · history files"]
+    rec["Space and equipment records<br/>exports from the systems you run"]
+  end
+  nodes["VOLTTRON nodes<br/>poll the devices"]
+  subgraph plenum["Plenum (Postgres)"]
+    direction TB
+    data["Point data<br/>checked, cleaned, virtual points"]
+    model["Model<br/>spaces, equipment, meters, points"]
+  end
+  store[("ClickHouse")]
+  readers["Agents · analysts · dashboards"]
+  dev --> nodes --> data
+  held --> data
+  rec --> model
+  data -- "continuously" --> store
+  model -- "a person publishes" --> store
+  store --> readers
+```
+
 ## Three parts
 
 Plenum is three parts, each with one job, each replaceable at its contract:
@@ -31,7 +57,7 @@ The rules that keep the parts separate:
   copy if the model side is down. A model edit never rewrites history; an
   ingestion outage never blocks modeling.
 - **Each part is replaceable as long as it keeps its contract.** A different
-  collector (Plenum's BACnet or Distech REST connector, VOLTTRON, Novant, a
+  collector (Plenum's BACnet or Distech REST connector, VOLTTRON, a
   future one) is an ingestion change only. A better way to build the model
   is a model change only. A better analytics store than ClickHouse is a
   storage change only.
@@ -42,10 +68,10 @@ The contracts:
 - **Model → ingestion:** the point list, and **ingestion → storage:** the
   sample table. Not yet defined; they are the points work (`point` is
   reserved for it).
-- **Storage → readers:** known coupling. BIP's agent writes ClickHouse SQL
-  directly, so replacing the store also means changing those queries, unless
-  a query layer is put between them. Not solved now; said so it is not
-  forgotten.
+- **Storage → readers:** known coupling. A reader that writes ClickHouse SQL
+  directly (an agent, a dashboard) has to change its queries if the store
+  is replaced, unless a query layer is put between them. Not solved now;
+  said so it is not forgotten.
 
 The two databases below are where these parts run today. Model and ingestion
 share one Postgres in separate schemas, which is a deployment choice, not a

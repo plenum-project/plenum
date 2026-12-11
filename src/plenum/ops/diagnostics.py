@@ -574,7 +574,7 @@ def report_from_node(
 
 @dataclass
 class Warning:
-    id: str  # which figure: "host/disk:/", "job/send", "node:vm3/stale"
+    id: str  # which figure: "host/disk:/", "job/send", "node:node-1/stale"
     text: str
 
 
