@@ -2810,6 +2810,8 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "ask the person to add it there, never take a password here. `layout` is a "
             "preset's name (mqtt_sources lists them: lorawan-uplink, json, value) or a "
             "layout's fields {kind, device_part, values_at, time_at, name_at, group_at}; "
+            "a json layout also reads a list of records ({id, value} with an optional "
+            "time each) where the values are; "
             "`topics` default to the preset's. `client_id` is the name Plenum connects "
             "under; left out, Plenum makes one. It must not be a name another system uses on "
             "that broker: a broker keeps one connection a name and would disconnect the "
