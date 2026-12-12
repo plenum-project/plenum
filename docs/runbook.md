@@ -1274,6 +1274,46 @@ Things to know:
 - **Back up** as before: logins are in Postgres. The broker's files are
   written from it.
 
+### 8.13 A building system that publishes its points (0.32.1)
+
+A building management system or a supervisory controller that can publish
+over MQTT is an MQTT source like any other (8.11), on the site's broker or
+on Plenum's (8.12). What it is set to send decides the layout:
+
+| It sends | Topic to give it | Layout in Plenum |
+|---|---|---|
+| One value a topic, as plain text (`12.5`) | `site/ahu3/sat`: the last part is the value, the rest the device | **One value per topic** |
+| Names and values in one object (`{"sat": 12.5, "rat": 21}`) | `site/ahu3`: one topic a device | **JSON**, with the part of the topic that is the device |
+| A list of records (`{"sensors": [{"id": "sat", "value": 12.5}]}`) | `site/ahu3`, or one topic for everything | **JSON**, with **values at** set to the list's name (`sensors`) |
+
+1. On the broker, give the system a login that may publish to its topics
+   (on Plenum's broker: **Add a device login…**, with `site/#`).
+2. In the system, add the broker (the host, the port, the login), and
+   publish a few points first.
+3. Try it before binding anything:
+
+   ```
+   /opt/plenum/venv/bin/plenum mqtt check CODE
+   ```
+
+   It lists the devices and values the layout read, and writes nothing.
+4. Bind the values on Data integration, and set each point's unit there:
+   a unit in a message is not read.
+
+Things to know:
+
+- **Time.** A message with no time in it is stamped when it arrives. Where
+  the system can put a time in each record (`time` or `ts`), that time is
+  used, and it can send several readings of a value in one message.
+- **Names are the system's.** A value is known by its topic and its name
+  in the message. If the system's names change, the values are listed
+  again as new ones and must be bound again. Publish under names that
+  stay.
+- **What stops arriving is not marked missing**; the group's **Expected
+  every** says when silence is a fault.
+- **Published points may count** against what the system is licensed
+  for. Ask its supplier before publishing a whole building.
+
 ## 9. Publishing: the analytics store
 
 The model is published to ClickHouse by a person, from the *Publish* page
@@ -1913,6 +1953,7 @@ A fresh install needs none of this table.
 | 0.31.0 | 0074 | **MQTT sources: Plenum listens to a broker.** A third kind of data source beside devices and sync sources: a broker that devices and systems already publish to. An admin adds one on **Data sources**, under the new **MQTT** kind, or with `plenum mqtt add`: the broker, TLS or not, a login from the credential store, the topics, and a layout that says how its messages are read (LoRaWAN uplink, JSON with several values, one value per topic, or custom). Devices and values list themselves as they are heard and are bound on Data integration, where the source opens as a tree; only a bound value keeps its samples, stamped with the message's own time where it has one. `plenum mqtt check CODE` tries a source and writes nothing. Plenum never publishes. **Also do, to use it:** install the wheel with the `mqtt` extra (`pip install "plenum-0.31.0-py3-none-any.whl[mqtt]"`) and add the `plenum-mqtt` service (section 8.11). An install that adds no MQTT source needs neither. Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
 | 0.31.1 | none | **Plenum listens to its MQTT sources by itself.** The web app starts the listener when it starts, and the MQTT library is part of the install: adding an MQTT source needs no extra and no service. One listener listens at a time for a database, so a `plenum-mqtt` service made for 0.31.0 is removed at the upgrade (`sudo systemctl disable --now plenum-mqtt`) or restarted (`sudo systemctl restart plenum-mqtt`): left running, it is still the 0.31.0 code, which does not take turns, and it and the web app throw each other off the broker; `PLENUM_MQTT=off` in `plenum.env` keeps the web app from listening. A broker that closes the connection before answering is now said as that, with the usual cause (its host does not allow Plenum's address), where 0.31.0 said *Unspecified error*. Install the three wheels (the new wheel brings the library with it, so the host needs its package index or the library's wheel beside it, unless 0.31.0 was installed with the `mqtt` extra), restart `plenum-web`. No migration. Also in this release: a building whose points are all on meters can start its point data once its utilities area is published (it was held for a mechanical area it had nothing to publish in), and Trends says on the page why a ticked point shows nothing. |
 | 0.32.0 | 0075 | **Plenum's own MQTT broker.** For a site whose devices publish over MQTT and that has no broker: on Data sources, MQTT, the new **Broker** tool switches on a standard Mosquitto that Plenum starts, sets up and stops. An admin gives each device a login with the topics it may publish to (the password is shown once), and adds the MQTT source that listens to it. The screen shows who is connected. Also `plenum broker ...` and six tools. Nothing changes for an install that does not switch it on. **To use it:** install the `mosquitto` package on the Plenum host and stop the system's own copy (section 8.12). Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
+| 0.32.1 | none | **An MQTT source reads a list of records.** A JSON layout now reads a list in a message, one record a value (`{"id": "sat", "value": 12.5}`), each with its own time where it has one, so one message can carry many readings. Nothing is set for it. A source whose messages already held such lists may list new values; they stay unbound until someone binds them. Install, restart `plenum-web`. No migration. The node packages are unchanged but for the version number. |
 
 **Swapping the node packages at 0.16.0.** The old and the new Distech
 package hold the same files, so take the old one out first. On the Plenum
