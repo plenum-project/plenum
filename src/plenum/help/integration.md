@@ -199,7 +199,7 @@ Some points are not on a device Plenum can read. They are held by another system
 
 Some devices and systems do not wait to be read. They publish their values to an MQTT broker, a server that passes each message on to whoever subscribed. Plenum can be one of the subscribers. Nothing is installed on the device's side, and Plenum never publishes.
 
-- On Data sources, the **MQTT** kind has four tools: **Sources**, **Groups**, **Expected every** and **Credentials**.
+- On Data sources, the **MQTT** kind has five tools: **Sources**, **Groups**, **Expected every**, **Credentials** and **Broker**. Broker is only for a site with no broker of its own; it is described below.
 - If the broker asks for a login, add it under **Credentials** first. Give Plenum a login of its own on the broker that may only read.
 - **Sources** lists each broker Plenum listens to. An admin adds one with **Add an MQTT source…**: the broker's name or address, its port, whether the connection is encrypted, the login, the topics to listen to and how its messages are read.
 - **Messages** is the layout: how a message becomes values. *LoRaWAN uplink* reads what a LoRaWAN network server publishes for an uplink it has decoded (ChirpStack's format): several values in one message, with the device's name, its application and the time. *JSON, several values in a message* and *One value per topic* cover most other publishers. **Custom** lets you say which part of the topic is the device and where in the message the values, the time and the names are.
@@ -211,6 +211,19 @@ Some devices and systems do not wait to be read. They publish their values to an
 - A message carries no unit. Set the unit on the point with Adjust and Convert. A counter that only goes up, such as a pulse count, is bound as it is; a virtual point turns it into a usage or a rate.
 - **Groups** lists the source's groups one row each, to switch one off. **Expected every** is how often a group is expected to be heard from: one hour unless changed. A group with bound values that has been silent for longer reads **fail**.
 - **Edit…** on a source changes any of it. The listener takes a change up within seconds. Unchecking **on** disconnects Plenum from that broker.
+
+### Plenum's broker: for a site that has none
+
+A site whose devices can publish over MQTT, and that has no broker for them to publish to, gets one from Plenum. It is a standard Mosquitto that Plenum starts, sets up and stops. If the site already has a broker, skip this and add that broker under **Sources**.
+
+- Mosquitto has to be installed on the Plenum host, once (its package is named `mosquitto`). Nothing else is done outside Plenum: no file is edited by hand.
+- On Data sources, MQTT, open **Broker**. An admin presses **Switch on**. Within seconds it reads **running**, with the address and port to give to devices. **stopped** carries the reason; the usual one is that Mosquitto is not installed. **not running** means nothing of Plenum has looked after the broker for two minutes: restart Plenum on its host.
+- **Add a device login…** makes a login for one device, gateway or system: a name, and the topics it may publish to under **May publish to** (left empty, `devices/` and its name). Plenum makes the password and shows it once, with what to enter in the device. It is not kept, so copy it then. **New password…** makes another and the old one stops working.
+- A login may publish to its own topics and read nothing. Give each device its own, so that one can be taken away with **Remove…** without touching the others.
+- **Listen to it…** adds the MQTT source that reads what devices publish to Plenum's broker. Choose how the messages are read under **Messages**, as for any source. From there on it is an MQTT source like any other: its devices and values list themselves under **Sources** and are bound here on Data integration.
+- **Device logins** shows which logins are connected now and when each was last seen.
+- **Change…** sets the port devices connect to, and a certificate file and its key file on the Plenum host. With both, devices connect encrypted. Without them the row reads **not encrypted**: logins and messages cross the network in the clear, which is for a network you trust.
+- **Switch off** stops the broker. Logins and what devices sent stay.
 
 ## Many points at once: a table
 

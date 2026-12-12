@@ -1192,6 +1192,88 @@ Things to know:
   Use it only on a network you trust, and move to TLS when the broker
   offers it.
 
+### 8.12 Plenum's own broker: for a site that has none (0.32.0)
+
+Devices that publish over MQTT need a broker. Where the site has one, use
+it (8.11). Where it has none, Plenum runs one: a standard Mosquitto that
+Plenum starts, sets up and stops. `data-integration.md` (Plenum's broker)
+has the design.
+
+1. **Install Mosquitto** on the Plenum host, once, and keep the system's
+   own copy from starting: Plenum runs it itself, with its own settings.
+
+   ```
+   sudo apt-get install -y mosquitto
+   sudo systemctl disable --now mosquitto
+   ```
+   On a host where AppArmor keeps Mosquitto to its own folders (Ubuntu
+   from 26.04: the file `/etc/apparmor.d/mosquitto` exists), let it into
+   Plenum's folder as well, once. Without this the Broker screen reads
+   *stopped* and says Mosquitto is unable to open its config file. The
+   folder is `.plenum/broker` in the home of the user Plenum runs as (or
+   `PLENUM_BROKER_DIR`); write its full path in the rule:
+
+   ```
+   echo 'owner /home/plenum/.plenum/broker/** rwk,' | sudo tee -a /etc/apparmor.d/local/mosquitto
+   sudo apparmor_parser -r /etc/apparmor.d/mosquitto
+   ```
+
+   The same holds for certificate files (step 6): on such a host keep
+   them under `/etc/mosquitto/certs/`, which the profile already allows,
+   or add a rule for where they are.
+2. **Open the port** devices will connect to (1883, or 8883 encrypted) in
+   the host's firewall, from the networks the devices are on.
+3. **Switch it on**, as an admin: Data sources, MQTT, **Broker**,
+   **Switch on**; or
+
+   ```
+   /opt/plenum/venv/bin/plenum broker on --commit
+   ```
+
+   Within seconds it reads *running*. `plenum broker show` says the same.
+4. **Give each device a login**: **Add a device login…**, or
+
+   ```
+   /opt/plenum/venv/bin/plenum broker add-login gateway-roof --topic 'site/roof/#' --commit
+   ```
+
+   The password is shown once. Enter it in the device with the Plenum
+   host's address, the port and the login's name.
+5. **Listen to it**: **Listen to it…** on the Broker screen, or
+
+   ```
+   /opt/plenum/venv/bin/plenum broker listen devices --layout json --commit
+   ```
+
+   That adds an MQTT source for the broker. Bind its values on Data
+   integration as in 8.11.
+6. **Encrypted, when devices can**: **Change…** on the Broker screen, or
+
+   ```
+   /opt/plenum/venv/bin/plenum broker set --port 8883 \
+       --cert-file /etc/ssl/certs/plenum.crt --key-file /etc/ssl/private/plenum.key --commit
+   ```
+
+   The user Plenum runs as must be able to read both files.
+
+Things to know:
+
+- **Plenum runs the broker from the web app** (`plenum-web`): stopping
+  Plenum stops the broker, and devices reconnect when it is back. Its
+  files are in `~/.plenum/broker` of the user Plenum runs as
+  (`PLENUM_BROKER_DIR` to put them elsewhere). Do not edit them: they are
+  written again.
+- **`stopped`** carries the reason. *Mosquitto is not installed* is step
+  1. *Address already in use* is another broker on the port: the system's
+  own copy (step 1), or change the port.
+- **Two ports.** Devices use the one you set. Plenum itself reads the
+  broker on 1884, which only the host reaches; leave it closed in the
+  firewall.
+- **Not encrypted** means logins and messages cross the network in the
+  clear. Use it only on a network you trust.
+- **Back up** as before: logins are in Postgres. The broker's files are
+  written from it.
+
 ## 9. Publishing: the analytics store
 
 The model is published to ClickHouse by a person, from the *Publish* page
@@ -1829,7 +1911,8 @@ A fresh install needs none of this table.
 | 0.30.8 | none | **A point's panel shows its Historian ID and its data source.** The panel gains a Historian ID line that can be edited, names the data source under Read from, and calls a sync source's point *synced* instead of judging it by a poll interval. No migration. Install, restart `plenum-web`. The node packages are unchanged but for the version number. |
 | 0.30.9 | 0073 | **The placeholder source kind is removed.** Data sources no longer lists the fourth polled kind, which never had a driver. `plenum migrate` stops with a message if a device of that kind was typed in; remove it with `plenum conn remove` and run it again. |
 | 0.31.0 | 0074 | **MQTT sources: Plenum listens to a broker.** A third kind of data source beside devices and sync sources: a broker that devices and systems already publish to. An admin adds one on **Data sources**, under the new **MQTT** kind, or with `plenum mqtt add`: the broker, TLS or not, a login from the credential store, the topics, and a layout that says how its messages are read (LoRaWAN uplink, JSON with several values, one value per topic, or custom). Devices and values list themselves as they are heard and are bound on Data integration, where the source opens as a tree; only a bound value keeps its samples, stamped with the message's own time where it has one. `plenum mqtt check CODE` tries a source and writes nothing. Plenum never publishes. **Also do, to use it:** install the wheel with the `mqtt` extra (`pip install "plenum-0.31.0-py3-none-any.whl[mqtt]"`) and add the `plenum-mqtt` service (section 8.11). An install that adds no MQTT source needs neither. Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
-| 0.31.1 | none | **Plenum listens to its MQTT sources by itself.** The web app starts the listener when it starts, and the MQTT library is part of the install: adding an MQTT source needs no extra and no service. One listener listens at a time for a database, so a `plenum-mqtt` service made for 0.31.0 may stay (the web app's own waits and takes over if it stops) or go (`sudo systemctl disable --now plenum-mqtt`); `PLENUM_MQTT=off` in `plenum.env` keeps the web app from listening. A broker that closes the connection before answering is now said as that, with the usual cause (its host does not allow Plenum's address), where 0.31.0 said *Unspecified error*. Install the three wheels (the new wheel brings the library with it, so the host needs its package index or the library's wheel beside it, unless 0.31.0 was installed with the `mqtt` extra), restart `plenum-web`. No migration. Also in this release: a building whose points are all on meters can start its point data once its utilities area is published (it was held for a mechanical area it had nothing to publish in), and Trends says on the page why a ticked point shows nothing. |
+| 0.31.1 | none | **Plenum listens to its MQTT sources by itself.** The web app starts the listener when it starts, and the MQTT library is part of the install: adding an MQTT source needs no extra and no service. One listener listens at a time for a database, so a `plenum-mqtt` service made for 0.31.0 is removed at the upgrade (`sudo systemctl disable --now plenum-mqtt`) or restarted (`sudo systemctl restart plenum-mqtt`): left running, it is still the 0.31.0 code, which does not take turns, and it and the web app throw each other off the broker; `PLENUM_MQTT=off` in `plenum.env` keeps the web app from listening. A broker that closes the connection before answering is now said as that, with the usual cause (its host does not allow Plenum's address), where 0.31.0 said *Unspecified error*. Install the three wheels (the new wheel brings the library with it, so the host needs its package index or the library's wheel beside it, unless 0.31.0 was installed with the `mqtt` extra), restart `plenum-web`. No migration. Also in this release: a building whose points are all on meters can start its point data once its utilities area is published (it was held for a mechanical area it had nothing to publish in), and Trends says on the page why a ticked point shows nothing. |
+| 0.32.0 | 0075 | **Plenum's own MQTT broker.** For a site whose devices publish over MQTT and that has no broker: on Data sources, MQTT, the new **Broker** tool switches on a standard Mosquitto that Plenum starts, sets up and stops. An admin gives each device a login with the topics it may publish to (the password is shown once), and adds the MQTT source that listens to it. The screen shows who is connected. Also `plenum broker ...` and six tools. Nothing changes for an install that does not switch it on. **To use it:** install the `mosquitto` package on the Plenum host and stop the system's own copy (section 8.12). Run `plenum migrate`, restart `plenum-web`. The node packages are unchanged but for the version number. |
 
 **Swapping the node packages at 0.16.0.** The old and the new Distech
 package hold the same files, so take the old one out first. On the Plenum

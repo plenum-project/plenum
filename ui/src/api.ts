@@ -2292,3 +2292,47 @@ export const mqttApi = {
   set: (code: string, body: MqttSourceBody, commit: boolean) =>
     call<MqttSourceWrite>(`/api/mqtt-sources/${encodeURIComponent(code)}`, { method: "POST", body: JSON.stringify({ ...body, commit }) }),
 };
+
+// Plenum's own MQTT broker (0.32.0; docs/data-integration.md, Plenum's
+// broker): a Mosquitto that Plenum runs. An admin switches it on and gives
+// each device a login; a login's password is in the answer that made it,
+// once, and nowhere after.
+export type BrokerLogin = {
+  name: string;
+  topics: string[];
+  enabled: boolean;
+  note: string | null;
+  created_at: string | null;
+  created_by: string | null;
+  connected: boolean;
+  clients: number;
+  address: string | null;
+  last_seen: string | null;
+};
+export type Broker = {
+  enabled: boolean;
+  port: number;
+  local_port: number;
+  tls: boolean;
+  cert_file: string | null;
+  key_file: string | null;
+  status: "off" | "not running" | "running" | "stopped";
+  since: string | null;
+  error: string | null;
+  version: string | null;
+  reader_connected: boolean;
+  source: string | null;
+  logins: BrokerLogin[];
+};
+export type BrokerWrite = { name: string; topics: string[]; password: string | null; committed: boolean; problems: string[] };
+export const brokerApi = {
+  get: () => call<Broker>("/api/mqtt-broker"),
+  set: (body: { enabled?: boolean; port?: number; local_port?: number; cert_file?: string; key_file?: string }) =>
+    call<BrokerWrite>("/api/mqtt-broker", { method: "POST", body: JSON.stringify({ ...body, commit: true }) }),
+  addLogin: (name: string, topics: string[] | null, note: string) =>
+    call<BrokerWrite>("/api/mqtt-broker/logins", { method: "POST", body: JSON.stringify({ name, topics, note, commit: true }) }),
+  setLogin: (name: string, body: { topics?: string[]; enabled?: boolean; note?: string; new_password?: boolean; remove?: boolean }) =>
+    call<BrokerWrite>(`/api/mqtt-broker/logins/${encodeURIComponent(name)}`, { method: "POST", body: JSON.stringify({ ...body, commit: true }) }),
+  listen: (code: string, label: string, topics: string[] | null, layout: string) =>
+    call<MqttSourceWrite>("/api/mqtt-broker/source", { method: "POST", body: JSON.stringify({ code, label, topics, layout, commit: true }) }),
+};

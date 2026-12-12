@@ -4145,3 +4145,44 @@ got there.
     (found with the first MQTT water meter). The rule is now what the
     reason always was: each area that holds an owner of one of the
     building's points, and no other.
+
+- **2026-12-11, 0.32.0: Plenum's own broker is a standard Mosquitto that
+  Plenum runs.** The second of the two ways a site uses MQTT (the first:
+  a broker the site already has, 0.31.0).
+  - **Not a broker of Plenum's writing.** A broker is what devices on the
+    network connect to. A mature one exists and is one small program
+    with one settings file; a broker written here, or one bundled as a
+    library, would be Plenum's to secure.
+  - **Run by Plenum, not set up beside it.** The package is installed on
+    the host once, as Postgres is. Everything after is in Plenum: the
+    switch, the logins, the topic rules. Plenum starts the broker as its
+    own child with files it writes, so there is no second place where a
+    person keeps settings, and no systemd unit.
+  - **A login for each device; a device publishes and reads nothing.**
+    Taking one device away must not touch the others, and a device that
+    is lost or opened must not be able to read the site's data or speak
+    as another device. Plenum alone reads.
+  - **The password is made by Plenum, shown once, and not kept.** As a
+    sync source's token is. Only the broker's own hash of it is stored.
+    An assistant may make a login and is told to show the password and
+    not keep it, as with that token.
+  - **Plenum's own login is in the credential store** and the broker's
+    password file is written from it, so the source that listens names
+    it like any login and the two cannot differ.
+  - **Plenum reads on the loopback, on a port of its own.** With the
+    device port encrypted, Plenum would otherwise need a certificate
+    that names the host's own address.
+  - **Who is connected comes from the broker's log.** The broker's own
+    status topics give counts, not names.
+  - **Plain is allowed and said.** Many devices on a building network
+    cannot do TLS. The screen says *not encrypted*.
+  - **No bulk enrolment yet.** Sensors on a radio network reach MQTT
+    through a gateway or a network server, which is one login. Logins
+    are added one at a time until someone needs more.
+  - **A LoRaWAN network server is not run by Plenum.** Weighed and left
+    out: it is a system of its own (its own stores, a gateway part,
+    radio settings for a region, its own upgrades), and running it would
+    make every radio fault Plenum's. It publishes to Plenum's broker with
+    one login. To be looked at again if many sites ask.
+  - **Encryption is not an assistant's to set**: it names files on the
+    host, and an assistant names files only in the uploads folder.

@@ -5,6 +5,42 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.32.0
+
+### Plenum's own MQTT broker
+
+0.31.0 made Plenum a listener on a site's broker. A site with no broker
+now gets one from Plenum.
+
+- **A standard Mosquitto, run by Plenum.** On **Data sources**, under
+  **MQTT**, the new **Broker** tool has a switch. Switched on, Plenum
+  starts the broker, writes its settings, and stops it when Plenum stops.
+  No file is edited by hand. The Mosquitto package is installed on the
+  Plenum host once.
+  On a host whose AppArmor profile keeps Mosquitto to its own folders
+  (Ubuntu from 26.04), one rule lets it into Plenum's folder; the Broker
+  screen names the rule when it is missing (runbook 8.12).
+- **A login for each device.** An admin adds a login for a device, a
+  gateway or a system, with the topics it may publish to. Plenum makes
+  the password and shows it once; only its hash is kept. A login may
+  publish to its own topics and read nothing. It can be given a new
+  password, switched off or removed, and the broker closes its
+  connections when it is.
+- **Who is connected.** Each login shows whether it is connected, from
+  where, and when it was last seen.
+- **Listened to like any broker.** **Listen to it…** adds the MQTT source
+  for Plenum's broker with the address and Plenum's own login filled in.
+  Values list themselves and are bound on Data integration as before.
+- **Encrypted when wanted.** Give a certificate file and its key file and
+  devices connect over TLS. Plenum itself reads the broker on a second
+  port that only the host reaches.
+- The same from a shell (`plenum broker show`, `on`, `off`, `set`,
+  `add-login`, `set-login`, `remove-login`, `listen`) and for an
+  assistant (`mqtt_broker` and five tools that write).
+
+Migration 0075. A site that has its own broker needs none of this: add
+that broker under Sources.
+
 ## 0.31.1
 
 ### Plenum listens to its MQTT sources by itself
@@ -19,7 +55,8 @@ worked: an extra to install and a service to create. Both are gone.
 - **One listener at a time.** `plenum mqtt run` still exists, for a site
   that wants listening to go on while the web app restarts. Whichever
   started first listens; the other waits and takes over if it stops. A
-  `plenum-mqtt` service made for 0.31.0 can stay or be removed.
+  `plenum-mqtt` service made for 0.31.0 is removed or restarted at the
+  upgrade: left running on the 0.31.0 code it does not take turns.
   `PLENUM_MQTT=off` keeps the web app from listening.
 - **A clearer reason when a broker hangs up.** A broker's host that turns
   Plenum's address away (an access list, a firewall) closed the connection

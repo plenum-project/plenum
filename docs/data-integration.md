@@ -908,7 +908,7 @@ nothing.
 
 ### Not in 0.31.0
 
-- **A broker Plenum installs and manages.** Next.
+- **A broker of Plenum's own.** Built in 0.32.0: the next section.
 - **Sparkplug B.** It adds a point list, units and a birth and death of
   each device to MQTT, which is what plain MQTT lacks.
 - **Decoding a raw device payload.** A message has to arrive as values. A
@@ -918,6 +918,93 @@ nothing.
 - **Removing a source.** As with a sync source: it can be switched off.
 - **Past data.** MQTT is live. What a system held before it started
   publishing comes by history import.
+
+## Plenum's broker (0.32.0)
+
+An MQTT source needs a broker. Many sites have one. A site that does not,
+and whose devices or gateways can publish over MQTT, gets one from Plenum.
+
+**It is a standard Mosquitto, and Plenum runs it.** Plenum does not
+contain a broker of its own writing: a broker is the part devices on the
+network talk to, and a mature one exists. What Plenum adds is that nobody
+sets it up. The Mosquitto package is installed on the Plenum host once;
+after that an admin switches the broker on in Plenum, and Plenum writes its
+settings, its password file and its topic rules, starts it, tells it when a
+login changed, and stops it.
+
+### What a person sets
+
+On Data sources, MQTT, **Broker** (`ops/broker.py`; the same from
+`plenum broker ...` and the tools `mqtt_broker`, `set_mqtt_broker`,
+`add_broker_login`, `set_broker_login`, `remove_broker_login`,
+`add_broker_source`):
+
+- **On or off, and where devices connect**: a port (1883), and a
+  certificate file and its key file when devices are to connect encrypted.
+- **A login for each device, gateway or system** that publishes, with the
+  topics it may publish to. Plenum makes the password, shows it once, and
+  keeps only the hash the broker checks (`mqtt_broker_login`). A new
+  password can be made; the old one stops working.
+- **The MQTT source that listens to it** (`add_broker_source`): an
+  ordinary MQTT source with the broker's address and Plenum's own login
+  filled in. From there on nothing is special about it: values list
+  themselves, are bound, and keep samples as for any broker.
+
+### Who may do what on the broker
+
+- **Nobody connects without a login.**
+- **A device login publishes to its topics and reads nothing.** One
+  device cannot see or imitate another outside its topics.
+- **Plenum's own login reads everything and publishes nothing.** It is made
+  the first time the broker is switched on and kept in the credential
+  store as `plenum-broker`, so the source names it like any broker login.
+  The broker's password file is written from it each time, so the two
+  cannot drift apart.
+- **Plenum reads over the host's loopback**, on a second listener (port
+  1884) that only the host itself reaches. Devices use the other. So an
+  encrypted device port needs no certificate that also names `127.0.0.1`.
+
+### Running it
+
+`plenum/mqtt_broker.py`, a thread of the web app (or `plenum broker run`).
+Every five seconds it reads what was set (`ops.broker.run_config`) and
+brings the broker to it:
+
+- **Files** in `~/.plenum/broker` of the user running Plenum
+  (`PLENUM_BROKER_DIR`): `mosquitto.conf`, `passwd`, `acl`, and the
+  broker's own `data/`. Readable by that user only. Written again
+  whenever they differ from what was set.
+- **A changed login** is taken up without a restart: the broker is told to
+  read its files again, and it closes the connections of a login that was
+  removed or switched off.
+- **A changed port or certificate** starts the broker anew.
+- **A broker that ends by itself** (a port in use, a certificate it cannot
+  read) is reported with the broker's own last words and started again at
+  the next turn.
+- **Who is connected** is read from the broker's log: each login, from
+  where, and when it last came or went (`mqtt_broker_status`).
+- **One part of Plenum runs it for a database**, the holder of a Postgres
+  advisory lock, as with the listener. If Postgres goes away the broker
+  runs on: devices need not notice.
+- **Stopping Plenum stops the broker.** A broker left behind by a Plenum
+  that was killed is ended before a new one is started.
+- **Messages for Plenum are kept across a restart** of the broker
+  (its persistence is on), as far as they were sent with QoS 1.
+- `PLENUM_MQTT=off` keeps the web app from running the broker, as it does
+  the listener. `PLENUM_MOSQUITTO` names the binary when it is not where
+  packages put it.
+
+### Not in 0.32.0
+
+- **Installing Mosquitto.** One package on the host, by whoever installs
+  Plenum. A web app does not install system software.
+- **Many logins at once**: enrolment from a list, or a device that asks
+  to be enrolled. Logins are added one at a time, to a limit of 500.
+- **Running a LoRaWAN network server.** LoRaWAN sensors reach MQTT through
+  one. It is its own system with its own setup; it can publish to Plenum's
+  broker with one login, and the *LoRaWAN uplink* layout reads it.
+- **Bridging** to another broker, client certificates as logins, and
+  topics a device may read (commands to devices).
 
 ## Finding the owner and the points (0.25.1)
 

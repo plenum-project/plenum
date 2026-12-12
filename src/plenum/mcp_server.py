@@ -382,6 +382,11 @@ ADMIN_TOOLS = frozenset(
         "add_sync_source",
         "renew_sync_token",
         "add_mqtt_source",
+        "set_mqtt_broker",
+        "add_broker_login",
+        "set_broker_login",
+        "remove_broker_login",
+        "add_broker_source",
         "set_mqtt_source",
     }
 )
@@ -2864,6 +2869,140 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 conn, source, label, host, port, tls, topics, layout, credential, None,
                 client_id, discover, enabled, by="agent", commit=commit,
             ).to_dict()  # fmt: skip
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Plenum's own MQTT broker, for a site whose devices publish over MQTT and that has "
+            "no broker: a standard Mosquitto that Plenum runs. Whether it is switched on, its "
+            "status (off; not running: nothing of Plenum is running it, restart Plenum; running; "
+            "stopped, with error: most often Mosquitto is not installed on the host), the port "
+            "devices connect to and whether that is encrypted, the MQTT source that listens to "
+            "it (source), and each device login: the topics it may publish to, whether it is "
+            "connected, from where, and when it was last seen. A login's password is never here."
+        ),
+    )
+    @guard
+    def mqtt_broker() -> dict[str, Any]:
+        from plenum.ops import broker
+
+        with db() as conn:
+            return broker.broker(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Switch Plenum's own MQTT broker on or off (`enabled`), or change the port devices "
+            "connect to (`port`, 1883 unless set) or the loopback port Plenum itself reads it on "
+            "(`local_port`). Plenum starts or stops the broker within seconds; a port change "
+            "starts it anew and devices reconnect. Encryption is set on the screen or in a "
+            "shell, since it names files on the host. An admin's. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_mqtt_broker(
+        enabled: bool | None = None,
+        port: int | None = None,
+        local_port: int | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        from plenum.ops import broker
+
+        with db() as conn:
+            return broker.set_broker(
+                conn, enabled, port, local_port, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "A login to Plenum's own MQTT broker for one device, gateway or system that "
+            "publishes. `name`: lowercase letters, digits, _ . -. `topics`: what it may publish "
+            "to, with + and # as in a subscription (left out: devices/<name>/#). It can read "
+            "nothing. Committed, the result carries the login's `password` ONCE: show it to the "
+            "person to enter in the device, and do not keep it. Plenum stores only its hash. "
+            "An admin's. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def add_broker_login(
+        name: str,
+        topics: list[str] | None = None,
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        from plenum.ops import broker
+
+        with db() as conn:
+            return broker.add_broker_login(
+                conn, name, topics, note, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Change a login of Plenum's own MQTT broker; only what is given changes. `topics`: "
+            "what it may publish to. `enabled` false: the broker turns it away and closes its "
+            "connections. `new_password` true: a new password, returned ONCE in `password` "
+            "(the old one stops working). An admin's. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_broker_login(
+        name: str,
+        topics: list[str] | None = None,
+        enabled: bool | None = None,
+        note: str | None = None,
+        new_password: bool = False,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        from plenum.ops import broker
+
+        with db() as conn:
+            return broker.set_broker_login(
+                conn, name, topics, enabled, note, new_password, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take a login of Plenum's own MQTT broker away: the broker turns it away from then "
+            "on and closes its connections. What it sent stays. An admin's. Dry run unless "
+            "commit=true."
+        ),
+    )
+    @guard
+    def remove_broker_login(name: str, commit: bool = False) -> dict[str, Any]:
+        from plenum.ops import broker
+
+        with db() as conn:
+            return broker.remove_broker_login(conn, name, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Add an MQTT source that listens to Plenum's own broker: add_mqtt_source with the "
+            "broker's address, port and Plenum's own login filled in. `code` and `label` name "
+            "the source; `topics` are what to listen to (left out: everything); `layout` says "
+            "how the messages are read, as for any MQTT source (mqtt_sources lists the "
+            "presets). The broker must have been switched on once. An admin's. Dry run unless "
+            "commit=true."
+        ),
+    )
+    @guard
+    def add_broker_source(
+        code: str,
+        label: str | None = None,
+        topics: list[str] | None = None,
+        layout: str | dict[str, Any] = "json",
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        from plenum.ops import broker
+
+        with db() as conn:
+            return broker.add_broker_source(
+                conn, code, label, topics, layout, by="agent", commit=commit
+            ).to_dict()
 
     @server.tool(
         annotations=WRITE,

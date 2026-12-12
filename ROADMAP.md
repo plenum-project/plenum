@@ -16,8 +16,9 @@ brought is in [`CHANGELOG.md`](CHANGELOG.md); how the plan got here is in
   which of its points is which of Plenum's.
 - **MQTT, the rest of it.** 0.31.0 subscribes to a site's broker, so any
   system that can publish its points is a source without a module written
-  for it. Next: a broker Plenum installs and manages where a site has
-  none, and Sparkplug B. The
+  for it. 0.32.0 adds a broker of Plenum's own for a site that has none: a
+  standard Mosquitto that Plenum runs, with a login for each device. Next:
+  Sparkplug B. The
   contract a polled connector implements is
   [`docs/connector-interface.md`](docs/connector-interface.md).
 - **An easier first run.** One command that starts Plenum, Postgres and the
