@@ -110,6 +110,21 @@ def conf_text(cfg: broker.RunConfig, where: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
+def kept_out(line: str | None, where: Path) -> str:
+    """What to add to the reason when Mosquitto says it cannot open a file
+    Plenum has just written and can read itself: then the host keeps
+    Mosquitto to its own folders (an AppArmor profile, on newer Ubuntu), and
+    one rule lets it into Plenum's."""
+    if not line or "unable to open" not in line.lower():
+        return ""
+    return (
+        f". Plenum wrote that file and can read it, so the host is keeping Mosquitto "
+        f"out of {where}: on Ubuntu, an AppArmor profile limits it to its own folders. "
+        f"Add the line 'owner {where}/** rwk,' to /etc/apparmor.d/local/mosquitto and "
+        f"run 'sudo apparmor_parser -r /etc/apparmor.d/mosquitto' (runbook 8.12)"
+    )
+
+
 def _write(path: Path, text: str) -> bool:
     """Write a file only this user reads. -> it changed."""
     if path.is_file() and path.read_text() == text:
@@ -258,6 +273,7 @@ class Runner:
         if self.proc is not None and self.proc.poll() is not None:
             # it ended by itself: a port in use, a certificate it cannot read
             self.error = f"the broker stopped: {self.last_line or 'no reason given'}"
+            self.error += kept_out(self.last_line, self.where)
             log.warning(self.error)
             self.proc = None
             return  # tried again at the next turn

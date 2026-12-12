@@ -17,6 +17,9 @@ now gets one from Plenum.
   starts the broker, writes its settings, and stops it when Plenum stops.
   No file is edited by hand. The Mosquitto package is installed on the
   Plenum host once.
+  On a host whose AppArmor profile keeps Mosquitto to its own folders
+  (Ubuntu from 26.04), one rule lets it into Plenum's folder; the Broker
+  screen names the rule when it is missing (runbook 8.12).
 - **A login for each device.** An admin adds a login for a device, a
   gateway or a system, with the topics it may publish to. Plenum makes
   the password and shows it once; only its hash is kept. A login may

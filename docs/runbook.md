@@ -1206,6 +1206,21 @@ has the design.
    sudo apt-get install -y mosquitto
    sudo systemctl disable --now mosquitto
    ```
+   On a host where AppArmor keeps Mosquitto to its own folders (Ubuntu
+   from 26.04: the file `/etc/apparmor.d/mosquitto` exists), let it into
+   Plenum's folder as well, once. Without this the Broker screen reads
+   *stopped* and says Mosquitto is unable to open its config file. The
+   folder is `.plenum/broker` in the home of the user Plenum runs as (or
+   `PLENUM_BROKER_DIR`); write its full path in the rule:
+
+   ```
+   echo 'owner /home/plenum/.plenum/broker/** rwk,' | sudo tee -a /etc/apparmor.d/local/mosquitto
+   sudo apparmor_parser -r /etc/apparmor.d/mosquitto
+   ```
+
+   The same holds for certificate files (step 6): on such a host keep
+   them under `/etc/mosquitto/certs/`, which the profile already allows,
+   or add a rule for where they are.
 2. **Open the port** devices will connect to (1883, or 8883 encrypted) in
    the host's firewall, from the networks the devices are on.
 3. **Switch it on**, as an admin: Data sources, MQTT, **Broker**,

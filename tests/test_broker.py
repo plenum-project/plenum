@@ -539,3 +539,16 @@ def test_the_web_app_runs_the_broker_and_stops_it(b, tmp_path, monkeypatch):
             break
     else:
         raise AssertionError("the broker outlived the web app")
+
+
+def test_a_host_that_keeps_mosquitto_out_of_the_folder_is_named_with_its_fix(tmp_path):
+    """Newer Ubuntu confines Mosquitto with an AppArmor profile: it then cannot
+    open the settings Plenum wrote. The reason shown names the rule to add."""
+    from plenum import mqtt_broker
+
+    line = f"1797036441: Error: Unable to open config file {tmp_path}/mosquitto.conf."
+    said = mqtt_broker.kept_out(line, tmp_path)
+    assert f"owner {tmp_path}/** rwk," in said
+    assert "/etc/apparmor.d/local/mosquitto" in said
+    assert mqtt_broker.kept_out("Error: Address already in use", tmp_path) == ""
+    assert mqtt_broker.kept_out(None, tmp_path) == ""

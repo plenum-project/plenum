@@ -62,6 +62,14 @@ jobs:
       - run: pip install -e ".[dev]"
       # a real broker for the MQTT source's tests (tests/test_mqtt.py starts its own on a free port)
       - run: sudo apt-get update && sudo apt-get install -y mosquitto
+      # newer Ubuntu keeps Mosquitto to its own folders with an AppArmor profile;
+      # the tests run it from pytest's folder, so let it in there the way the
+      # runbook (8.12) lets it into Plenum's folder
+      - run: |
+          if [ -f /etc/apparmor.d/mosquitto ]; then
+            echo 'owner /tmp/pytest-of-*/** rwk,' | sudo tee /etc/apparmor.d/local/mosquitto
+            sudo apparmor_parser -r /etc/apparmor.d/mosquitto
+          fi
       # the Distech client Plenum learns with: the node package, without VOLTTRON
       - run: pip install --no-deps -e node/distech
       - run: ruff check .
