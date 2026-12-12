@@ -54,7 +54,8 @@ SENDER = "plenum mqtt listener"
 MAX_TOPICS = 20
 MAX_TOPIC = 200
 MAX_MESSAGE = 1_000_000  # bytes: a larger message is not read
-MAX_VALUES = 200  # values read from one message
+MAX_VALUES = 200  # different values read from one message
+MAX_RECORDS = 5_000  # records read from a list in one message
 MAX_DEPTH = 4  # how deep values are looked for in a message
 MAX_DISCOVERED = 50_000  # devices' values listed for one source
 NEW_GROUP_EVERY = "1 hour"  # the tuning profile a group gets when it is first seen
@@ -75,12 +76,13 @@ class Layout:
     """How a source's messages are read.
 
     kind         "json": the message is a JSON object holding one or more
-                 values. "value": the message is one value, and its topic
-                 names it.
+                 values, or a list of records (0.32.1; `_records`). "value":
+                 the message is one value, and its topic names it.
     device_part  json: which part of the topic names the device, counted
                  from 1 (`a/b/c`: b is 2). None: the whole topic is the device.
     values_at    json: where the values are in the message, as a dotted path
-                 (`object`); "" for the top level.
+                 (`object`); "" for the top level. An object, or a list of
+                 records.
     time_at      json: where the message's own time is (`time`); None: the
                  sample is stamped when the message arrives.
     name_at      json: where a name for the device is, to show in place of
@@ -129,8 +131,9 @@ PRESETS: dict[str, dict[str, Any]] = {
     "json": {
         "label": "JSON, several values in a message",
         "about": (
-            "Each message is a JSON object with one or more values. Say which part of "
-            "the topic is the device and where the values are."
+            "Each message is a JSON object with one or more values, or a list of "
+            "records that each hold a name and a value. Say which part of the topic "
+            "is the device and where the values are."
         ),
         "topics": ["#"],
         "layout": {"kind": "json", "device_part": None, "values_at": ""},
@@ -241,9 +244,68 @@ def _scalar(value: Any) -> tuple[Any, str] | None:
     return None
 
 
-def _flatten(doc: dict, prefix: str, depth: int, out: list[tuple[str, Any, str]]) -> None:
+# The names a record in a list is read by, tried in this order. A record is one
+# value when it has one of `_RECORD_VALUE`; then one of `_RECORD_NAME` names it
+# and one of `_RECORD_TIME` is when it was measured.
+_RECORD_NAME = ("id", "name", "point", "tag", "key")
+_RECORD_VALUE = ("value", "val", "v")
+_RECORD_TIME = ("time", "ts", "timestamp", "t")
+
+
+def _record_time(record: dict) -> Any:
+    """A record's own time, where it has one Plenum can read."""
+    for key in _RECORD_TIME:
+        when = record.get(key)
+        if isinstance(when, (str, int, float)) and not isinstance(when, bool):
+            if sync._when(when) is not None:
+                return when
+    return None
+
+
+def _records(items: list, name: str, depth: int, out: list[tuple[str, Any, str, Any]]) -> None:
+    """A list of records, read. A record with a value (`{"id": "sat", "value":
+    21.4}`) is that value, named by the record, or by the list where the
+    record names nothing (one point's readings over time). A record without
+    one is a thing with values of its own (`{"name": "ahu1", "sat": 21.4}`),
+    each named `<record>.<value>`. Either may carry the time it was measured."""
+    prefix = f"{name}." if name else ""
+    for i, record in enumerate(items[:MAX_RECORDS]):
+        if len(out) >= MAX_RECORDS:
+            return
+        if not isinstance(record, dict):
+            continue
+        ts = _record_time(record)
+        label = next(
+            (
+                str(record[k]).strip()
+                for k in _RECORD_NAME
+                if isinstance(record.get(k), (str, int))
+                and not isinstance(record.get(k), bool)
+                and str(record[k]).strip()
+            ),
+            None,
+        )
+        value_key = next((k for k in _RECORD_VALUE if k in record), None)
+        if value_key is not None:
+            got = _scalar(record[value_key])
+            if got is not None:
+                out.append((f"{prefix}{label}" if label else (name or "value"), *got, ts))
+            continue
+        # no value of its own: its fields are the values
+        if label is None and i >= 16:
+            continue  # as a list of plain values: a place in a long list names nothing
+        inner: list[tuple[str, Any, str, Any]] = []
+        used = {k for k in (*_RECORD_NAME, *_RECORD_TIME) if k in record}
+        fields = {k: v for k, v in record.items() if k not in used}
+        if depth < MAX_DEPTH:
+            _flatten(fields, f"{prefix}{label or i}.", depth + 1, inner)
+        out.extend((n, v, k, t if t is not None else ts) for n, v, k, t in inner)
+
+
+def _flatten(doc: dict, prefix: str, depth: int, out: list[tuple[str, Any, str, Any]]) -> None:
+    """The values in a JSON object as (name, value, kind, own time or None)."""
     for key, value in doc.items():
-        if len(out) >= MAX_VALUES:
+        if len(out) >= MAX_RECORDS:
             return
         name = f"{prefix}{key}"
         if isinstance(value, dict):
@@ -251,15 +313,18 @@ def _flatten(doc: dict, prefix: str, depth: int, out: list[tuple[str, Any, str]]
                 _flatten(value, name + ".", depth + 1, out)
             continue
         if isinstance(value, list):
-            # a short list of plain values is values; a list of records is not
+            if any(isinstance(item, dict) for item in value):
+                _records(value, name, depth, out)
+                continue
+            # a short list of plain values is values
             for i, item in enumerate(value[:16]):
                 got = _scalar(item)
-                if got is not None and len(out) < MAX_VALUES:
-                    out.append((f"{name}.{i}", *got))
+                if got is not None and len(out) < MAX_RECORDS:
+                    out.append((f"{name}.{i}", *got, None))
             continue
         got = _scalar(value)
         if got is not None:
-            out.append((name, *got))
+            out.append((name, *got, None))
 
 
 def _label(value: Any) -> str | None:
@@ -294,8 +359,8 @@ def read_message(layout: Layout, topic: str, payload: bytes) -> list[Reading]:
         doc = json.loads(text)
     except ValueError as exc:
         raise Unreadable("not JSON") from exc
-    if not isinstance(doc, dict):
-        raise Unreadable("not a JSON object")
+    if not isinstance(doc, (dict, list)):
+        raise Unreadable("not a JSON object or a list of records")
     if layout.device_part:
         parts = topic.split("/")
         if len(parts) < layout.device_part or not parts[layout.device_part - 1]:
@@ -304,11 +369,15 @@ def read_message(layout: Layout, topic: str, payload: bytes) -> list[Reading]:
     else:
         device = topic
     values = _dig(doc, layout.values_at)
-    if not isinstance(values, dict):
+    found: list[tuple[str, Any, str, Any]] = []
+    if isinstance(values, dict):
+        _flatten(values, "", 1, found)
+    elif isinstance(values, list):
+        # the values are a list of records, with no name of its own
+        _records(values, "", 1, found)
+    else:
         at = repr(layout.values_at) if layout.values_at else "the top level"
         raise Unreadable(f"no values at {at}")
-    found: list[tuple[str, Any, str]] = []
-    _flatten(values, "", 1, found)
     if not layout.values_at:
         # at the top level, what the layout reads as time and names is not a value
         skip = {p for p in (layout.time_at, layout.name_at, layout.group_at) if p}
@@ -322,10 +391,18 @@ def read_message(layout: Layout, topic: str, payload: bytes) -> list[Reading]:
     name = (_label(_dig(doc, layout.name_at)) if layout.name_at else None) or device
     group = (_label(_dig(doc, layout.group_at)) if layout.group_at else None) or ""
     out = []
-    for field_name, value, kind in found:
+    names: set[str] = set()
+    for field_name, value, kind, own in found:
         if len(device) + len(field_name) + 1 > sync.MAX_ID:
             continue
-        out.append(Reading(group, device, name, field_name, value, kind, ts))
+        if field_name not in names:
+            if len(names) >= MAX_VALUES:
+                continue
+            names.add(field_name)
+        # a record's own time comes before the message's
+        out.append(
+            Reading(group, device, name, field_name, value, kind, own if own is not None else ts)
+        )
     if not out:
         raise Unreadable("its topic is too long")
     return out

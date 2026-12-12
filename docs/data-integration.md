@@ -805,9 +805,38 @@ Three layouts come with Plenum (`mqtt.PRESETS`):
 
 In a JSON message a value inside a value is read to four levels and named
 by its path (`fan.speed`); a short list of plain values is read as
-`name.0`, `name.1`; a list of records is not read. A number, true or false
-and a text of up to 200 characters are values. At most 200 values are read
-from one message and a message over 1 MB is not read.
+`name.0`, `name.1`. A number, true or false and a text of up to 200
+characters are values. At most 200 different values are read from one
+message and a message over 1 MB is not read.
+
+### A list of records (0.32.1)
+
+A system that publishes many points, or one point's readings over time,
+usually sends a list, one record a reading. A `json` layout reads it
+wherever it finds one: where `values_at` points, as the whole message, or
+under a name beside other values. Nothing is set for it.
+
+| A record | Is read as |
+|---|---|
+| `{"id": "sat", "value": 12.5}` | The value `sat`. The name is the first of `id`, `name`, `point`, `tag`, `key` the record has; the reading is the first of `value`, `val`, `v` |
+| `{"ts": "...", "value": 12.5}` in a list named `sat` | The value `sat`: a record that names nothing is a reading of the list it is in. In a message that is nothing but such a list, the value is named `value` and the topic is its device |
+| `{"name": "ahu1", "sat": 12.5, "fan": {"speed": 40}}` | A thing with values of its own: `ahu1.sat`, `ahu1.fan.speed`. With no name, its place in the list (`0.sat`), for the first sixteen |
+
+A list found under a name puts that name first (`sensors.sat`); point
+`values_at` at the list (`sensors`) and the values are named as the
+records name them.
+
+**A record's own time.** The first of `time`, `ts`, `timestamp`, `t` in a
+record that Plenum can read as a time is when that reading was measured.
+It comes before the message's time (`time_at`), which comes before the
+arrival. So one message may carry many readings of one value, each with
+its time: what a source sends to catch up after it was cut off, or to
+hand over an interval's readings at once. Up to 5,000 records are read
+from one message. A `unit` or anything else in a record that has a
+`value` is not read.
+
+The names are fixed. A source that calls them something else is not read
+yet; that waits for one to be met.
 
 ### How it maps to the tree
 

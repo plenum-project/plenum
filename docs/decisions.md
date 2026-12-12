@@ -4186,3 +4186,18 @@ got there.
     one login. To be looked at again if many sites ask.
   - **Encryption is not an assistant's to set**: it names files on the
     host, and an assistant names files only in the uploads folder.
+- **2026-12-11, 0.32.1: a JSON layout reads a list of records, by fixed
+  names.** Systems that publish a building's points over MQTT send three
+  shapes: one value a topic, an object of names and values, and a list of
+  records. The third was skipped.
+  - **No new kind of layout and nothing to set.** A list of records is
+    read wherever a JSON layout meets one. A person who has to say what
+    shape a message is before seeing one gets it wrong.
+  - **The names are a short fixed list** (`id`, `name`, `point`, `tag`,
+    `key`; `value`, `val`, `v`; `time`, `ts`, `timestamp`, `t`). Fields
+    to name them otherwise wait until a real source needs them.
+  - **A record's own time comes first.** That is what lets one message
+    carry many readings of a value, which is how a source that was cut
+    off catches up. No second path for past data is made for it.
+  - **A unit in a record is still not read.** As for every MQTT value,
+    the unit is set on the point.

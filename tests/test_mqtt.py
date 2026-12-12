@@ -85,14 +85,129 @@ def test_one_value_per_topic():
     assert (r.value, r.kind) == (True, "bool")
 
 
+def _read(layout, topic, doc):
+    return mqtt.read_message(layout, topic, json.dumps(doc).encode())
+
+
+def test_a_list_of_records_with_a_name_and_a_value_is_read():
+    # what a building system publishes for the points it was told to: a list,
+    # one record a point. A unit in a record is not a value.
+    layout, _ = mqtt.check_layout({"kind": "json", "device_part": 2, "values_at": "sensors"})
+    doc = {
+        "sensors": [
+            {"id": "sat", "value": 12.5, "unit": "degC"},
+            {"id": "fan-on", "value": True},
+            {"id": "mode", "value": "cooling"},
+            {"id": "broken", "value": None},
+            "not a record",
+        ]
+    }
+    got = {r.name: (r.value, r.kind, r.device) for r in _read(layout, "plant/ahu3/state", doc)}
+    assert got == {
+        "sat": (12.5, "number", "ahu3"),
+        "fan-on": (True, "bool", "ahu3"),
+        "mode": ("cooling", "string", "ahu3"),
+    }
+    # read from the top level, the list's own name comes first
+    top, _ = mqtt.check_layout("json")
+    assert [r.name for r in _read(top, "plant/ahu3", doc)] == [
+        "sensors.sat",
+        "sensors.fan-on",
+        "sensors.mode",
+    ]
+    # the other names a record may go by
+    doc = [{"name": "a", "val": 1}, {"point": "b", "v": 2}, {"tag": 7, "value": 3}]
+    assert {r.name: r.value for r in _read(top, "plant/ahu3", doc)} == {"a": 1, "b": 2, "7": 3}
+
+
+def test_a_record_carries_the_time_it_was_measured():
+    top, _ = mqtt.check_layout({"kind": "json", "time_at": "sent"})
+    # one point's readings over time: the list names the value
+    doc = {
+        "sent": "2026-12-11T10:31:00Z",
+        "sat": [
+            {"ts": "2026-12-11T10:00:00Z", "value": 12.5},
+            {"ts": "2026-12-11T10:15:00Z", "value": 12.75},
+            {"ts": "no time at all", "value": 13.0},
+        ],
+    }
+    assert [(r.name, r.value, r.ts) for r in _read(top, "plant/ahu3", doc)] == [
+        ("sat", 12.5, "2026-12-11T10:00:00Z"),
+        ("sat", 12.75, "2026-12-11T10:15:00Z"),
+        ("sat", 13.0, "2026-12-11T10:31:00Z"),  # the message's time stands in
+    ]
+    # the message itself a list, with a number for the time
+    doc = [{"id": "sat", "t": 1797022561, "v": 1}, {"id": "sat", "t": 1797023461, "v": 2}]
+    assert [(r.name, r.ts) for r in _read(top, "plant/ahu3", doc)] == [
+        ("sat", 1797022561),
+        ("sat", 1797023461),
+    ]
+    # nothing names it: it is the topic's value
+    doc = [{"time": "2026-12-11T10:00:00Z", "value": 4}]
+    (r,) = _read(top, "plant/ahu3/sat", doc)
+    assert (r.device, r.name, r.value) == ("plant/ahu3/sat", "value", 4)
+
+
+def test_a_record_with_no_value_of_its_own_is_a_thing_with_values():
+    top, _ = mqtt.check_layout("json")
+    doc = {
+        "equip": [
+            {"name": "ahu1", "time": "2026-12-11T10:00:00Z", "sat": 12.5, "fan": {"speed": 40}},
+            {"name": "ahu2", "sat": 13.0},
+            {"sat": 14.0},
+        ]
+    }
+    assert [(r.name, r.value, r.ts) for r in _read(top, "plant", doc)] == [
+        ("equip.ahu1.sat", 12.5, "2026-12-11T10:00:00Z"),
+        ("equip.ahu1.fan.speed", 40, "2026-12-11T10:00:00Z"),
+        ("equip.ahu2.sat", 13.0, None),
+        ("equip.2.sat", 14.0, None),  # named by its place, as a list of plain values is
+    ]
+    # past the sixteenth, a place names nothing
+    doc = {"rows": [{"x": i} for i in range(20)]}
+    assert len(_read(top, "plant", doc)) == 16
+
+
+def test_a_long_list_is_read_up_to_its_limits():
+    top, _ = mqtt.check_layout("json")
+    # many readings of one value are all read
+    doc = [{"id": "sat", "t": 1797022561 + i, "v": i} for i in range(mqtt.MAX_RECORDS + 10)]
+    assert len(_read(top, "plant/ahu3", doc)) == mqtt.MAX_RECORDS
+    # many different values: as many as one message may hold
+    doc = [{"id": f"p{i}", "value": i} for i in range(mqtt.MAX_VALUES + 10)]
+    assert len(_read(top, "plant/ahu3", doc)) == mqtt.MAX_VALUES
+
+
+def test_the_readings_in_one_message_are_each_a_sample():
+    top, _ = mqtt.check_layout("json")
+    c = mqtt.Collector(top)
+    c.bound.add(("", "plant/ahu3/sat"))
+    doc = [
+        {"id": "sat", "ts": "2026-12-11T10:00:00Z", "value": 12.5},
+        {"id": "sat", "ts": "2026-12-11T10:15:00Z", "value": 12.75},
+        {"id": "rat", "ts": "2026-12-11T10:15:00Z", "value": 21.0},
+    ]
+    c.on_message("plant/ahu3", json.dumps(doc).encode(), dt.datetime.now(dt.UTC))
+    got = c.drain()
+    assert [p["id"] for p in got["points"]] == ["plant/ahu3/sat", "plant/ahu3/rat"]
+    assert got["samples"] == [
+        {
+            "group": "",
+            "id": "plant/ahu3/sat",
+            "samples": [["2026-12-11T10:00:00Z", 12.5], ["2026-12-11T10:15:00Z", 12.75]],
+        }
+    ]
+    assert got["counts"] == {"messages": 1, "unreadable": 0, "unbound": 1}
+
+
 @pytest.mark.parametrize(
     ("topic", "payload", "why"),
     [
         (UP, b"\xff\xfe", "not text"),
-        (UP, b"21.5", "not a JSON object"),
+        (UP, b"21.5", "not a JSON object or a list of records"),
         (UP, b"{not json", "not JSON"),
         (UP, b'{"data": "AXVk"}', "no values at 'object'"),  # an uplink nothing decoded
-        (UP, b'{"object": {"raw": [{"a": 1}]}}', "no values in it"),
+        (UP, b'{"object": {"raw": [{"a": null}, 7]}}', "no values in it"),
         ("a/b", _up(), "its topic has no part 4"),
         (UP, b"x" * (mqtt.MAX_MESSAGE + 1), "larger than"),
     ],

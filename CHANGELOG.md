@@ -5,6 +5,32 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.32.1
+
+### An MQTT source reads a list of records
+
+Building systems that publish many points over MQTT usually send a list,
+one record a point: `[{"id": "sat", "value": 12.5}, ...]`. Until now
+Plenum skipped such a list. It now reads it.
+
+- **Nothing to set.** A source with a JSON layout reads a list of records
+  wherever one is in the message: as the whole message, where the layout
+  says the values are, or beside other values. A record's `id` or `name`
+  names the value and its `value` is the reading.
+- **Each record may carry its own time.** A `time` or `ts` in a record is
+  when that reading was measured. One message can hold many readings of
+  one value, so a source can send what it missed while it was cut off.
+- **A record with no `value`** is read as a thing with values of its own:
+  `{"name": "ahu1", "sat": 12.5}` gives `ahu1.sat`.
+- **A source you already have** may list values it did not before, if its
+  messages held such lists. They are listed and not bound, and change
+  nothing until you bind them.
+
+The names read are in `docs/data-integration.md` (A list of records).
+
+**Upgrading:** no migration. Install the wheel and restart `plenum-web`.
+The node packages are unchanged but for the version number.
+
 ## 0.32.0
 
 ### Plenum's own MQTT broker
