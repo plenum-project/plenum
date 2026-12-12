@@ -42,6 +42,7 @@ from plenum.mcp_server import http_app as mcp_http_app
 from plenum.mcp_server import recent_refusals as mcp_refusals
 from plenum.ops import activity as activity_ops
 from plenum.ops import alerts as alerts_ops
+from plenum.ops import broker as broker_ops
 from plenum.ops import credentials as credential_ops
 from plenum.ops import diagnostics as diagnostics_ops
 from plenum.ops import mqtt as mqtt_ops
@@ -202,6 +203,39 @@ class MqttSourceSetIn(BaseModel):
     client_id: str | None = None
     discover: bool | None = None
     enabled: bool | None = None
+    commit: bool = False
+
+
+class BrokerIn(BaseModel):
+    enabled: bool | None = None
+    port: int | None = None
+    local_port: int | None = None
+    cert_file: str | None = None
+    key_file: str | None = None
+    commit: bool = False
+
+
+class BrokerLoginIn(BaseModel):
+    name: str
+    topics: list[str] | None = None
+    note: str | None = None
+    commit: bool = False
+
+
+class BrokerLoginSetIn(BaseModel):
+    topics: list[str] | None = None
+    enabled: bool | None = None
+    note: str | None = None
+    new_password: bool = False
+    remove: bool = False
+    commit: bool = False
+
+
+class BrokerSourceIn(BaseModel):
+    code: str
+    label: str | None = None
+    topics: list[str] | None = None
+    layout: str | dict = "json"
     commit: bool = False
 
 
@@ -523,6 +557,7 @@ ADMIN_WRITE = (
     "/api/brick/upgrade",
     "/api/sync-sources",
     "/api/mqtt-sources",
+    "/api/mqtt-broker",
 )
 OPERATOR_ANY = ("/api/credentials/events",)
 
@@ -849,6 +884,13 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             from plenum import mqtt_listener
 
             stop_listening = mqtt_listener.start_in_background(database_url)
+        # Plenum's own broker (0.32.0): the same switch. It idles until a person
+        # switches the broker on, and one part of Plenum runs it (mqtt_broker.LOCK).
+        stop_broker = None
+        if os.environ.get("PLENUM_MQTT", "on").strip().lower() != "off":
+            from plenum import mqtt_broker
+
+            stop_broker = mqtt_broker.start_in_background(database_url)
         try:
             async with mcp_server.session_manager.run():
                 yield
@@ -856,6 +898,8 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             stop_collecting.set()
             if stop_listening is not None:
                 stop_listening.set()
+            if stop_broker is not None:
+                await run_in_threadpool(stop_broker)  # waits until the broker has ended
 
     app = FastAPI(
         title="Plenum GDF",
@@ -2423,6 +2467,73 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 body.client_id,
                 body.discover,
                 body.enabled,
+                by=_who(request),
+                commit=body.commit,
+            ).to_dict()
+        )
+
+    # Plenum's own broker (0.32.0). Anyone signed in sees it and who is
+    # connected; an admin switches it on and gives out logins (ADMIN_WRITE),
+    # since a login lets a device outside Plenum send it data. A login's
+    # password is in the answer that made it, once, and nowhere after.
+
+    @app.get("/api/mqtt-broker")
+    def mqtt_broker_get():
+        return run(lambda c: broker_ops.broker(c).to_dict())
+
+    @app.post("/api/mqtt-broker")
+    def mqtt_broker_set(body: BrokerIn, request: Request):
+        return run(
+            lambda c: broker_ops.set_broker(
+                c,
+                body.enabled,
+                body.port,
+                body.local_port,
+                body.cert_file,
+                body.key_file,
+                by=_who(request),
+                commit=body.commit,
+            ).to_dict()
+        )
+
+    @app.post("/api/mqtt-broker/logins")
+    def mqtt_broker_login_add(body: BrokerLoginIn, request: Request):
+        return run(
+            lambda c: broker_ops.add_broker_login(
+                c, body.name, body.topics, body.note, by=_who(request), commit=body.commit
+            ).to_dict()
+        )
+
+    @app.post("/api/mqtt-broker/logins/{name}")
+    def mqtt_broker_login_set(name: str, body: BrokerLoginSetIn, request: Request):
+        if body.remove:
+            return run(
+                lambda c: broker_ops.remove_broker_login(
+                    c, name, by=_who(request), commit=body.commit
+                ).to_dict()
+            )
+        return run(
+            lambda c: broker_ops.set_broker_login(
+                c,
+                name,
+                body.topics,
+                body.enabled,
+                body.note,
+                body.new_password,
+                by=_who(request),
+                commit=body.commit,
+            ).to_dict()
+        )
+
+    @app.post("/api/mqtt-broker/source")
+    def mqtt_broker_source(body: BrokerSourceIn, request: Request):
+        return run(
+            lambda c: broker_ops.add_broker_source(
+                c,
+                body.code,
+                body.label,
+                body.topics,
+                body.layout,
                 by=_who(request),
                 commit=body.commit,
             ).to_dict()

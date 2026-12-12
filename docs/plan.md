@@ -437,8 +437,9 @@ system calls out, nothing connects into it, and the same source serves
 every product that can publish. This replaces the placeholder kind for a
 station-side JSON module that 0.30.9 removed; nothing was ever built on
 it. Plenum as a subscriber to a site's broker is built (0.31.0,
-`data-integration.md`, MQTT sources). Planned, not built: a broker Plenum
-installs and manages where a site has none.
+`data-integration.md`, MQTT sources), and so is a broker of Plenum's own
+for a site that has none (0.32.0: a standard Mosquitto that Plenum runs;
+`data-integration.md`, Plenum's broker).
 
 **Done when:** the soak runs 30 days on one building with no controller
 degradation and no unplanned restart; values and status match the existing

@@ -840,6 +840,115 @@ def cmd_sampling(args: argparse.Namespace) -> int:
         return 0 if r.ok else 1
 
 
+def cmd_broker(args: argparse.Namespace) -> int:
+    """Plenum's own MQTT broker (docs/data-integration.md, Plenum's broker)."""
+    from plenum.ops import broker
+
+    if args.action == "run":
+        import logging
+
+        from plenum import mqtt_broker
+
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+        return mqtt_broker.run(args.database_url, every=args.every)
+    layout = getattr(args, "layout", None)
+    if layout and layout.lstrip().startswith("{"):
+        try:
+            layout = json.loads(layout)
+        except ValueError:
+            print("--layout is a preset's name or a JSON object", file=sys.stderr)
+            return 1
+    with connect(args.database_url) as conn:
+        if args.action == "show":
+            r = broker.broker(conn)
+            where = f"port {r.port}" + (", encrypted (TLS)" if r.tls else ", not encrypted")
+            lines = [
+                f"Plenum's broker: {r.status}"
+                + (f" ({r.error})" if r.error else "")
+                + (f", Mosquitto {r.version}" if r.version and r.status == "running" else ""),
+                f"  devices connect to this host on {where}; Plenum reads it on "
+                f"{broker.LOCAL_HOST}:{r.local_port}",
+                f"  listened to by the MQTT source {r.source}"
+                if r.source
+                else "  no MQTT source listens to it yet: plenum broker listen CODE",
+            ]
+            for x in r.logins:
+                state = (
+                    "off"
+                    if not x.enabled
+                    else f"connected from {x.address}"
+                    if x.connected
+                    else f"last seen {x.last_seen:%Y-%m-%d %H:%M} UTC"
+                    if x.last_seen
+                    else "not seen yet"
+                )
+                lines.append(f"  {x.name}: {state}; may publish to {', '.join(x.topics)}")
+            _emit(args, r, "\n".join(lines))
+            return 0
+        if args.action == "listen":
+            r = broker.add_broker_source(
+                conn,
+                args.code,
+                args.label,
+                args.topic or None,
+                layout or "json",
+                by=_cli_actor(),
+                commit=args.commit,
+            )
+            text = (
+                f"{'added' if r.committed else 'would add'} MQTT source {r.code}, which "
+                "listens to Plenum's broker" + ("" if r.committed else "\n(dry run; --commit)")
+            )
+            _emit(args, r, text, r.problems)
+            return 0 if r.ok else 1
+        made = None
+        if args.action in ("on", "off", "set"):
+            r = broker.set_broker(
+                conn,
+                {"on": True, "off": False}.get(args.action),
+                getattr(args, "port", None),
+                getattr(args, "local_port", None),
+                getattr(args, "cert_file", None),
+                getattr(args, "key_file", None),
+                by=_cli_actor(),
+                commit=args.commit,
+            )
+            what = {"on": "switched on", "off": "switched off", "set": "changed"}[args.action]
+            text = f"Plenum's broker {what}" if r.committed else f"would be {what}"
+        elif args.action == "add-login":
+            r = made = broker.add_broker_login(
+                conn, args.name, args.topic or None, args.note, by=_cli_actor(), commit=args.commit
+            )
+            text = (
+                f"{'added' if r.committed else 'would add'} broker login {r.name}; "
+                f"it may publish to {', '.join(r.topics)}"
+            )
+        elif args.action == "set-login":
+            r = made = broker.set_broker_login(
+                conn,
+                args.name,
+                args.topic or None,
+                {"on": True, "off": False}.get(args.enabled),
+                args.note,
+                args.new_password,
+                by=_cli_actor(),
+                commit=args.commit,
+            )
+            text = f"{'changed' if r.committed else 'would change'} broker login {r.name}"
+        else:
+            r = broker.remove_broker_login(conn, args.name, by=_cli_actor(), commit=args.commit)
+            text = f"{'removed' if r.committed else 'would remove'} broker login {r.name}"
+        if made is not None and made.password and not args.json:
+            text += (
+                f"\npassword: {made.password}\n"
+                "It is shown this once and is not kept: enter it in the device now."
+            )
+        if not r.committed and r.ok:
+            text += "\n(dry run; --commit to do it)"
+        _emit(args, r, text, r.problems)
+        return 0 if r.ok else 1
+
+
 def cmd_mqtt(args: argparse.Namespace) -> int:
     """MQTT sources: brokers Plenum listens to (docs/data-integration.md,
     MQTT sources)."""
@@ -2977,6 +3086,56 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--enabled", choices=("on", "off"), help="off: disconnect from its broker")
     _mqtt_fields(x, False)
     s.set_defaults(func=cmd_mqtt)
+
+    s = sub.add_parser(
+        "broker",
+        help="Plenum's own MQTT broker: switch it on, give devices logins, see who is connected",
+    )
+    yb = s.add_subparsers(dest="action", required=True)
+    yb.add_parser("show", help="the broker, whether it is running, its logins and who is connected")
+    for name, about in (
+        ("on", "switch the broker on: Plenum starts it within seconds"),
+        ("off", "switch the broker off: Plenum stops it"),
+        ("set", "change where devices connect; only what is given changes"),
+    ):
+        x = yb.add_parser(name, help=about)
+        x.add_argument("--port", type=int, help="the port devices connect to (default 1883)")
+        x.add_argument("--local-port", type=int, help="the loopback port Plenum reads it on (1884)")
+        x.add_argument(
+            "--cert-file", help="a certificate file on this host: devices connect encrypted"
+        )
+        x.add_argument("--key-file", help="the certificate's key file")
+        x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+    x = yb.add_parser("add-login", help="a login for a device; its password is shown once")
+    x.add_argument("name", help="lowercase letters, digits, _ . -")
+    x.add_argument(
+        "--topic",
+        action="append",
+        help="a topic it may publish to; may repeat (default devices/NAME/#)",
+    )
+    x.add_argument("--note", help="what it is, for people")
+    x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+    x = yb.add_parser("set-login", help="change a login; only what is given changes")
+    x.add_argument("name")
+    x.add_argument("--topic", action="append", help="a topic it may publish to; may repeat")
+    x.add_argument("--enabled", choices=("on", "off"), help="off: the broker turns it away")
+    x.add_argument("--note", help="what it is, for people")
+    x.add_argument("--new-password", action="store_true", help="make a new password, shown once")
+    x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+    x = yb.add_parser("remove-login", help="take a login away")
+    x.add_argument("name")
+    x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+    x = yb.add_parser("listen", help="add an MQTT source that listens to Plenum's broker")
+    x.add_argument("code", help="a short name: lowercase letters, digits and dashes")
+    x.add_argument("--label", help="what people call it")
+    x.add_argument("--topic", action="append", help="a topic to listen to; may repeat (default #)")
+    x.add_argument(
+        "--layout", help="how messages are read: a preset or a JSON object (default json)"
+    )
+    x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+    x = yb.add_parser("run", help="run the broker from this process instead of the web app")
+    x.add_argument("--every", type=float, default=5.0, help="seconds between looks (default 5)")
+    s.set_defaults(func=cmd_broker)
 
     s = sub.add_parser(
         "sampling",

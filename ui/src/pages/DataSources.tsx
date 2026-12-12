@@ -21,6 +21,7 @@ import {
 import { Empty, Loading } from "../States";
 import { HealthMark } from "./DataQuality";
 import { SyncSourcesTool } from "../SyncSources";
+import { MqttBrokerTool } from "../MqttBroker";
 import { MqttSourcesTool } from "../MqttSources";
 
 // Data sources (decisions 2026-11-07): the source kinds across the top, that
@@ -55,7 +56,7 @@ const KINDS: { kind: Kind; label: string; address: string; hint: string; ready: 
   { kind: "mqtt", label: "MQTT", address: "", hint: "", ready: true },
 ];
 
-type Tool = "devices" | "add" | "tuning" | "discovery" | "credentials" | "templates";
+type Tool = "devices" | "add" | "tuning" | "discovery" | "credentials" | "templates" | "broker";
 
 function ago(ts: string | null): string {
   if (!ts) return "never";
@@ -893,6 +894,7 @@ export default function DataSources() {
     setPointsId(null);
     if (!usesCredentials(kind)) setTool((t) => (t === "credentials" ? "devices" : t));
     if (kind !== "modbus") setTool((t) => (t === "templates" ? "devices" : t));
+    if (kind !== "mqtt") setTool((t) => (t === "broker" ? "devices" : t));
     if (kind === "sync" || kind === "mqtt") setTool("add");
   }, [kind]);
 
@@ -1026,6 +1028,8 @@ export default function DataSources() {
               ...(pushed ? [] : [["discovery", "Discovery"]]),
               ...(usesCredentials(kind) ? [["credentials", "Credentials"]] : []),
               ...(kind === "modbus" ? [["templates", "Templates"]] : []),
+              // Plenum's own broker (0.32.0), for a site that has none
+              ...(kind === "mqtt" ? [["broker", "Broker"]] : []),
             ] as [Tool, string][]
           ).map(([t, label]) => (
             <button key={t} className={"ds-tool" + (tool === t ? " active" : "")} onClick={() => setTool(t)} disabled={t === "discovery"} title={t === "discovery" ? "later: Who-Is on a network" : ""}>
@@ -1047,6 +1051,7 @@ export default function DataSources() {
           ) : null}
           {tool === "add" && kind === "sync" ? <SyncSourcesTool onDone={load} /> : null}
           {tool === "add" && kind === "mqtt" ? <MqttSourcesTool onDone={load} /> : null}
+          {tool === "broker" && kind === "mqtt" ? <MqttBrokerTool onDone={load} /> : null}
           {tool === "add" && !pushed ? <AddTool kind={kind} nodes={nodes} profiles={kindProfiles} onDone={load} /> : null}
           {tool === "devices" ? (
             <div className="panel ds-list" ref={listRef}>

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "plenum-node-distech"
-version = "0.31.1"
+version = "0.32.0"
 description = "Eclipse VOLTTRON platform-driver interface for Distech ECLYPSE controllers over the REST API (v1 and v2)"
 readme = "README.md"
 license = { text = "Apache-2.0" }
