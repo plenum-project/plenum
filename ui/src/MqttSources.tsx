@@ -6,7 +6,7 @@ import { BoundPoints } from "./SyncSources";
 
 // MQTT sources (0.31.0; docs/data-integration.md, MQTT sources). A broker
 // Plenum listens to: devices publish to it when they choose, and Plenum's
-// listener (the plenum-mqtt service) subscribes, reads each message by the
+// listener (a part of Plenum itself since 0.31.1) subscribes, reads each message by the
 // source's layout and lists the values it sees. Plenum never publishes.
 // Here an admin says where the broker is and how its messages are read;
 // everyone sees whether the listener is connected and what it has heard.
@@ -25,7 +25,7 @@ function ago(ts: string | null): string {
 const PILL: Record<MqttSource["status"], [string, string, string]> = {
   connected: ["ok", "connected", "the listener is connected to the broker and subscribed to the topics"],
   "not connected": ["blocking", "not connected", "the listener cannot connect to the broker; it keeps trying"],
-  "no listener": ["blocking", "no listener", "the listener service (plenum-mqtt) is not running on the Plenum host, or has not reported for two minutes"],
+  "no listener": ["blocking", "no listener", "Plenum has not listened for two minutes. It starts listening by itself when it starts: restart Plenum on its host"],
   off: ["status", "off", "switched off: Plenum is not connected to its broker"],
 };
 
@@ -452,7 +452,7 @@ export function MqttSourcesTool({ onDone }: { onDone: () => void }) {
           </div>
         ) : null}
         <p className="muted small" style={{ marginTop: 10 }}>
-          The listener is a service on the Plenum host (plenum-mqtt). It lists each device and value the first time it hears
+          Plenum listens by itself, with nothing to install or start. It lists each device and value the first time it hears
           it. On Data integration the source opens as a tree of its groups, devices and values: bind the values you want
           there. Only a bound value keeps its samples, stamped with the message's own time where it carries one.
         </p>

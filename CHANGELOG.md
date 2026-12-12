@@ -5,6 +5,40 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.31.1
+
+### Plenum listens to its MQTT sources by itself
+
+0.31.0 asked for two things on the Plenum host before an MQTT source
+worked: an extra to install and a service to create. Both are gone.
+
+- **The web app runs the listener.** It starts with Plenum. Add a source
+  on Data sources and it is connected to within seconds.
+- **The MQTT library is part of the install.** The `mqtt` extra is kept as
+  a name so an install line written for 0.31.0 still works.
+- **One listener at a time.** `plenum mqtt run` still exists, for a site
+  that wants listening to go on while the web app restarts. Whichever
+  started first listens; the other waits and takes over if it stops. A
+  `plenum-mqtt` service made for 0.31.0 can stay or be removed.
+  `PLENUM_MQTT=off` keeps the web app from listening.
+- **A clearer reason when a broker hangs up.** A broker's host that turns
+  Plenum's address away (an access list, a firewall) closed the connection
+  with no answer, and the source said *disconnected: Unspecified error*.
+  It now says the broker closed the connection before answering, and what
+  usually causes it.
+
+### Point data for a building with only meters
+
+- **Start streaming waits for the areas a building's points are on**:
+  Mechanical for points on equipment, Utilities for points on meters. It
+  asked for Mechanical always, so a building with meters and no equipment
+  could not be started: there was nothing to publish there.
+- **Trends says why a point shows nothing**, on the page: most often that
+  its building's point data has not been started on Publish. It was a
+  hover on the point's name.
+
+No migration. Restart Plenum after installing.
+
 ## 0.31.0
 
 ### MQTT sources: Plenum listens to a broker

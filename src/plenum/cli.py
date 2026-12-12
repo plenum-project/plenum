@@ -47,7 +47,6 @@ _EXTRA_FOR_MODULE = {
     "requests": "distech",
     "modbus_tk": "modbus",
     "openpyxl": "xlsx",
-    "paho": "mqtt",
 }
 
 
@@ -945,8 +944,7 @@ def cmd_mqtt(args: argparse.Namespace) -> int:
                 f"{'added' if r.committed else 'would add'} MQTT source {r.code} ({r.label}), "
                 f"connecting as {r.client_id}"
                 + (
-                    "\nthe listener (plenum mqtt run) takes it up within seconds; "
-                    f"try it with: plenum mqtt check {r.code}"
+                    f"\nPlenum takes it up within seconds; try it with: plenum mqtt check {r.code}"
                     if r.committed
                     else "\n(dry run; --commit to add it)"
                 )

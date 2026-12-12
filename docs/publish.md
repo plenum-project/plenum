@@ -497,7 +497,10 @@ an existing historian.
   person signing off a change, as for a model area.
 - **Turning it on** publishes the building's points to `point` and starts
   copying their samples to `point_data` every few minutes. It needs the
-  building's mechanical area published: a point's owner must be there. A
+  areas the building's points are on published, since a point's owner must
+  be in the store: mechanical for equipment, loops and systems, utilities
+  for meters, spatial for rooms. No other area is asked for (0.31.1): a
+  building with meters and no equipment has no mechanical area to publish. A
   building's points are the points bound to a device whose owner (an
   equipment or meter, a room, a loop or system) is in the building. A point
   whose owner is in no building is in no publish, and is named on the page.

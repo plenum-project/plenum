@@ -47,6 +47,27 @@ class Model:
     setups: dict[str, dict[str, str]] = field(default_factory=dict)  # building -> point -> hash
     unplaced: list[str] = field(default_factory=list)  # points whose owner is in no building
     virtual: set[str] = field(default_factory=set)  # the virtual points (0.21.0, ops.virtual)
+    # by building: the areas its points' owners are published in (0.31.1). Point
+    # data waits for those, and for no other: a building with meters and no
+    # equipment has no mechanical area to publish
+    needs: dict[str, set[str]] = field(default_factory=dict)
+
+    def waits_for(self, building: str, published: set[str]) -> str | None:
+        """The first area this building's point data still waits for."""
+        for area in ("spatial", "mechanical", "utilities"):
+            if area in self.needs.get(building, ()) and area not in published:
+                return area
+        return None
+
+
+# where a point's owner is published
+OWNER_AREA = {
+    "equipment": "mechanical",
+    "loop": "mechanical",
+    "system": "mechanical",
+    "meter": "utilities",
+    "room": "spatial",
+}
 
 
 def setup_hash(
@@ -174,6 +195,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
             model.unplaced.append(name)
             continue
         model.counts[building] = model.counts.get(building, 0) + 1
+        model.needs.setdefault(building, set()).add(OWNER_AREA[owner_kind])
         if formula is not None:
             # a virtual point: what its numbers mean is its formula (ops.virtual)
             from plenum.ops import virtual

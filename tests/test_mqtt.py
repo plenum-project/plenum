@@ -564,3 +564,140 @@ def test_check_tries_a_source_and_writes_nothing(source, broker):
     cfg.password = cfg.password[::-1]  # not the broker's
     bad = listener.check(cfg, seconds=2.5)
     assert not bad["connected"] and "refused" in bad["error"]
+
+
+# --- 0.31.1: Plenum listens by itself, and one listener at a time --------------------------
+
+
+def _listening(db):
+    """Does anyone hold the listener's lock?"""
+    from plenum import mqtt_listener as listener
+
+    with db.cursor() as cur:
+        cur.execute(
+            "select count(*) from pg_locks where locktype = 'advisory' and granted"
+            " and classid = 0 and objid = %s",
+            (listener.LOCK,),
+        )
+        n = cur.fetchone()[0]
+    db.rollback()
+    return n
+
+
+def test_only_one_listener_listens_and_another_takes_over(source, broker, monkeypatch):
+    import threading
+
+    from plenum import mqtt_listener as listener
+    from plenum.db import connect
+    from tests.conftest import TEST_URL
+
+    db = source["db"]
+    monkeypatch.setattr(listener, "WAIT", 0.2)
+    assert mqtt.set_mqtt_source(db, "lora", host="127.0.0.1", port=broker, commit=True).ok
+    first = connect(TEST_URL)  # stands for a listener that is already there
+    assert listener._take(first)
+    stop = threading.Event()
+    second = threading.Thread(target=listener.run, args=(TEST_URL, 0.1, stop), daemon=True)
+    second.start()
+    try:
+        time.sleep(1.0)
+        assert _one(db).status == "no listener"  # it waits: it has not said a word
+        first.close()  # the first is gone, and its lock with it
+        _until(lambda: _one(db).status == "connected", lambda: None)
+        assert _listening(db) == 1
+    finally:
+        stop.set()
+        second.join(timeout=10)
+        if not first.closed:
+            first.close()
+    assert not second.is_alive()
+    s = _one(db)
+    assert (s.status, s.last_error) == ("not connected", "stopped")
+    assert _listening(db) == 0
+
+
+def test_a_link_let_go_of_is_connected_again_with_what_it_held(source, broker):
+    from plenum import mqtt_listener as listener
+
+    db = source["db"]
+    assert mqtt.set_mqtt_source(db, "lora", host="127.0.0.1", port=broker, commit=True).ok
+    links: dict = {}
+
+    def step():
+        listener._step(db, links)
+
+    try:
+        _until(lambda: _one(db).status == "connected", step)
+        (link,) = links.values()
+        link.collector.on_message(UP, _up(), dt.datetime.now(dt.UTC))  # heard, not yet written
+        link.stop()  # as when Postgres went away
+        assert link.stopped and link.client is None
+        _until(lambda: _one(db).status == "connected", step)
+        assert links and next(iter(links.values())) is link and not link.stopped
+        assert _one(db).points == 4  # what it held was written
+    finally:
+        for link in links.values():
+            link.stop()
+
+
+def test_a_broker_that_hangs_up_before_answering_is_said_as_that(source):
+    import threading
+
+    from plenum import mqtt_listener as listener
+
+    db = source["db"]
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    server.settimeout(0.2)
+    done = threading.Event()
+
+    def hang_up():  # what an access list in front of a broker does
+        while not done.is_set():
+            try:
+                conn, _ = server.accept()
+                conn.close()
+            except OSError:
+                pass
+
+    threading.Thread(target=hang_up, daemon=True).start()
+    port = server.getsockname()[1]
+    assert mqtt.set_mqtt_source(db, "lora", host="127.0.0.1", port=port, commit=True).ok
+    links: dict = {}
+    try:
+        s = _until(
+            lambda: (_one(db).last_error or "").startswith("the broker closed") and _one(db),
+            lambda: listener._step(db, links),
+        )
+        assert s.status == "not connected"
+        assert "before answering" in s.last_error and "access list" in s.last_error
+        assert "Unspecified" not in s.last_error
+    finally:
+        done.set()
+        for link in links.values():
+            link.stop()
+        server.close()
+
+
+def test_the_web_app_starts_the_listener_and_stops_it(source, monkeypatch):
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    from plenum.web import build_app
+    from tests.conftest import TEST_URL
+
+    def named():
+        return [t for t in threading.enumerate() if t.name == "plenum-mqtt"]
+
+    db = source["db"]
+    monkeypatch.setenv("PLENUM_DIAGNOSTICS", "off")
+    with TestClient(build_app(TEST_URL)):
+        assert named() == []  # switched off (tests/conftest.py)
+    monkeypatch.setenv("PLENUM_MQTT", "on")
+    with TestClient(build_app(TEST_URL)):
+        (thread,) = named()
+        # it listens: the source's broker is a name that is nowhere, and it says so
+        _until(lambda: _one(db).status == "not connected", lambda: None, tries=100)
+    thread.join(timeout=10)
+    assert not thread.is_alive()

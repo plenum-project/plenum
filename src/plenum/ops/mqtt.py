@@ -456,7 +456,8 @@ class MqttSource:
     samples: int = 0  # taken, in all
     refused: int = 0  # of bound points and still not taken (too old, a wrong clock)
     last_refusal: str | None = None
-    # off | no listener (the listener service is not running, or not reporting)
+    # off | no listener (nothing is listening: the web app is not running or
+    # was started with PLENUM_MQTT=off, and no `plenum mqtt run` is either)
     # | connected | not connected
     status: str = "no listener"
     since: dt.datetime | None = None  # connected, or not, since

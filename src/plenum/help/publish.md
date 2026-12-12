@@ -45,7 +45,7 @@ A meter that measures two buildings is published with both. If you change it, bo
 The four areas are the model: what you built. Point data is what the building's devices say, minute by minute. You do not publish it each time. You start it once, and it keeps flowing.
 
 - **off**: the building's points are sampled and kept in Plenum. Nothing of them is in the store.
-- **Start streaming…** publishes the building's points as they are now, and from then on sends their samples to the store every few minutes. The samples Plenum already holds are sent first; a building with weeks of them takes a while to catch up. Start it when the building's points are right. Its **Mechanical** area must be published first, because a point belongs to equipment.
+- **Start streaming…** publishes the building's points as they are now, and from then on sends their samples to the store every few minutes. The samples Plenum already holds are sent first; a building with weeks of them takes a while to catch up. Start it when the building's points are right. The areas its points are on must be published first: **Mechanical** for points on equipment, **Utilities** for points on meters. The row says which one it waits for.
 - **streaming**: samples are being sent. The line under it says how many points are sending and the time of the newest sample in the store.
 - **streaming · changed**: a point was bound, changed or removed after the last publish. What was published keeps streaming. The change waits for you: click **Publish…** in the column.
   - A point you bound since sends nothing until you publish. Then its samples are sent, the ones kept while it waited too.

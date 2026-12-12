@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "plenum"
-version = "0.31.0"
+version = "0.31.1"
 description = "Plenum GDF, the Grounded Data Foundation for Buildings: ingest, normalize and model building data sources."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -30,6 +30,9 @@ dependencies = [
   "argon2-cffi>=23.1",
   # the analytics store the model is published to (ClickHouse, over HTTP)
   "clickhouse-connect>=0.8",
+  # the MQTT listener connects to a broker with it. Part of Plenum since 0.31.1:
+  # the web app runs the listener, so adding a source needs nothing installed
+  "paho-mqtt>=2.0",
 ]
 
 [project.optional-dependencies]
@@ -41,9 +44,10 @@ distech = ["requests>=2.31"]
 modbus = ["modbus-tk>=1.1"]
 # the agent reads a maker's register list when it is a spreadsheet
 xlsx = ["openpyxl>=3.1"]
-# the MQTT listener (`plenum mqtt run`, `plenum mqtt check`) connects to a broker with it
-mqtt = ["paho-mqtt>=2.0"]
-dev = ["pytest>=8", "ruff>=0.6", "pip-audit>=2.7", "detect-secrets>=1.5", "brickschema>=0.8", "httpx>=0.27", "bacpypes3>=0.1", "modbus-tk>=1.1", "pymodbus>=3.13", "openpyxl>=3.1", "paho-mqtt>=2.0"]
+# 0.31.0 had the MQTT library here. It is part of Plenum now; the name is kept
+# so that an install line written for 0.31.0 still works
+mqtt = []
+dev = ["pytest>=8", "ruff>=0.6", "pip-audit>=2.7", "detect-secrets>=1.5", "brickschema>=0.8", "httpx>=0.27", "bacpypes3>=0.1", "modbus-tk>=1.1", "pymodbus>=3.13", "openpyxl>=3.1"]
 
 [project.scripts]
 plenum = "plenum.cli:main"

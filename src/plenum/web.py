@@ -840,11 +840,22 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 target=collect_forever, name="plenum-diagnostics", daemon=True
             )
             collector.start()
+        # The MQTT listener (0.31.1): Plenum listens to its MQTT sources by
+        # itself, with nothing to install or start. Where `plenum mqtt run` is
+        # also running, or the web app has several workers, one of them
+        # listens (mqtt_listener.LOCK). PLENUM_MQTT=off leaves it to the service.
+        stop_listening = None
+        if os.environ.get("PLENUM_MQTT", "on").strip().lower() != "off":
+            from plenum import mqtt_listener
+
+            stop_listening = mqtt_listener.start_in_background(database_url)
         try:
             async with mcp_server.session_manager.run():
                 yield
         finally:
             stop_collecting.set()
+            if stop_listening is not None:
+                stop_listening.set()
 
     app = FastAPI(
         title="Plenum GDF",
