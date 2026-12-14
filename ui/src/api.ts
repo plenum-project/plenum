@@ -2278,7 +2278,8 @@ export type SyncSourceWrite = {
 };
 // One level of a source's points (0.30.1): its sites, a site's equipment, or
 // an equipment's points. "" is the points on no equipment.
-export type SyncSite = { id: string; name: string; enabled: boolean; points: number; bound: number; equips: number };
+// path (0.34.2): the group's levels at the source, outermost first; [name] where it gave none
+export type SyncSite = { id: string; name: string; enabled: boolean; points: number; bound: number; equips: number; path?: string[] };
 export type SyncEquip = { name: string; points: number; bound: number };
 export type SyncTree = {
   source: string;
