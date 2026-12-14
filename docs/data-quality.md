@@ -342,6 +342,36 @@ As built in 0.20.5 (`ops/quality_fix.py`; table `quality_correction`):
   `undo_data_quality_correction`, `data_quality_corrections`), or
   `plenum quality preview | fill | undo | history`.
 
+**Many at once (0.34.1; `fill_suggested`).** An outage is thousands of
+findings that are one event, and nobody opens them one by one. An outage
+line, and a line of several points, has **Fill every point with Plenum's
+suggestion**:
+
+- **Each finding gets what Plenum suggests for it**, worked out exactly
+  as for one finding. The person chooses to fill them; Plenum does not
+  choose a way it would not have suggested.
+- **The count comes first**: how many points, by which ways, how many
+  samples, and what is left and why. Nothing is written until the second
+  press.
+- **Left for a person**: a critical point's finding (always), one Plenum
+  has no suggestion for, one still going on, one already decided, one
+  whose range another correction holds.
+- **One batch.** The corrections made together carry the same
+  `quality_correction.batch`. History lists them as one line, and one
+  undo takes them all back; each can still be undone alone.
+- **Written a few hundred points at a time.** Gaps add rows and replace
+  none, so the good samples either side are read in one question a set
+  and the estimated rows go in as one write a set; an undo takes a set
+  out with one delete. A correction that goes over measured rows (a
+  spike in the same line) is still made one at a time, because the
+  measured rows are kept first. Filling a point at a time would be
+  thousands of small writes to the store.
+- **How**: the page; `fill_data_quality_suggested` (by the findings'
+  `ids`, or by `building`, `since` and `until`, with `kind`) and
+  `undo_data_quality_correction` with `batch`;
+  `plenum quality fill-all BUILDING --since --until [--kind]` and
+  `plenum quality undo ID --batch`.
+
 No method names another product. An owner moving off an existing historian
 uses the history copy (`publish.md`, Moving off an existing historian),
 which is a migration, not a way to fill.
@@ -518,6 +548,14 @@ change (table `quality_auto`, one row). Each change is in Activity.
   clean with them and what it would leave, and why (critical, no class,
   not established, too long, daily limit, no suggestion). The count is of
   what is waiting now, not of a past period.
+- **The count speaks in outages and events first, points second**
+  (0.34.1), as the list does: "4 outages and 5 smaller events", then how
+  many problems on how many points. The first building's count read
+  "13,074 problems" and was four node outages of a few minutes each. An
+  outage is devices of one node that went quiet together; an event is one
+  line of the list. `would.words` is the sentence; `outages`, `events`,
+  `left_outages`, `left_events`, `left_points` and `left_in` are the
+  numbers.
 - What Plenum cleaned is listed under **Cleaned by Plenum**, in History
   as "Plenum, by rule", and in Activity. The correction keeps the limits
   it was cleaned under (`quality_correction.auto`).
@@ -582,6 +620,11 @@ behind it.
   cleans without asking), a fourth choice of what is listed (Cleaned by
   Plenum), a Critical mark on a line, and critical points first in the
   list. See Automatic cleaning.
+
+- **0.34.1** adds Fill every point with Plenum's suggestion to an outage
+  and to a line of several points (count first, then one button), a
+  notice with one undo for all of it, and one line in History for what
+  was filled together. See Ways to fill, Many at once.
 
 The words on the page are a person's (Needs repair, This reading is real,
 Leave blank, Cleaned). The operations, the tools and the shell keep

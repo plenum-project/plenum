@@ -538,11 +538,33 @@ def cmd_quality(args: argparse.Namespace) -> int:
                 )
             _emit(args, r, text, r.problems)
             return 0 if r.ok else 1
+        if a == "fill-all":
+            r = quality_fix_ops.fill_suggested(
+                conn,
+                ids=args.ids or None,
+                building=args.building,
+                since=args.since,
+                until=args.until,
+                kind=args.kind,
+                note=args.note,
+                by=_cli_actor(),
+                commit=args.commit,
+            )
+            text = ""
+            if r.ok or r.findings:
+                text = r.note + (
+                    f"\nto undo it all: plenum quality undo {r.batch} --batch --commit"
+                    if r.committed
+                    else "\n(dry run; --commit to do it)"
+                )
+            _emit(args, r, text, r.problems)
+            return 0 if r.ok else 1
         if a == "undo":
             r = quality_fix_ops.undo(
                 conn,
-                correction_id=None if args.finding else args.id,
+                correction_id=None if args.finding or args.batch else args.id,
                 finding_id=args.id if args.finding else None,
+                batch=args.id if args.batch else None,
                 by=_cli_actor(),
                 commit=args.commit,
             )
@@ -573,6 +595,20 @@ def cmd_quality(args: argparse.Namespace) -> int:
                     f", {c.first_ts:%Y-%m-%d %H:%M} to {c.last_ts:%Y-%m-%d %H:%M} UTC, "
                     f"by {c.made_by or 'someone'}{state}\n    {c.id}"
                 )
+            for b in h.batches:
+                state = (
+                    ""
+                    if b.live == b.findings
+                    else f"  [undone by {b.undone_by or 'someone'}]"
+                    if not b.live
+                    else f"  [{b.findings - b.live} of them undone]"
+                ) + ("  [some did not finish: undo it]" if b.unfinished else "")
+                lines.append(
+                    f"{b.made_at:%Y-%m-%d %H:%M}  {b.words}, "
+                    f"{b.first_ts:%Y-%m-%d %H:%M} to {b.last_ts:%Y-%m-%d %H:%M} UTC, "
+                    f"by {b.made_by or 'someone'}{state}\n    {b.id}  (undo with --batch)"
+                )
+            lines.sort(reverse=True)
             _emit(args, h, "\n".join(lines) or "no corrections yet", h.problems)
             return 0 if h.ok else 1
         if a == "decide":
@@ -729,11 +765,7 @@ def cmd_quality(args: argparse.Namespace) -> int:
                     f"cleaned by Plenum in the last 7 days: {r.cleaned_7d}"
                 )
                 if r.would is not None and r.cleaning:
-                    text += (
-                        f"\nthe next run would clean {r.would.findings} findings on "
-                        f"{r.would.points} points"
-                        + "".join(f"\n  left: {n} ({why})" for why, n in r.would.left.items())
-                    )
+                    text += "\n" + r.would.words
                 if r.note:
                     text += f"\n{r.note}"
                 if given and not r.committed:
@@ -3463,9 +3495,24 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--value", type=float, help="the manual method's value")
     x.add_argument("--note", help="why, for whoever reads it later")
     x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+    x = qs.add_parser(
+        "fill-all",
+        help="fill many findings at once, each by Plenum's suggestion: a whole outage; "
+        "critical points and findings with no suggestion are left",
+    )
+    x.add_argument("building", nargs="?", help="the building: name, code or id")
+    x.add_argument("--since", help="findings that began from here (UTC), such as 2026-03-01T08:50")
+    x.add_argument("--until", help="and up to here")
+    x.add_argument("--kind", choices=quality_ops.KINDS, help="one check only (an outage: missing)")
+    x.add_argument("--ids", nargs="+", help="or: the findings' ids (quality list --ids)")
+    x.add_argument("--note", help="why, for whoever reads it later")
+    x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
     x = qs.add_parser("undo", help="undo a fill or an exclusion: the measured samples go back")
-    x.add_argument("id", help="the correction's id (quality history), or a finding's")
+    x.add_argument("id", help="the correction's id (quality history), a finding's, or a batch's")
     x.add_argument("--finding", action="store_true", help="the id is a finding's")
+    x.add_argument(
+        "--batch", action="store_true", help="the id is a batch's: everything filled together"
+    )
     x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
     x = qs.add_parser("history", help="every fill and exclusion made in a building")
     x.add_argument("building", help="the building: name, code or id")

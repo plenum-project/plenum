@@ -1027,23 +1027,74 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=WRITE,
         description=(
+            "Fill many data quality findings at once, each by the way Plenum suggests for "
+            "it: every point of an outage, or of a line of several points. Use it when the "
+            "operator asks to fill a whole outage; for one finding, or when they want to "
+            "choose the way, use preview_data_quality_fill and fill_data_quality. Say which "
+            "findings by `ids` (an outage's `ids` from data_quality), or by `building` with "
+            "`since` and `until` (UTC) around when they began, which is easier for an outage "
+            "of thousands of points: give its `started_at` less and plus ten minutes, and "
+            "`kind` = `missing`. Only undecided findings that are over are filled. Left for "
+            "the operator, and counted under `left` with the reason: findings on a critical "
+            "point, ones Plenum has no suggestion for (a long gap in a sensor), ones still "
+            "going on. Always show the dry run first: how many points would be filled, by "
+            "which ways, and what is left. With commit=true the fills are written as "
+            "fill_data_quality writes them (estimated samples, what was measured kept), "
+            "they share one `batch`, History lists them as one line, and "
+            "undo_data_quality_correction with that `batch` takes them all back."
+        ),
+    )
+    @guard
+    def fill_data_quality_suggested(
+        ids: list[str] | None = None,
+        building: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        kind: str | None = None,
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return quality_fix_ops.fill_suggested(
+                conn,
+                ids=ids,
+                building=building,
+                since=since,
+                until=until,
+                kind=kind,
+                note=note,
+                by="agent",
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
             "Undo a fill or an exclusion, when the operator asks: the measured samples go "
             "back into `point_data`, samples a fill added to a gap are taken out, and the "
             "finding is undecided again. Give the `correction` id "
             "(data_quality_corrections, or a finding's `correction`), or `finding` to undo "
-            "what was done to one finding. The record of the correction stays, marked "
-            "undone. Dry run unless commit=true."
+            "what was done to one finding, or `batch` to undo everything that was filled "
+            "together (fill_data_quality_suggested's `batch`, an outage's or a finding's "
+            "`batch` in data_quality, or data_quality_corrections' `batches`). The record "
+            "of the correction stays, marked undone. Dry run unless commit=true."
         ),
     )
     @guard
     def undo_data_quality_correction(
         correction: str | None = None,
         finding: str | None = None,
+        batch: str | None = None,
         commit: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
             return quality_fix_ops.undo(
-                conn, correction_id=correction, finding_id=finding, by="agent", commit=commit
+                conn,
+                correction_id=correction,
+                finding_id=finding,
+                batch=batch,
+                by="agent",
+                commit=commit,
             ).to_dict()
 
     @server.tool(
@@ -1052,7 +1103,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "Every fill and exclusion made in a building's samples, the newest first: the "
             "point, the way it was filled, how many samples, the range (UTC), who and "
             "when, and whether it was undone. `state` is done, undone, or writing / failed "
-            "(it did not finish: undo it)."
+            "(it did not finish: undo it). Fills made together "
+            "(fill_data_quality_suggested: a whole outage) are under `batches`, one entry "
+            "for all of them, with how many are still in the store (`live`); undo one with "
+            "undo_data_quality_correction and its id as `batch`."
         ),
     )
     @guard
