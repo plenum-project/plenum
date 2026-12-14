@@ -72,21 +72,21 @@ Under the three steps are two more choices, for what should not be cleaned at al
 
 A line with several points, or an outage, is dealt with for all of its points at once: open it and **Needs repair**, **These readings are real** and **Leave blank** are under it. To fill one of its points your own way, click that point.
 
-## Filling a whole outage
+## Estimating a whole outage
 
-An outage is often thousands of points that each lost the same few minutes. Open the outage, or a line with several points, and press **Fill every point with Plenum's suggestion**.
+An outage is often thousands of points that each lost the same few minutes. Open the outage, or a line with several points, and press **Estimate the missing data**. The button says how many points it is for, and the sentence under it says what it does.
 
-1. Plenum first counts, and writes nothing: how many points it would fill and by which ways (a straight line for a sensor, the last value held for a setpoint, the total spread for a meter's counter), and how many samples that adds.
+"Estimate" means Plenum works out the readings that did not arrive, point by point, the same way it would suggest if you opened that point alone: a straight line between the readings either side for a sensor, the last value held for a setpoint, the total spread evenly for a meter's counter. What it writes is marked as estimated wherever it is read.
+
+1. Plenum first counts, and writes nothing: how many points would get estimated data and by which ways, and how many samples that is.
 2. It says what it would leave for you, and why: points that are critical, points it has no suggestion for (a long gap in a sensor), anything still going on, anything already dealt with.
 3. Press the button that says how many points, and it is done. **Cancel** leaves everything as it was.
 
-Each point is filled exactly as if you had opened it and committed Plenum's suggestion. What was left stays under Needs attention.
+A line of several points that is not missing data (spikes, values out of range) has **Clean them the way Plenum suggests** in its place, which works the same way.
 
-A notice above the list says what was filled, with **Undo the whole outage**: one press puts every point back as it was measured. The same undo is on the outage under **Cleaned**, and in **History**, where everything filled together is one line with **Undo all**. To undo one point alone, open it under Cleaned.
+What was left stays under Needs attention.
 
-Each choice is recorded with who made it and when.
-
-(When you ask the agent, or use the shell, the same four outcomes go by their older names: needs repair is `source`, "fix at the source"; this reading is real is `dismiss`, "not a problem"; leave blank is `exclude`; and a fill is `fill`.)
+A notice above the list says what was written, with **Undo the whole outage**: one press puts every point back as it was measured. The same undo is on the outage under **Cleaned**, and in **History**, where everything done together is one line with **Undo all**. To undo one point alone, open it under Cleaned.
 
 ## Undo and History
 

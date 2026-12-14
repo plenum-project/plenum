@@ -285,7 +285,8 @@ function Graph({
 // Several findings decided together (a line of many points, an outage):
 // there is no one graph to clean them on, so they get the two calls that
 // need none, leaving them blank, and (0.34.1) every point filled the way
-// Plenum suggests for it: counted first, then one button.
+// Plenum suggests for it: counted first, then one button. 0.34.2: the
+// button says what it does and a sentence under it says how.
 function DecideMany({
   ids,
   kind,
@@ -335,6 +336,7 @@ function DecideMany({
     }
     setBusy(false);
   }
+  const gaps = kind === "missing";
   const blank = kind !== "missing" && !going;
   const ways = seen
     ? Object.entries(seen.by_method)
@@ -356,13 +358,9 @@ function DecideMany({
           <div className="row">
             <span className="muted">All {ids.length.toLocaleString()} together:</span>
             {!going ? (
-              <button
-                className="small primary"
-                disabled={busy}
-                onClick={() => void fill(false)}
-                data-tip="each point is filled the way Plenum suggests for it. You see how many first; critical points and points Plenum has no suggestion for are left for you; one Undo takes it all back"
-              >
-                Fill every point with Plenum's suggestion
+              <button className="small primary" disabled={busy} onClick={() => void fill(false)}>
+                {gaps ? "Estimate the missing data" : "Clean them the way Plenum suggests"}
+                {` for all ${ids.length.toLocaleString()} points`}
               </button>
             ) : null}
             <button className="small" disabled={busy} onClick={() => void say("source")} data-tip="the sensor, the controller or the network is at fault. They stay listed while it goes on and close when the data comes back good. Nothing in the store changes">
@@ -377,6 +375,14 @@ function DecideMany({
               </button>
             ) : null}
           </div>
+          {!going && !seen ? (
+            <div className="muted q-explain">
+              {gaps
+                ? "Estimate the missing data: Plenum works out the readings that did not arrive, point by point. A straight line between the readings either side for a sensor, the last value held for a setpoint, the total spread evenly for a meter."
+                : "Clean them the way Plenum suggests: each point gets the fix Plenum would offer if you opened it alone."}{" "}
+              You see how many points first and nothing is written until you confirm. Critical points are left for you. One Undo reverses all of it.
+            </div>
+          ) : null}
           {busy && !seen ? <div className="muted q-foot">Working on {ids.length.toLocaleString()} points…</div> : null}
           {seen ? (
             <div className="q-fillall">
@@ -385,10 +391,10 @@ function DecideMany({
                   <b>
                     {seen.points.toLocaleString()} point{seen.points === 1 ? "" : "s"}
                   </b>{" "}
-                  would be filled ({ways}): {seen.samples.toLocaleString()} estimated sample{seen.samples === 1 ? "" : "s"} added. What was measured is kept.
+                  would get estimated data ({ways}): {seen.samples.toLocaleString()} estimated sample{seen.samples === 1 ? "" : "s"} written, each marked as estimated. What was measured is kept.
                 </div>
               ) : (
-                <div>Plenum would fill none of these.</div>
+                <div>Plenum would estimate none of these.</div>
               )}
               {Object.keys(seen.left).length ? (
                 <div className="muted">
@@ -403,7 +409,7 @@ function DecideMany({
               <div className="row">
                 {seen.findings ? (
                   <button className="small primary" disabled={busy} onClick={() => void fill(true)}>
-                    {busy ? "Filling…" : `Fill ${seen.points.toLocaleString()} point${seen.points === 1 ? "" : "s"}`}
+                    {busy ? "Writing…" : `${gaps ? "Estimate" : "Clean"} ${seen.points.toLocaleString()} point${seen.points === 1 ? "" : "s"}`}
                   </button>
                 ) : null}
                 <button className="small" disabled={busy} onClick={() => setSeen(null)}>
@@ -1796,7 +1802,7 @@ export default function DataQuality() {
             {filled ? (
               <div className="q-filled" role="status">
                 <span>
-                  Filled {filled.r.points.toLocaleString()} point{filled.r.points === 1 ? "" : "s"} of the {filled.what} with Plenum's suggestion
+                  Plenum wrote estimated data for {filled.r.points.toLocaleString()} point{filled.r.points === 1 ? "" : "s"} of the {filled.what}
                   {Object.keys(filled.r.left).length ? `; ${Object.values(filled.r.left).reduce((a, b) => a + b, 0).toLocaleString()} left for you` : ""}. It is in History.
                 </span>
                 <button
