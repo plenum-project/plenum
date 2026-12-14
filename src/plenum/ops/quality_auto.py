@@ -792,7 +792,7 @@ def run_building(
                 elif out.findings >= _PER_RUN:
                     out.more = True
                 else:
-                    seen = quality_fix.preview(conn, fid, store=store)
+                    seen = quality_fix.preview(conn, fid, store=store, basic=True)
                     if not seen.ok or not seen.suggested:
                         leave("Plenum has no suggestion for it")
                         continue

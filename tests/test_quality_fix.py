@@ -135,6 +135,9 @@ def test_bad_samples_are_replaced_and_what_was_measured_is_kept(gap):
         "hold": True,
         "line": True,
         "spread": False,
+        "typical": False,  # the store holds 30 hours, not weeks
+        "similar": False,  # no other point was named
+        "file": False,  # no file was given
     }
     good = p.before[1]
     r = quality_fix.fill(db, hot.id, "hold", by="sam", commit=True, store=store)
@@ -546,3 +549,192 @@ def test_the_page_the_tools_and_the_shell_fill_an_outage_the_same(together, caps
     assert cli.main(["quality", "undo", batch, "--batch", "--commit"]) == 0
     assert "2 corrections undone (12 samples)" in capsys.readouterr().out
     assert _rows(w, w["zat"], "quality IS NOT NULL") == []
+
+
+# --- 0.35.0: three more ways to fill ----------------------------------------------
+
+
+class _Kept:
+    """A store that answers `_read` from samples kept here, by point."""
+
+    def __init__(self, **points):
+        self.points = points
+
+    def query(self, sql, args):
+        spans = [
+            (dt.datetime.fromisoformat(args[f"a{i}"]), dt.datetime.fromisoformat(args[f"t{i}"]))
+            for i in range(len(args) // 2)
+        ]
+        return [
+            (at, v)
+            for at, v in self.points.get(args["p"], [])
+            if any(a <= at <= b for a, b in spans)
+        ]
+
+
+def _hours(first, n):
+    """A target of n samples a quarter hour apart, with a good one either side."""
+    step = dt.timedelta(minutes=15)
+    return step, [first + i * step for i in range(n)]
+
+
+def test_a_typical_day_is_the_middle_of_the_last_four_weeks():
+    first = dt.datetime(2026, 11, 30, 12, 0)
+    step, times = _hours(first, 8)
+    week = dt.timedelta(days=7)
+    # the same quarter hours in each of the four weeks before: 60, 61, 62 and a wild 90
+    levels = {1: 60.0, 2: 61.0, 3: 62.0, 4: 90.0}
+    kept = [
+        (first + i * step - k * week, level + i)
+        for k, level in levels.items()
+        for i in range(-2, 10)
+    ]
+    f = _f(expect_s=900)
+    f.point = "p"
+    f.kind = "missing"
+    t = quality_fix._Target(times=times, added=True)
+    got, why = quality_fix._values("typical", f, t, None, _Kept(p=kept))
+    # the middle of 60, 61, 62, 90 is 61.5: one wild week does not move it
+    assert why is None and got == [61.5 + i for i in range(8)]
+    # with a good sample either side, it is moved to meet them: 2 high before, 4 high after
+    t.before, t.after = (first - step, 62.5), (first + 8 * step, 73.5)
+    got, _ = quality_fix._values("typical", f, t, None, _Kept(p=kept))
+    assert got[0] == pytest.approx(63.5) and got[-1] == pytest.approx(72.5)
+    # one week of history is not enough, and a running total is never filled this way
+    one = [(at, v) for at, v in kept if at > first - 10 * dt.timedelta(days=1)]
+    assert "less than two weeks" in quality_fix._values("typical", f, t, None, _Kept(p=one))[1]
+    total = _f(counter=True, expect_s=900)
+    assert quality_fix._values("typical", total, t, None, _Kept())[1].startswith("this point is a")
+
+
+def test_a_similar_point_fills_what_it_moved_with():
+    first = dt.datetime(2026, 11, 30, 12, 0)
+    step, times = _hours(first, 8)
+    back = [first - i * step for i in range(1, 97)]  # the day before
+    after = [first + i * step for i in range(0, 12)]
+    wave = lambda at: 20 + 5 * ((at.hour * 4 + at.minute // 15) % 13)  # noqa: E731
+    other = [(at, float(wave(at))) for at in sorted(back + after)]
+    own = [(at, 3.0 + 2.0 * wave(at)) for at in sorted(back)]  # own = 3 + 2 * other
+    f = _f(expect_s=900)
+    f.point, f.kind = "p", "missing"
+    t = quality_fix._Target(times=times, added=True)
+    more = quality_fix.More(other="q")
+    got, why = quality_fix._values("similar", f, t, None, _Kept(p=own, q=other), more)
+    assert why is None and more.match == 1.0
+    assert got == pytest.approx([3.0 + 2.0 * wave(at) for at in times])
+    # a point that did not move teaches nothing; one that is not there cannot be read
+    flat = [(at, 72.0) for at, _ in other]
+    more = quality_fix.More(other="q")
+    why = quality_fix._values("similar", f, t, None, _Kept(p=own, q=flat), more)[1]
+    assert why.startswith("the two points do not move together closely enough (match 0.00")
+    why = quality_fix._values("similar", f, t, None, _Kept(p=own), quality_fix.More(other="q"))[1]
+    assert why.startswith("the two points have fewer than 20 good samples")
+    short = [(at, v) for at, v in other if at < first + 3 * step]
+    why = quality_fix._values("similar", f, t, None, _Kept(p=own, q=short), more)[1]
+    assert why == "the other point has no good samples through the whole range"
+    assert quality_fix._values("similar", f, t, None, _Kept(), None)[1] == "choose the other point"
+
+
+def test_a_file_is_read_between_its_lines():
+    first = dt.datetime(2026, 11, 30, 12, 0)
+    step, times = _hours(first, 5)  # 12:00 to 13:00
+    text = "time,value\n2026-11-30T04:00:00-08:00,10\n2026-11-30 05:00:00-08:00;20\n"
+    series = quality_fix.read_series(text)
+    assert series == [(first, 10.0), (first + 4 * step, 20.0)]
+    f = _f(expect_s=900)
+    t = quality_fix._Target(times=times, added=True)
+    more = quality_fix.More(series=series)
+    assert quality_fix._values("file", f, t, None, None, more) == (
+        [10.0, 12.5, 15.0, 17.5, 20.0],
+        None,
+    )
+    # times with no zone are read in the zone given, and refused without one
+    assert quality_fix.read_series("2026-11-30 04:00,10", "America/Los_Angeles") == [(first, 10.0)]
+    with pytest.raises(ValueError, match="has no zone"):
+        quality_fix.read_series("2026-11-30 04:00,10")
+    with pytest.raises(ValueError, match="not a time zone"):
+        quality_fix.read_series("2026-11-30 04:00,10", "Mars/Olympus")
+    with pytest.raises(ValueError, match="line 2: 'warm' is not a number"):
+        quality_fix.read_series("2026-11-30T04:00Z,10\n2026-11-30T05:00Z,warm")
+    # a file that stops short of the range says what it has to cover
+    more = quality_fix.More(series=series[:1])
+    why = quality_fix._values("file", f, t, None, None, more)[1]
+    assert why.startswith("the file has no value near 3 of the range's 5 times")
+    assert quality_fix._values("file", f, t, None, None, None)[1].startswith("give the file's")
+
+
+@needs_store
+def test_the_newer_ways_are_seen_first_written_and_taken_back(gap, capsys, monkeypatch, tmp_path):
+    from plenum import cli
+    from plenum.web import build_app
+    from tests.conftest import TEST_URL, signed_in
+
+    db, zat, zsp, store, b = gap["db"], gap["zat"], gap["zsp"], gap["store"], gap["building"]
+    miss = gap["by"]["missing"].id
+    p = quality_fix.preview(db, miss, store=store, similar=True)
+    by = {m.method: m for m in p.methods}
+    assert [m.method for m in p.methods] == list(quality_fix.METHODS)
+    assert "less than two weeks" in by["typical"].why_not  # the store holds 30 hours
+    # the setpoint is the equipment's other number point, and it never moved
+    assert [(o.point_id, o.usable) for o in p.others] == [(zsp, False)]
+    assert by["similar"].why_not.startswith("no other point of the same equipment moved")
+    assert (p.suggested, p.hint) == ("line", None)
+    # what Plenum cleans with by itself is the four first ways only
+    assert len(quality_fix.preview(db, miss, store=store, basic=True).methods) == 4
+    # two weeks of history at those minutes: 61 and 63, so a typical 62
+    week, rows = dt.timedelta(days=7), []
+    for k, level in ((1, 61.0), (2, 63.0)):
+        for m in range(170, 200):
+            at = quality_fix._utc(_at(m) - k * week)
+            row = {"point_id": zat, "ts": at, "val_num": level, "source": "polled", "sent_at": at}
+            rows.append(tuple(row.get(c) for c in quality_fix._COLS))
+    store.append_rows(design.POINT_DATA, rows, dedupe=False)
+    p = quality_fix.preview(db, miss, store=store)
+    typical = next(m for m in p.methods if m.method == "typical")
+    # moved to meet the good sample either side of the gap
+    assert typical.usable and typical.first == pytest.approx(p.before[1], abs=0.05)
+    assert typical.last == pytest.approx(p.after[1], abs=0.05)
+    r = quality_fix.fill(db, miss, "typical", by="sam", commit=True, store=store)
+    assert r.ok and r.committed and r.samples == 10
+    est = _rows(gap, zat, f"quality IS NOT NULL AND ts >= '{_at(0)}'")
+    assert [round(v, 6) for _, v, _, _ in est] == [round(v, 6) for _, v in typical.values]
+    h = quality_fix.corrections(db, b).corrections[0]
+    assert (h.words, h.source) == ("Typical day", None)
+    assert quality_fix.undo(db, correction_id=r.correction, commit=True, store=store).committed
+    # a file, on the page: seen first, then written with its name kept
+    monkeypatch.setattr(quality.core, "open_store", lambda conn, actor=None: store)
+    monkeypatch.setattr(store, "close", lambda: None)
+    series = [[_at(179).isoformat() + "Z", 50.0], [_at(190).isoformat() + "Z", 61.0]]
+    with signed_in(build_app(TEST_URL), "operator") as operator:
+        seen = operator.post("/api/quality/preview", json={"finding": miss, "series": series})
+        filed = next(m for m in seen.json()["methods"] if m["method"] == "file")
+        assert (filed["usable"], filed["first"], filed["last"]) == (True, 51.0, 60.0)
+        go = {"finding": miss, "method": "file", "series": series, "source": "logger.csv"}
+        r = operator.post("/api/quality/fill", json={**go, "commit": True}).json()
+        assert r["committed"] and r["samples"] == 10
+        h = operator.get("/api/quality/corrections", params={"building": b}).json()
+        assert (h["corrections"][0]["words"], h["corrections"][0]["source"]) == (
+            "From a file",
+            "logger.csv",
+        )
+        undo = {"correction": r["correction"], "commit": True}
+        assert operator.post("/api/quality/undo", json=undo).json()["committed"]
+        bad = operator.post("/api/quality/fill", json={**go, "series": [["noon", 1.0]]}).json()
+        assert bad["problems"][0].startswith("value 1 is not a time and a number")
+    # and from the shell, with a file whose times say no zone
+    path = tmp_path / "logger.csv"
+    path.write_text("when,temp\n2026-12-02 08:57,50\n2026-12-02 09:08,61\n")
+    monkeypatch.setenv("PLENUM_DATABASE_URL", TEST_URL)
+    assert cli.main(["quality", "preview", miss, "--file", str(path)]) == 1
+    assert "has no zone" in capsys.readouterr().err
+    say = ["--file", str(path), "--tz", "UTC"]
+    assert cli.main(["quality", "preview", miss, "--similar", *say]) == 0
+    out = capsys.readouterr().out
+    assert "file    From a file            51 to 60" in out and "moves with it: 0.00" in out
+    assert cli.main(["quality", "fill", miss, "file", *say, "--commit"]) == 0
+    assert "From a file. 10 estimated samples added to the gap" in capsys.readouterr().out
+    assert quality_fix.corrections(db, b).corrections[0].source == "logger.csv"
+    # a similar fill is refused when the other point teaches nothing
+    assert cli.main(["quality", "undo", miss, "--finding", "--commit"]) == 0
+    r = quality_fix.fill(db, miss, "similar", other=zsp, commit=True, store=store)
+    assert r.problems[0].startswith("From a similar point: the two points do not move together")

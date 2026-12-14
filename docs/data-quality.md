@@ -236,11 +236,39 @@ As built in 0.20.6 (`plenum/formula.py`, `ops/quality_checks.py`; table
   `remove_data_quality_check`, `data_quality_checks`) or `plenum quality
   custom` and `plenum quality checks`; listed on the page's Rules tab with
   the rules, where one can be removed (0.32.2; before, read-only in
-  Settings). Writing a condition on the page is not built yet.
-- **Not built**: the time of day or day of week in a condition (Plenum
-  does not yet know a building's time zone); a point of other equipment
-  (the fan upstream of a box); "do not raise it again" for one point of a
-  custom check, which is done by changing its group or condition.
+  Settings), and written, tried and changed (0.35.0, below).
+- **Not built**: a point of other equipment (the fan upstream of a box);
+  "do not raise it again" for one point of a custom check, which is done
+  by changing its group or condition.
+
+As built in 0.35.0:
+
+- **The time of day and the day of the week.** `hour` is the sample's
+  time of day, 0 up to 24 (half past seven is 7.5); `weekday` is 1 for
+  Monday to 7 for Sunday, and `monday` to `sunday` are those numbers.
+  Plenum keeps no time zone for a building, so the check says where they
+  are read: `quality_check.time_zone`, an IANA name, asked for only when
+  a condition names either. One check has one zone; an owner with
+  buildings in two writes it twice, for two groups.
+- **An average over time.** `average(n)` is the point's average over the
+  n minutes up to the sample, n up to a day, at most two in a condition.
+  A run reads n minutes further back than it checks, so the first sample
+  it looks at has its whole average behind it.
+- **Written on the page** (Rules tab, **Write a formula**;
+  `POST /api/quality/checks`, `POST /api/quality/checks/look`,
+  `GET /api/quality/checks/names`). The form is the dry run: the
+  condition is checked as it is typed, what is wrong is a sentence, and
+  what reads is written back as Plenum understood it with how many points
+  it would check. **Insert a point** offers the names and Brick classes
+  found on the same equipment as the group's points, each with how many
+  of the group's points have exactly one. **Try it** is the one-time look
+  over the chosen building's last 31 days. A box hands a rule said in
+  words to the docked agent, which writes and tries it; the form does not
+  need an agent.
+- **Who writes one.** A formula is for someone who knows the building's
+  controls, not for everyone, and the sentence form (Add a rule) stays
+  the first thing offered. Running an owner's own program inside Plenum
+  was weighed and not built: see `decisions.md`, 2026-12-14.
 - The line of this page still holds: a check is for a reading that is not
   a faithful record. Whether equipment behaves well is fault detection,
   and the same language could be used to write it, which is the owner's
@@ -305,8 +333,9 @@ length of the gap; the person chooses.
 | **Hold last good value** | Setpoints, statuses, anything that changes rarely | first |
 | **Straight line** between the good samples either side | Short gaps in slow-moving sensors | first |
 | **Counter spread** | Running totals. The reading before and after the gap is known, so the amount used is exact and only its shape is estimated: spread evenly, or by the typical-day shape once that exists | first |
-| **Typical day** | Long gaps in loads that follow a schedule: the average of the same time on recent matching days | after |
-| **From a file** | A range the owner has from somewhere else (a utility export, a spreadsheet), uploaded | after |
+| **Typical day** | Long gaps in anything that follows a schedule: the same time of the week in the last four weeks | 0.35.0 |
+| **From a similar point** | A point with a neighbour that moves with it (a second sensor on the same equipment) | 0.35.0 |
+| **From a file** | A range the owner has from somewhere else (a utility export, a logger, a spreadsheet) | 0.35.0 |
 
 Counter spread is the one to get right first. A plain average over a
 counter gives a wrong total, and totals are what get billed.
@@ -379,6 +408,52 @@ with Plenum's suggestion"):
   `undo_data_quality_correction` with `batch`;
   `plenum quality fill-all BUILDING --since --until [--kind]` and
   `plenum quality undo ID --batch`.
+
+**Three more ways (0.35.0).** The first four need only the good sample
+either side of the range. These read more, and are for the gap of hours
+that the four cannot fill honestly:
+
+- **Typical day** (`typical`). For each time in the range, the point's
+  value at the same time of the week in each of the last four weeks
+  (read between the samples there), and the middle of them, so one odd
+  week does not move it. At least two of the four weeks must have a
+  value at every time, or the way is refused and says so. The result is
+  then moved to meet the good sample either side, when that sample is
+  within an hour of the range: the difference at one end slides to the
+  difference at the other. Without that, a week that ran two degrees
+  warm leaves a step at each end. It uses the same time of the week, not
+  a calendar: it needs no time zone and no schedule, and is off by an
+  hour for the week either side of a clock change.
+- **From a similar point** (`similar`, with `other`). A straight fit of
+  this point against the other over the week before the range (own = a +
+  b × other, on the samples both have), then the other point's values
+  through the range put through it, and moved to meet the good sample
+  either side as above. Refused when the two have fewer than 20 samples
+  in common or move together less closely than 0.7 (the correlation,
+  shown to the person as a share). The preview lists the other number
+  points of the same equipment with that share, the closest first, and
+  starts with the closest; any point can be named by its id from a shell
+  or a tool.
+- **From a file** (`file`, with `series`). A time and a value a line.
+  The values are read between the file's lines to the range's own times,
+  and the file must cover the range: a time with nothing in the file
+  within an hour (or two of the point's intervals) is refused, with the
+  range it has to cover. A time with no zone is read in the zone given
+  (`time_zone`; the page uses the browser's, the shell `--tz`) and is
+  refused without one. The file's name is kept on the correction.
+- **Plenum does not choose them.** `suggested` is still one of the first
+  four or nothing, and automatic cleaning and the fill of a whole outage
+  use only those. When there is no suggestion and a typical day can be
+  worked out, the preview says `hint` = `typical`: the page starts on it,
+  marked "Try this first", and the person decides by the graph. A
+  running total is offered none of the three: its total is known.
+- **Kept with the correction**: `quality_correction.other_point` and
+  `source` (migration 0079), shown in History. Undo needs neither.
+- **How**: the page; `preview_data_quality_fill` and `fill_data_quality`
+  with `similar`, `other`, `series`, `time_zone`, `source`;
+  `plenum quality preview ID [--similar] [--other ID] [--file F --tz Z]`
+  and `plenum quality fill ID typical|similar|file`.
+- **Not built**: any of the three for many findings at once.
 
 No method names another product. An owner moving off an existing historian
 uses the history copy (`publish.md`, Moving off an existing historian),
@@ -647,8 +722,10 @@ Leave blank, Cleaned). The operations, the tools and the shell keep
 theirs (`source`, `dismiss`, `exclude`, `fill`), and each tool's
 description says which is which.
 
-Not on the page yet: writing a custom check's condition (asked of the
-agent). It is planned as its own release.
+- **0.35.0** adds three ways to step 2 (**Typical day**, **From a
+  similar point**, **From a file**; see Ways to fill) and, on the Rules
+  tab, **Write a formula** beside Add a rule (see What Plenum misses, As
+  built in 0.35.0).
 
 Everything on the page is also an MCP tool, as everywhere in Plenum.
 

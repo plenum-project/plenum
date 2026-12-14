@@ -504,8 +504,24 @@ def cmd_quality(args: argparse.Namespace) -> int:
                 )
             _emit(args, r, text, r.problems)
             return 0 if r.ok else 1
+        if a in ("preview", "fill"):
+            series = None
+            if args.file:
+                try:
+                    with open(args.file, encoding="utf-8-sig") as fh:
+                        series = quality_fix_ops.read_series(fh.read(), args.tz)
+                except (OSError, ValueError) as exc:
+                    print(f"{args.file}: {exc}", file=sys.stderr)
+                    return 1
         if a == "preview":
-            p = quality_fix_ops.preview(conn, args.id, value=args.value)
+            p = quality_fix_ops.preview(
+                conn,
+                args.id,
+                value=args.value,
+                other=args.other,
+                similar=args.similar,
+                series=series,
+            )
             lines = []
             if p.ok:
                 lines.append(f"{p.point}: {p.note}")
@@ -516,7 +532,14 @@ def cmd_quality(args: argparse.Namespace) -> int:
                     else:
                         said = f"not here: {m.why_not}"
                     star = "  (Plenum would start with this)" if m.suggested else ""
+                    star = "  (the way to look at first here)" if m.hint else star
                     lines.append(f"  {m.method:<7} {m.words:<22} {said}{star}")
+                for o in p.others:
+                    use = "" if o.usable else "  (not close enough)"
+                    here = "  <- used" if o.point_id == p.other else ""
+                    lines.append(
+                        f"  moves with it: {o.match:.2f}  {o.point}  {o.point_id}{use}{here}"
+                    )
             _emit(args, p, "\n".join(lines), p.problems)
             return 0 if p.ok else 1
         if a == "fill":
@@ -528,6 +551,9 @@ def cmd_quality(args: argparse.Namespace) -> int:
                 note=args.note,
                 by=_cli_actor(),
                 commit=args.commit,
+                other=args.other,
+                series=series,
+                source=os.path.basename(args.file) if args.file else None,
             )
             text = ""
             if r.ok:
@@ -664,6 +690,7 @@ def cmd_quality(args: argparse.Namespace) -> int:
                     off=args.off,
                     by=_cli_actor(),
                     commit=args.commit,
+                    time_zone=args.tz,
                 )
             text = ""
             if r.ok and r.check:
@@ -694,6 +721,7 @@ def cmd_quality(args: argparse.Namespace) -> int:
                 args.end,
                 minutes=args.minutes,
                 unit=args.unit,
+                time_zone=args.tz,
             )
             lines = []
             if r.ok:
@@ -2990,6 +3018,22 @@ def cmd_token(args: argparse.Namespace) -> int:
         return 0
 
 
+_TZ_HELP = (
+    "where hour and weekday in the condition are read: an IANA time zone, such as America/Chicago"
+)
+
+
+def _more_ways(x: argparse.ArgumentParser) -> None:
+    """What the similar and file ways to fill take (0.35.0)."""
+    x.add_argument("--other", help="the similar way: the other point's id")
+    x.add_argument("--file", help="the file way: a file with a time and a value on each line")
+    x.add_argument(
+        "--tz",
+        help="the time zone of the file's times when they do not say (an IANA name, "
+        "such as America/Chicago)",
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="plenum", description=__doc__)
     p.add_argument("--version", action="version", version=f"plenum {__version__}")
@@ -3492,12 +3536,20 @@ def main(argv: list[str] | None = None) -> int:
     x = qs.add_parser("preview", help="what each way to fill would put in a finding's range")
     x.add_argument("id", help="the finding's id (quality list --ids)")
     x.add_argument("--value", type=float, help="the manual method's value")
+    x.add_argument(
+        "--similar",
+        action="store_true",
+        help="list the other points of the same equipment by how closely each moves with "
+        "this one, and work the similar way out from the closest",
+    )
+    _more_ways(x)
     x = qs.add_parser(
         "fill", help="fill a finding's range in the store with estimated samples; can be undone"
     )
     x.add_argument("id", help="the finding's id (quality list --ids)")
     x.add_argument("method", choices=quality_fix_ops.METHODS, help="see them with quality preview")
     x.add_argument("--value", type=float, help="the manual method's value")
+    _more_ways(x)
     x.add_argument("--note", help="why, for whoever reads it later")
     x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
     x = qs.add_parser(
@@ -3540,6 +3592,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     x.add_argument("--minutes", type=float, help="the condition must hold this long")
     x.add_argument("--unit", help="only the group's points in this unit")
+    x.add_argument("--tz", help=_TZ_HELP)
     x.add_argument("--off", action="store_true", help="keep the check and stop it finding")
     x.add_argument("--remove", action="store_true", help="take the check away")
     x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
@@ -3551,6 +3604,7 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("end", help="to this time (UTC); at most 31 days")
     x.add_argument("--minutes", type=float, help="the condition must hold this long")
     x.add_argument("--unit", help="only the group's points in this unit")
+    x.add_argument("--tz", help=_TZ_HELP)
     x = qs.add_parser("rules", help="the sensitivity rules in force, and the defaults")
     x = qs.add_parser("rule", help="set what a check takes for a finding, for a group of points")
     x.add_argument("check", choices=quality_rules_ops.CHECKS)

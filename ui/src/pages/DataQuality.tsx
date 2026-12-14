@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { trendsLink } from "../trendsLink";
 import { SplitPanes } from "../Split";
@@ -6,6 +6,7 @@ import { BuildingScope } from "../BuildingScope";
 import { Empty, Loading } from "../States";
 import { useMe, can } from "../auth";
 import {
+  ASK_AGENT,
   api,
   qualityApi,
   utc,
@@ -15,6 +16,10 @@ import {
   type QualityAutoKind,
   type QualityBatch,
   type QualityCheck,
+  type QualityCheckNames,
+  type QualityCheckSet,
+  type QualityLook,
+  type QualityMore,
   type QualityCorrection,
   type QualityCriticalSet,
   type QualityCriticals,
@@ -42,7 +47,9 @@ import {
 // Commit), Rules (what counts as a problem, set here and no longer only by
 // asking), and History (every fix, with its undo). 0.33.0: the Rules tab also
 // says which points are critical and what Plenum cleans without asking; what
-// it cleaned is in the same list, marked, and is undone the same way.
+// it cleaned is in the same list, marked, and is undone the same way. 0.35.0:
+// three more ways to clean (a typical day, a similar point, a file), and a rule
+// can be written as a formula on the Rules tab and tried before it is saved.
 
 const SCOPE_KEY = "plenum.quality.building";
 type Tab = "clean" | "rules" | "history";
@@ -94,8 +101,11 @@ const SPANS: [string, string][] = [
 
 // The ways to clean, by the names a person would use. `blank` is not a fill:
 // it is the exclusion, offered beside them because it is the same choice.
-type Way = "line" | "hold" | "spread" | "manual" | "blank";
+type Way = "line" | "hold" | "spread" | "typical" | "similar" | "file" | "manual" | "blank";
 const WAYS: Record<Way, [string, string]> = {
+  typical: ["Typical day", "Fills the stretch with what this point usually reads at that time on that day of the week, from the last four weeks, moved to meet the good readings either side."],
+  similar: ["From a similar point", "Works the stretch out from another point of the same equipment that normally moves with this one."],
+  file: ["From a file", "Writes values you have from somewhere else: a file with a time and a value on each line."],
   line: ["Straight line", "Draws a straight line from the last good reading to the next good one."],
   hold: ["Hold last value", "Repeats the last good reading until good data returns."],
   spread: ["Spread the total", "For a running total: the amount used across the stretch is exact, and is spread evenly over it."],
@@ -103,7 +113,28 @@ const WAYS: Record<Way, [string, string]> = {
   blank: ["Leave blank", "Invents nothing. The stretch is marked as bad and left empty."],
 };
 
-const ORDER: Way[] = ["line", "hold", "spread", "manual"]; // the commonest first; Leave blank comes last
+const ORDER: Way[] = ["line", "hold", "spread", "typical", "similar", "file", "manual"]; // the commonest first; Leave blank comes last
+const ASKED: Way[] = ["manual", "similar", "file"]; // ways that need something from the person first: always there to pick
+
+// A file of readings, a time and a value on each line, as [time (UTC), value].
+// A time that says no zone is this computer's. Throws what is wrong, in words.
+function readFile(text: string): [string, number][] {
+  const out: [string, number][] = [];
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (!line.trim()) return;
+    const [t, v] = line.split(/[,;\t]/).map((x) => x.trim().replace(/^"|"$/g, ""));
+    const n = Number(v);
+    if (v === undefined || v === "" || !Number.isFinite(n)) {
+      if (!out.length) return; // a heading
+      throw new Error(`Line ${i + 1}: "${(v ?? line).slice(0, 30)}" is not a number.`);
+    }
+    const at = new Date(/\d \d/.test(t) ? t.replace(" ", "T") : t);
+    if (Number.isNaN(at.getTime())) throw new Error(`Line ${i + 1}: "${t.slice(0, 30)}" is not a time. Write times like 2026-03-01 14:00.`);
+    out.push([at.toISOString(), n]);
+  });
+  if (!out.length) throw new Error("The file has no readings: it needs a time and a value on each line, with a comma between.");
+  return out;
+}
 
 const when = (t: string) =>
   utc(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -477,6 +508,10 @@ function Clean({ found: asListed, operator, onDone, onRule }: { found: QualityFi
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  // what the newer ways were given: the other point, a file's readings
+  const more = useRef<QualityMore>({});
+  const [fileName, setFileName] = useState("");
+  const [fileErr, setFileErr] = useState<string | null>(null);
   const over = !!f.ended_at;
   const stored = f.outcome === "fill" || f.outcome === "exclude"; // it changed samples in the store
   const cleanable = operator && !f.outcome && over;
@@ -498,15 +533,16 @@ function Clean({ found: asListed, operator, onDone, onRule }: { found: QualityFi
   // what each way would write, asked for as soon as the finding is opened:
   // the one Plenum would start with is already chosen
   const look = useCallback(
-    async (pick: boolean, v?: number) => {
+    async (pick: boolean, v?: number, given?: Partial<QualityMore>) => {
+      more.current = { ...more.current, ...given, value: v !== undefined && Number.isFinite(v) ? v : undefined };
       try {
-        const r = await qualityApi.preview(f.id, v !== undefined && Number.isFinite(v) ? v : undefined);
+        const r = await qualityApi.preview(f.id, more.current);
         if (r.problems.length) {
           setP(null);
           setErr(r.problems[0]);
         } else {
           setP(r);
-          if (pick) setWay((r.suggested as Way | null) ?? "");
+          if (pick) setWay(((r.suggested ?? r.hint) as Way | null) ?? "");
         }
       } catch (e) {
         setErr((e as Error).message);
@@ -521,8 +557,24 @@ function Clean({ found: asListed, operator, onDone, onRule }: { found: QualityFi
     setWhy("");
     setAgain(false);
     setMsg(null);
+    more.current = {};
+    setFileName("");
+    setFileErr(null);
     if (cleanable) void look(true);
   }, [f.id, cleanable, look]);
+
+  async function pickFile(file: File | undefined) {
+    if (!file) return;
+    setFileErr(null);
+    try {
+      const series = readFile(await file.text());
+      setFileName(file.name);
+      await look(false, manual, { series, source: file.name });
+    } catch (e) {
+      setFileName("");
+      setFileErr((e as Error).message);
+    }
+  }
 
   const one = way && way !== "blank" ? p?.methods.find((m) => m.method === way && m.usable) : undefined;
   const fill = one?.values;
@@ -546,7 +598,7 @@ function Clean({ found: asListed, operator, onDone, onRule }: { found: QualityFi
     setBusy(false);
   }
   const commit = () =>
-    run(() => (way === "blank" ? qualityApi.decide([f.id], "exclude", why || undefined) : qualityApi.fill(f.id, way, way === "manual" ? manual : undefined, why || undefined)));
+    run(() => (way === "blank" ? qualityApi.decide([f.id], "exclude", why || undefined) : qualityApi.fill(f.id, way, { ...more.current, other: p?.other ?? undefined, value: way === "manual" ? manual : undefined }, why || undefined)));
   const n = p ? p.samples.toLocaleString() + (p.samples === 1 ? " reading" : " readings") : "";
   const will = !ready
     ? "Pick a way to clean it above."
@@ -624,7 +676,9 @@ function Clean({ found: asListed, operator, onDone, onRule }: { found: QualityFi
                   {ORDER.map((k) => p.methods.find((m) => m.method === k)).map((m) => {
                     // a way that is only for running totals is not offered on a sensor
                     if (!m || (m.method === "spread" && !m.usable && (m.why_not ?? "").includes("not a running total"))) return null;
-                    const on = m.usable || m.method === "manual";
+                    // a running total is filled by its total, never by a usual day or another point
+                    if ((m.method === "typical" || m.method === "similar") && (m.why_not ?? "").includes("running total")) return null;
+                    const on = m.usable || ASKED.includes(m.method);
                     return (
                       <button
                         key={m.method}
@@ -632,10 +686,14 @@ function Clean({ found: asListed, operator, onDone, onRule }: { found: QualityFi
                         disabled={busy || !on}
                         aria-pressed={way === m.method}
                         data-tip={on ? WAYS[m.method][1] : (m.why_not ?? "")}
-                        onClick={() => setWay(m.method)}
+                        onClick={() => {
+                          setWay(m.method);
+                          // the first time, look at the equipment's other points for the closest
+                          if (m.method === "similar" && !more.current.similar) void look(false, manual, { similar: true });
+                        }}
                       >
                         <span>{WAYS[m.method][0]}</span>
-                        {m.suggested ? <small>Plenum suggests</small> : null}
+                        {m.suggested ? <small>Plenum suggests</small> : m.hint ? <small>Try this first</small> : null}
                       </button>
                     );
                   })}
@@ -664,12 +722,36 @@ function Clean({ found: asListed, operator, onDone, onRule }: { found: QualityFi
                       {p.unit ? <span className="muted">{p.unit}</span> : null}
                     </label>
                   ) : null}
+                  {way === "similar" && p.others.length ? (
+                    <label className="q-manual">
+                      Point
+                      <select aria-label="the point to work it out from" value={p.other ?? ""} onChange={(e) => void look(false, manual, { similar: true, other: e.target.value || undefined })}>
+                        {p.other ? null : <option value="">Choose a point</option>}
+                        {p.others.map((o) => (
+                          <option key={o.point_id} value={o.point_id}>
+                            {o.point} · moves with it {Math.round(o.match * 100)}%{o.usable ? "" : " (not close enough)"}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : null}
+                  {way === "file" ? (
+                    <label className="q-manual">
+                      File
+                      <input type="file" accept=".csv,.txt,text/csv,text/plain" aria-label="file of readings" onChange={(e) => void pickFile(e.target.files?.[0])} />
+                    </label>
+                  ) : null}
                 </div>
+                {way === "file" && fileErr ? <div className="err">{fileErr}</div> : null}
                 <div className="muted q-foot">
                   {way
                     ? way === "manual" && !one
                       ? "Type the value, then press Enter to see it on the graph below."
-                      : WAYS[way][1]
+                      : way === "file" && !fileName
+                        ? `Choose a file with a time and a value on each line, with a comma between (a spreadsheet saved as CSV). A time that names no time zone is read as ${Intl.DateTimeFormat().resolvedOptions().timeZone} time.`
+                        : (way === "similar" || way === "file") && !one
+                          ? cap(p.methods.find((m) => m.method === way)?.why_not ?? "") + "."
+                          : WAYS[way][1]
                     : p.suggested
                       ? ""
                       : "Plenum suggests none of them here: for a long stretch an honest gap is often better than an invented shape. Pick one to see what it would do."}
@@ -826,7 +908,8 @@ function History({ building, operator, onDone }: { building: string; operator: b
                   <td>{c.made_at ? when(c.made_at) : ""}</td>
                   <td>{c.point}</td>
                   <td>
-                    {c.outcome === "exclude" ? "Left blank" : c.words}: {c.samples.toLocaleString()} sample{c.samples === 1 ? "" : "s"} {c.outcome === "exclude" ? "marked as bad" : c.added ? "added" : "replaced"},{" "}
+                    {c.outcome === "exclude" ? "Left blank" : c.words}
+                    {c.source ? ` (${c.source})` : ""}: {c.samples.toLocaleString()} sample{c.samples === 1 ? "" : "s"} {c.outcome === "exclude" ? "marked as bad" : c.added ? "added" : "replaced"},{" "}
                     {span({ started_at: c.first_ts, ended_at: c.last_ts })}
                     {c.state === "undone" ? <span className="muted"> · undone{c.undone_by ? " by " + c.undone_by : ""}{c.undone_at ? " · " + when(c.undone_at) : ""}</span> : null}
                     {c.state === "writing" || c.state === "failed" ? <span className="err"> · did not finish{c.error ? ": " + c.error : ""}</span> : null}
@@ -1052,6 +1135,244 @@ function RuleForm({ start, groups, onDone, onCancel }: { start: RuleStart; group
 
 
 // --- Rules: critical points, and what Plenum cleans without asking (0.33.0) ------
+
+// 0.35.0: a rule written as a formula (a custom check), for what the sentence
+// form cannot say. It is checked as it is typed, and can be tried on the
+// building's last 31 days before it is saved.
+const PIECES: [string, string][] = [
+  ["value", "this reading"],
+  ["previous", "the reading before it"],
+  ["change", "this reading less the one before"],
+  ["average(60)", "this point's average over the last 60 minutes: change the number for another span"],
+  ["hour", "the time of day, 0 up to 24: half past seven is 7.5"],
+  ["weekday", "the day of the week: monday, tuesday … sunday"],
+  ["and", "both must be true"],
+  ["or", "either may be true"],
+  ["on", "for a point that is on or off"],
+];
+const LOOK_DAYS = 31;
+
+function FormulaForm({ start, groups, building, onDone, onCancel }: { start: QualityCheck | null; groups: QualityRuleGroup[]; building: string; onDone: () => void; onCancel: () => void }) {
+  const [name, setName] = useState(start?.name ?? "");
+  const [group, setGroup] = useState(start?.group ?? "");
+  const [unit, setUnit] = useState(start?.unit ?? "");
+  const [condition, setCondition] = useState(start?.condition ?? "");
+  const [minutes, setMinutes] = useState(start?.minutes ? String(start.minutes) : "");
+  const [zone, setZone] = useState(start?.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const [names, setNames] = useState<QualityCheckNames | null>(null);
+  const [dry, setDry] = useState<QualityCheckSet | null>(null);
+  const [seen, setSeen] = useState<QualityLook | null>(null);
+  const [words, setWords] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+
+  const onePoint = group.startsWith("point:");
+  const g = groups.find((x) => x.group === group);
+  const units = onePoint ? [] : (g?.units ?? []);
+  const clock = /\b(hour|weekday)\b/i.test(condition); // it names the time: say where the time is read
+  const mins = minutes.trim() === "" || !Number.isFinite(Number(minutes)) ? undefined : Number(minutes);
+  const body = useMemo(
+    () => ({ name: name.trim() || "New rule", group, condition, minutes: mins, unit: onePoint ? undefined : unit || undefined, time_zone: clock ? zone : undefined }),
+    [name, group, condition, mins, unit, onePoint, clock, zone],
+  );
+  const said = !!group && condition.trim() !== "";
+
+  // what the condition can name in [ ] for these points
+  useEffect(() => {
+    setNames(null);
+    if (!group) return;
+    qualityApi
+      .checkNames(group, onePoint ? undefined : unit || undefined)
+      .then(setNames)
+      .catch(() => {});
+  }, [group, unit, onePoint]);
+  // checked as it is typed: what is wrong with it in words, or how many points it would check
+  useEffect(() => {
+    setDry(null);
+    setSeen(null);
+    setErr(null);
+    if (!said) return;
+    const t = window.setTimeout(() => {
+      qualityApi
+        .setCheck({ ...body, commit: false })
+        .then((res) => (res.problems.length ? setErr(cap(res.problems[0].replace(/^the condition: /, ""))) : setDry(res)))
+        .catch((e) => setErr((e as Error).message));
+    }, 400);
+    return () => window.clearTimeout(t);
+  }, [body, said]);
+
+  function put(text: string) {
+    const el = box.current;
+    const at = el ? el.selectionStart : condition.length;
+    const end = el ? el.selectionEnd : condition.length;
+    const before = condition.slice(0, at);
+    const gap = before && !/[\s(]$/.test(before) ? " " : "";
+    setCondition(before + gap + text + " " + condition.slice(end).replace(/^\s+/, ""));
+    window.setTimeout(() => {
+      el?.focus();
+      const to = (before + gap + text + " ").length;
+      el?.setSelectionRange(to, to);
+    }, 0);
+  }
+  async function tryIt() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await qualityApi.lookCheck({ building, group, condition, minutes: mins, unit: body.unit, time_zone: body.time_zone, days: LOOK_DAYS });
+      if (res.problems.length) setErr(cap(res.problems[0].replace(/^the condition: /, "")));
+      else setSeen(res);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  }
+  async function save() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await qualityApi.setCheck({ ...body, name: name.trim(), commit: true });
+      if (res.problems.length) setErr(cap(res.problems[0]));
+      else onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  }
+  const ask = () => {
+    const t = words.trim();
+    if (!t) return;
+    const on = g ? ` for every ${g.words}` : "";
+    window.dispatchEvent(new CustomEvent(ASK_AGENT, { detail: `Write a custom data quality check${on}: ${t}. Try it on the last ${LOOK_DAYS} days first and show me what it would have flagged before you save it.` }));
+    setWords("");
+  };
+  const points = new Set(seen?.found.map((x) => x.point_id)).size;
+  return (
+    <div className="q-ruleform">
+      <b>{start ? `Change "${start.name}"` : "New rule, written as a formula"}</b>
+      <div className="muted">A formula says when a reading is bad. Use it when the sentence under Add a rule cannot say it: two points at once, a time of day, an average.</div>
+      <div className="q-sentence">
+        <label htmlFor="q-f-name">Call it</label>
+        <input id="q-f-name" className="q-f-name" value={name} maxLength={80} disabled={!!start} placeholder="Zone runs hot" onChange={(e) => setName(e.target.value)} />
+        <label htmlFor="q-f-group">and check</label>
+        <select id="q-f-group" value={group} onChange={(e) => (setGroup(e.target.value), setUnit(""))}>
+          <option value="">choose the points…</option>
+          {start && !groups.some((x) => x.group === start.group) ? <option value={start.group}>{start.group_words}</option> : null}
+          {groups.map((x) => (
+            <option key={x.group} value={x.group}>
+              every {x.words} ({x.points.toLocaleString()})
+            </option>
+          ))}
+        </select>
+        {units.length > 1 ? (
+          <>
+            <label htmlFor="q-f-unit">in</label>
+            <select id="q-f-unit" value={unit} onChange={(e) => setUnit(e.target.value)}>
+              <option value="">any unit</option>
+              {units.map((x) => (
+                <option key={x} value={x}>
+                  {x}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : null}
+      </div>
+      <label htmlFor="q-f-cond">Flag a reading when</label>
+      <textarea id="q-f-cond" ref={box} className="q-f-cond" rows={2} spellCheck={false} value={condition} placeholder="value > 85 and [Supply Fan Run Status] = off" onChange={(e) => setCondition(e.target.value)} />
+      <div className="q-pieces">
+        {PIECES.map(([w, tip]) => (
+          <button key={w} className="small" data-tip={tip} onClick={() => put(w)}>
+            {w}
+          </button>
+        ))}
+        {names?.names.length ? (
+          <select aria-label="insert a point" value="" onChange={(e) => e.target.value && put(`[${e.target.value}]`)} data-tip="another point of the same equipment, read at the same moment">
+            <option value="">Insert a point…</option>
+            {names.names.map((x) => (
+              <option key={x.kind + x.name} value={x.name}>
+                {x.name} ({x.points.toLocaleString()} of {names.points.toLocaleString()} have one)
+              </option>
+            ))}
+          </select>
+        ) : null}
+      </div>
+      <div className="q-sentence q-f-more">
+        <label htmlFor="q-f-min">for at least</label>
+        <input id="q-f-min" type="number" min="0" step="any" value={minutes} placeholder="0" onChange={(e) => setMinutes(e.target.value)} />
+        <span>minutes in a row</span>
+        {clock ? (
+          <>
+            <label htmlFor="q-f-zone" data-tip="hour and weekday are read in this time zone">
+              with hours in
+            </label>
+            <input id="q-f-zone" className="q-f-name" value={zone} onChange={(e) => setZone(e.target.value)} />
+          </>
+        ) : null}
+      </div>
+      <div className="q-covers">
+        {err ? (
+          <span className="err">{err}</span>
+        ) : dry?.check ? (
+          <>
+            This reads as <code>{dry.check.words}</code>. It would check <b>{dry.check.checked.toLocaleString()}</b>
+            {dry.check.checked < dry.check.points ? ` of ${dry.check.points.toLocaleString()}` : ""} point{dry.check.points === 1 ? "" : "s"}, in every building.
+            {dry.check.checked < dry.check.points ? " The rest have no point the formula names in [ ] on their equipment, or more than one." : ""}
+            {dry.before ? ` It replaces what "${dry.check.name}" looks for now.` : ""}
+          </>
+        ) : (
+          <span className="muted">{group ? "Type the formula, or press the words above to build it." : "Choose which points the rule is for."}</span>
+        )}
+      </div>
+      {seen ? (
+        <div className="q-tried">
+          <b>
+            {seen.total
+              ? `In the last ${LOOK_DAYS} days this would have flagged ${seen.total.toLocaleString()} time${seen.total === 1 ? "" : "s"} on ${points.toLocaleString()}${seen.truncated ? " or more" : ""} of this building's ${seen.checked.toLocaleString()} point${seen.checked === 1 ? "" : "s"}.`
+              : `In the last ${LOOK_DAYS} days this would have flagged nothing on this building's ${seen.checked.toLocaleString()} point${seen.checked === 1 ? "" : "s"}.`}
+          </b>
+          {seen.found.slice(0, 8).map((x, i) => (
+            <div key={i}>
+              <Link to={trendsLink(x.point_id, { start: x.started_at, end: x.ended_at })} data-tip="see it on the graph">
+                {x.owner ? x.owner + " · " : ""}
+                {x.point}
+              </Link>
+              <span className="muted">
+                {" "}
+                {span(x)}, read {x.low === null ? "" : num(x.low)}
+                {x.high !== null && x.high !== x.low ? ` to ${num(x.high)}` : ""}
+                {x.unit ? ` ${x.unit}` : ""}
+              </span>
+            </div>
+          ))}
+          {seen.total > 8 ? <div className="muted">and {(seen.total - 8).toLocaleString()} more</div> : null}
+        </div>
+      ) : null}
+      <div className="row">
+        <button disabled={busy || !dry?.check || !building} onClick={() => void tryIt()} data-tip={building ? "run it over this building's last 31 days: nothing is saved and nothing is flagged" : "choose a building at the top of the page first"}>
+          Try it on the last 31 days
+        </button>
+        <button className="primary" disabled={busy || !dry?.check || !name.trim()} onClick={() => void save()}>
+          Save rule
+        </button>
+        <button disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+      {start ? null : (
+        <div className="q-sentence q-f-more">
+          <label htmlFor="q-f-words" className="muted">
+            Or say it in words:
+          </label>
+          <input id="q-f-words" className="q-f-words" value={words} placeholder="flag a discharge temperature above 85 while the fan is off" onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => e.key === "Enter" && ask()} />
+          <button className="small" disabled={!words.trim()} onClick={ask} data-tip="hands it to the assistant beside the page, if one is set up, which writes the formula and tries it">
+            Ask the assistant
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function CriticalPanel({ operator, rev }: { operator: boolean; rev: number }) {
   const [got, setGot] = useState<QualityCriticals | null>(null);
@@ -1370,11 +1691,12 @@ function AutoPanel({ operator, onDone }: { operator: boolean; onDone: () => void
   );
 }
 
-function Rules({ operator, start, onStarted, onAuto }: { operator: boolean; start: RuleStart | null; onStarted: () => void; onAuto: () => void }) {
+function Rules({ operator, start, building, onStarted, onAuto }: { operator: boolean; start: RuleStart | null; building: string; onStarted: () => void; onAuto: () => void }) {
   const [got, setGot] = useState<QualityRules | null>(null);
   const [checks, setChecks] = useState<QualityCheck[] | null>(null);
   const [groups, setGroups] = useState<QualityRuleGroup[]>([]);
   const [form, setForm] = useState<RuleStart | null>(null);
+  const [formula, setFormula] = useState<QualityCheck | "new" | null>(null);
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -1422,13 +1744,31 @@ function Rules({ operator, start, onStarted, onAuto }: { operator: boolean; star
             Plenum comes with rules for each kind of point. Add your own, or change one for a kind of point or for a single point; the most specific rule wins. Rules are for every building.
           </div>
         </div>
-        {operator && !form ? (
-          <button className="primary" onClick={() => setForm({})}>
-            Add a rule
-          </button>
+        {operator && !form && !formula ? (
+          <div className="row">
+            <button className="primary" onClick={() => setForm({})}>
+              Add a rule
+            </button>
+            <button onClick={() => setFormula("new")} data-tip="for what Add a rule cannot say: two points at once, a time of day, an average">
+              Write a formula
+            </button>
+          </div>
         ) : null}
       </div>
       {err ? <div className="err">{err}</div> : null}
+      {formula ? (
+        <FormulaForm
+          key={formula === "new" ? "new" : formula.id}
+          start={formula === "new" ? null : formula}
+          groups={groups}
+          building={building}
+          onCancel={() => setFormula(null)}
+          onDone={() => {
+            setFormula(null);
+            load();
+          }}
+        />
+      ) : null}
       {form ? (
         <RuleForm
           key={(form.rule?.id ?? "") + (form.group ?? "") + (form.check ?? "")}
@@ -1516,9 +1856,14 @@ function Rules({ operator, start, onStarted, onAuto }: { operator: boolean; star
                 <td className="muted">{c.set_by ?? ""}</td>
                 <td className="q-act">
                   {operator ? (
-                    <button className="small" disabled={busy} onClick={() => void act(() => qualityApi.removeCheck(c.name))} data-tip="what it found stays listed; it finds nothing more">
-                      Remove
-                    </button>
+                    <>
+                      <button className="small" disabled={busy} onClick={() => (setForm(null), setFormula(c))}>
+                        Change
+                      </button>
+                      <button className="small" disabled={busy} onClick={() => void act(() => qualityApi.removeCheck(c.name))} data-tip="what it found stays listed; it finds nothing more">
+                        Remove
+                      </button>
+                    </>
                   ) : null}
                 </td>
               </tr>
@@ -1562,7 +1907,7 @@ function Rules({ operator, start, onStarted, onAuto }: { operator: boolean; star
         </table>
       )}
       <div className="muted q-lead">
-        A rule that needs more than one number, such as "flow reads zero while the fan runs", is a check of your own. For now one is added by asking the agent; it is listed and removed here.
+        A rule that needs more than one number, such as "flow reads zero while the fan runs" or "too warm during working hours", is written as a formula: press Write a formula, or ask the assistant for it in words.
       </div>
     </div>
     <CriticalPanel operator={operator} rev={0} />
@@ -1768,7 +2113,7 @@ export default function DataQuality() {
       {tab !== "rules" && err ? <div className="err">{err}</div> : null}
       {tab === "clean" && data?.last_error ? <div className="err">The last run of the checks failed: {data.last_error}</div> : null}
       {tab === "rules" ? (
-        <Rules operator={operator} start={ruleStart} onStarted={() => setRuleStart(null)} onAuto={load} />
+        <Rules operator={operator} start={ruleStart} building={scope} onStarted={() => setRuleStart(null)} onAuto={load} />
       ) : !scope ? (
         <div className="panel">
           <Empty>Choose a building. Data is cleaned one building at a time.</Empty>

@@ -4359,6 +4359,45 @@ got there.
   - **Counts say what happened before how many points it touched.** The
     automatic cleaning count names outages and events first.
 
+- **2026-12-14, 0.35.0: three more ways to fill, and a rule written as a
+  formula on the page.** Automatic cleaning and the outage fill dealt
+  with the short gap. What was left was the gap of hours, for which
+  Plenum had no suggestion, and the rule an owner could only get by
+  asking the agent.
+  - **Typical day, from a similar point, from a file.** Each is plain
+    arithmetic a person can be told in a sentence and see on the graph
+    before it is written. No model is trained and nothing is learned
+    between one fill and the next.
+  - **A person picks them; Plenum does not.** None of the three is ever
+    Plenum's suggestion, so none is used by automatic cleaning or by the
+    fill of a whole outage. A typical day is offered first for a long
+    gap ("Try this first") and still waits for Commit. They are opened
+    to automatic cleaning only after they have been looked at on real
+    buildings.
+  - **A typical day is the same time of the week, not a calendar.**
+    Plenum keeps no time zone or occupancy schedule for a building, and
+    seven days back needs neither. The cost is the week either side of a
+    clock change.
+  - **An estimate is moved to meet the good samples either side.** A
+    step at the edge of a fill reads as a fault to the next person and
+    to the spike check.
+  - **A formula's hours are read where the check says.** A time zone on
+    the check, asked for only when the condition names `hour` or
+    `weekday`, was chosen over a time zone on every building: it is one
+    field for the one person who needs it. If Plenum later keeps a
+    building's zone, a check with none set can use it.
+  - **An owner's own program does not run inside Plenum.** Asked for as
+    the natural thing for an advanced user. Code that is uploaded runs
+    with the host's access to the model, the store and the network, and
+    one bad script slows or stops the app; containing it is a product of
+    its own. The formula language is deliberately not a program. The
+    route for a program is outside: read the points, write findings back
+    through a door Plenum controls. That door is not built, and waits
+    for someone to ask for it.
+  - **The new checks that learn what is normal for a point** (unusual
+    for the point, broke its daily pattern, shifted and stayed) are the
+    next release, each off when installed.
+
 - **2026-12-14, 0.34.2: a Haystack source keeps the server's structure,
   and finds it without being told.** Tried on a server with 18,000 points
   the day 0.34.0 was installed: grouped by site alone, it opened as one

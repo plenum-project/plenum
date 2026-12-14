@@ -10,6 +10,8 @@ file, so a formula typed into a browser is safe to keep and to run.
     value = 0 and [Supply Fan Run Status] = on
     abs(change) > 5 and seconds < 120
     value < [Zone Air Temperature Setpoint] - 4
+    value > 78 and hour >= 8 and hour < 18 and weekday <= friday
+    average(60) > 85
 
 What a formula can name:
 
@@ -17,9 +19,15 @@ What a formula can name:
     previous    the sample before it
     change      value - previous
     seconds     seconds since the sample before it
+    hour        the time of day of this sample, 0 up to 24, where the check
+                says the hours are read (half past seven is 7.5) (0.35.0)
+    weekday     the day of the week, monday (1) to sunday (7) (0.35.0)
+    average(n)  the average of this point's value over the n minutes up to
+                this sample (0.35.0)
     [A name]    the value, at that moment, of another point of the same
                 equipment, meter or room: its name, or its Brick class
     on, off, true, false     1, 0, 1, 0
+    monday ... sunday        1 ... 7
 
 and + - * /, parentheses, = != < <= > >=, and or not, abs(x), min(a, b),
 max(a, b).
@@ -39,8 +47,18 @@ from dataclasses import dataclass, field
 
 MAX_LENGTH = 500
 MAX_REFS = 3
-NAMES = ("value", "previous", "change", "seconds")
-_CONSTANTS = {"on": 1.0, "off": 0.0, "true": 1.0, "false": 0.0}
+NAMES = ("value", "previous", "change", "seconds", "hour", "weekday")
+CLOCK = ("hour", "weekday")  # read in a time zone, which the check gives
+MAX_AVERAGE = 24 * 60  # minutes an average looks back, at most
+MAX_AVERAGES = 2
+DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_CONSTANTS = {
+    "on": 1.0,
+    "off": 0.0,
+    "true": 1.0,
+    "false": 0.0,
+    **{d: float(i) for i, d in enumerate(DAYS, 1)},
+}
 _FUNCTIONS = {"abs": 1, "min": 2, "max": 2}
 _COMPARE = ("=", "!=", "<", "<=", ">", ">=")
 _TOKEN = re.compile(
@@ -81,6 +99,7 @@ class _Parser:
         self.toks = _tokens(text)
         self.at = 0
         self.refs: list[str] = []
+        self.averages: set[float] = set()
         self.max_refs = max_refs
         self.this_point = this_point
 
@@ -184,6 +203,22 @@ class _Parser:
                         "name each point the value is made of in [square brackets]"
                     )
                 return ("name", low)
+            if low == "average":
+                if not self.this_point:
+                    raise FormulaError("average is for a check, which looks at one point")
+                said = "average takes minutes: average(60) is the last hour's"
+                if not self.op("("):
+                    raise FormulaError(said)
+                kind, n = self.take()
+                if kind != "num" or not self.op(")"):
+                    raise FormulaError(said)
+                minutes = float(n)
+                if not 1 <= minutes <= MAX_AVERAGE:
+                    raise FormulaError(f"an average is over 1 to {MAX_AVERAGE:,} minutes (a day)")
+                self.averages.add(minutes)
+                if len(self.averages) > MAX_AVERAGES:
+                    raise FormulaError(f"a formula has at most {MAX_AVERAGES} averages")
+                return ("avg", minutes)
             if low in _FUNCTIONS:
                 if not self.op("("):
                     raise FormulaError(f"{low} is a function: {low}(...)")
@@ -205,7 +240,7 @@ class _Parser:
                 )
             raise FormulaError(
                 f"{v!r} is not something a formula can name: there is {', '.join(NAMES)}, "
-                "and another point of the same equipment in [square brackets]"
+                "average(minutes), and another point of the same equipment in [square brackets]"
             )
         if kind == "end":
             raise FormulaError("the formula stops short")
@@ -214,7 +249,7 @@ class _Parser:
 
 def _type(node: tuple) -> str:
     head = node[0]
-    if head in ("num", "name", "ref"):
+    if head in ("num", "name", "ref", "avg"):
         return "number"
     if head in ("and", "or", "not"):
         for part in node[1:]:
@@ -241,6 +276,8 @@ def _text(node: tuple, refs: list[str], outer: int = 0) -> str:
         return _g(node[1])
     if head == "name":
         return node[1]
+    if head == "avg":
+        return f"average({_g(node[1])})"
     if head == "ref":
         return f"[{refs[node[1]]}]"
     if head == "call":
@@ -298,15 +335,29 @@ def uses(node: tuple, name: str) -> bool:
     return any(uses(part, name) for part in node[1:] if isinstance(part, tuple))
 
 
+def averages(node: tuple) -> list[float]:
+    """The minutes of each average(n) a formula's tree has, the shortest first."""
+    if node[0] == "avg":
+        return [node[1]]
+    out: set[float] = set()
+    for part in node[1:]:
+        if isinstance(part, tuple):
+            out.update(averages(part))
+    return sorted(out)
+
+
 def store_sql(node: tuple, columns: dict[str, str], refs: list[str]) -> str:
     """The tree as an expression the store runs. `columns` gives the column
-    for each of NAMES, `refs` the column for each [name], by its place.
+    for each of NAMES and for each `average(n)` (by that spelling, as
+    `_text` writes it), `refs` the column for each [name], by its place.
     Every piece of the result is from here: no text a person typed."""
     head = node[0]
     if head == "num":
         return repr(float(node[1]))
     if head == "name":
         return columns[node[1]]
+    if head == "avg":
+        return columns[f"average({_g(node[1])})"]
     if head == "ref":
         return refs[node[1]]
     if head == "neg":

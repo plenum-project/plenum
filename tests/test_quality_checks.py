@@ -230,3 +230,97 @@ def test_the_agent_the_shell_and_settings_read_the_same_checks(real, capsys, mon
     assert "Hot zone: removed" in capsys.readouterr().out
     assert cli.main(["quality", "checks"]) == 0
     assert "no custom checks" in capsys.readouterr().out
+
+
+# --- 0.35.0: the time of day, the day of the week, an average; and the page ------
+
+
+def test_a_formula_knows_the_clock_and_an_average():
+    f = formula.parse("value > 78 and HOUR >= 7.5 and weekday <= Friday")
+    assert f.text == "value > 78 and hour >= 7.5 and weekday <= 5"
+    assert formula.uses(f.tree, "hour") and formula.uses(f.tree, "weekday")
+    f = formula.parse("average( 60 ) > 85 or average(15) > 90")
+    assert f.text == "average(60) > 85 or average(15) > 90"
+    assert formula.averages(f.tree) == [15.0, 60.0]
+    cols = {"average(60)": "av1", "average(15)": "av0", "hour": "h", "weekday": "d"}
+    assert formula.store_sql(f.tree, cols, []) == "((av1 > 85.0) OR (av0 > 90.0))"
+    for bad, why in (
+        ("average > 1", "average takes minutes"),
+        ("average(value) > 1", "average takes minutes"),
+        ("average(0) > 1", "1 to 1,440 minutes"),
+        ("average(5000) > 1", "1 to 1,440 minutes"),
+        ("average(1) + average(2) + average(3) > 1", "at most 2 averages"),
+    ):
+        with pytest.raises(formula.FormulaError, match=why):
+            formula.parse(bad)
+    # a virtual point has no one point's samples: none of the three is for it
+    for bad in ("[A] * hour", "[A] + average(5)"):
+        with pytest.raises(formula.FormulaError):
+            formula.parse(bad, want="number", this_point=False)
+
+
+@needs_store
+def test_a_check_reads_the_hour_where_it_is_told_and_averages_over_time(real, monkeypatch):  # noqa: F811
+    from plenum.web import build_app
+    from tests.conftest import TEST_URL, signed_in
+
+    db, zat, zsp, store, b = real["db"], real["zat"], real["zsp"], real["store"], real["building"]
+    values = _wiggle(1800)
+    values[600:660] = [78.0 + (i % 5) * 0.1 for i in range(60)]  # 15:58 to 16:57 UTC, a Wednesday
+    _series(db, zat, values)
+    _series(db, zsp, [72.0] * 1800)
+    assert _go(real).buildings[0].found == 0
+    group = "Zone Air Temperature Sensor"
+
+    def look(condition, **kw):
+        return quality_checks.look(db, b, group, condition, START, _at(1800), store=store, **kw)
+
+    # eight in the morning on the west coast is 16:00 UTC: two minutes into the hot hour
+    seen = look("value > 77 and hour >= 8 and weekday = wednesday", time_zone="America/Los_Angeles")
+    assert seen.ok, seen.problems
+    assert [(x.started_at, x.ended_at, x.samples) for x in seen.found] == [(_at(602), _at(659), 58)]
+    assert seen.condition.endswith("(hours and days in America/Los_Angeles)")
+    assert look("value > 77 and weekday = thursday", time_zone="America/Los_Angeles").found == []
+    assert look("value > 77 and hour >= 8").problems == [
+        "the condition names hour or weekday: say the time zone they are read in, such as "
+        "America/Chicago"
+    ]
+    assert "not a time zone" in look("hour > 8", time_zone="Mars/Olympus").problems[0]
+    assert "not a time zone" in look("hour > 8", time_zone="UTC'); --").problems[0]
+    # the average of ten minutes passes 77.5 once all eleven samples in it are hot
+    seen = look("average(10) > 77.5")
+    assert [(x.started_at, x.ended_at) for x in seen.found] == [(_at(610), _at(659))]
+    # a look that starts inside the hot hour still has its whole average behind it
+    late = quality_checks.look(db, b, group, "average(10) > 77.5", _at(630), _at(1800), store=store)
+    assert [(x.started_at, x.ended_at) for x in late.found] == [(_at(631), _at(659))]
+    # what a condition for this group can name: the setpoint, by its class and by its name
+    got = quality_checks.names(db, group)
+    assert (got.group_words, got.points) == (group, 1)
+    assert [(n.name.lower(), n.points) for n in got.names] == [("zone air temperature setpoint", 1)]
+    assert quality_checks.names(db, "no such group").problems
+    # saved with its zone, it finds the same from the next run
+    ask = ("Hot in the morning", group, "value > 77 and hour >= 8")
+    assert quality_checks.set_quality_check(db, *ask, commit=True).problems
+    did = quality_checks.set_quality_check(db, *ask, time_zone="America/Los_Angeles", commit=True)
+    assert did.committed and did.check.time_zone == "America/Los_Angeles"
+    _look_again(real)
+    assert [(f.started_at, f.ended_at) for f in _found(real, since=START)[1]] == [
+        (_at(602), _at(659))
+    ]
+    assert quality_checks.remove_quality_check(db, ask[0], commit=True).committed
+    # the page writes one as asking does: checked as it is typed, tried, then saved
+    monkeypatch.setattr(quality.core, "open_store", lambda conn, actor=None: store)
+    monkeypatch.setattr(store, "close", lambda: None)
+    say = {"name": "Hot hour", "group": group, "condition": "average(10) > 77.5"}
+    with signed_in(build_app(TEST_URL), "viewer") as viewer:
+        names = viewer.get("/api/quality/checks/names", params={"group": group}).json()
+        assert len(names["names"]) == 1
+        assert viewer.post("/api/quality/checks", json=say).status_code == 403
+    with signed_in(build_app(TEST_URL), "operator") as operator:
+        typed = operator.post("/api/quality/checks", json={**say, "condition": "averag(10) > 1"})
+        assert "not something a formula can name" in typed.json()["problems"][0]
+        dry = operator.post("/api/quality/checks", json=say).json()
+        assert not dry["committed"] and dry["check"]["checked"] == 1
+        assert operator.get("/api/quality/checks").json()["checks"] == []
+        done = operator.post("/api/quality/checks", json={**say, "commit": True}).json()
+        assert done["committed"] and done["check"]["set_by"] == "test-operator"

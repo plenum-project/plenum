@@ -989,20 +989,49 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "for a long gap in a sensor an honest gap is often better than an invented "
             "shape, so say so. A missing finding has samples added on the point's interval; "
             "any other has its samples replaced at their own times. Number points only. "
-            "Nothing is changed."
+            "Three more ways (0.35.0), never suggested and never used by automatic "
+            "cleaning: `typical` (what the point usually reads at that time of the week, "
+            "the middle of the last four weeks, moved to meet the good sample either side; "
+            "it needs two weeks of history, and `hint` = `typical` says it is the way to "
+            "look at first for a long gap with no suggestion), `similar` (worked out from "
+            "another point that moves with it: pass `similar` = true to have the other "
+            "number points of the same equipment listed under `others` with how closely "
+            "each moved with this one, 0 to 1, and the closest used; or `other`, a point's "
+            "id, to choose it) and `file` (values the operator has: pass `series`, a list "
+            "of [time, value] with ISO 8601 times; a time with no zone is read in "
+            "`time_zone`, an IANA name, so ask which zone the file is in). Nothing is "
+            "changed."
         ),
     )
     @guard
-    def preview_data_quality_fill(finding: str, value: float | None = None) -> dict[str, Any]:
+    def preview_data_quality_fill(
+        finding: str,
+        value: float | None = None,
+        other: str | None = None,
+        similar: bool = False,
+        series: list[list[Any]] | None = None,
+        time_zone: str | None = None,
+    ) -> dict[str, Any]:
         with db() as conn:
-            return quality_fix_ops.preview(conn, finding, value=value).to_dict()
+            return quality_fix_ops.preview(
+                conn,
+                finding,
+                value=value,
+                other=other,
+                similar=similar,
+                series=series,
+                time_zone=time_zone,
+            ).to_dict()
 
     @server.tool(
         annotations=WRITE,
         description=(
             "Fill one data quality finding's range with estimated samples, by the way the "
             "operator chose after seeing preview_data_quality_fill: never choose the way "
-            "yourself. `method` is manual (with `value`), hold, line or spread. This "
+            "yourself. `method` is manual (with `value`), hold, line, spread, typical, "
+            "similar (with `other`, the other point's id from the preview's `others`) or "
+            "file (with `series` as in the preview, `time_zone` when its times have no "
+            "zone, and `source`, the file's name, for the record). This "
             "changes the analytics store: the samples are written to `point_data` with "
             "`quality` = `estimated` and `source` = `generated`; measured samples they "
             "replace are first copied to `point_data_measured`, which is never deleted "
@@ -1018,10 +1047,24 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         value: float | None = None,
         note: str | None = None,
         commit: bool = False,
+        other: str | None = None,
+        series: list[list[Any]] | None = None,
+        source: str | None = None,
+        time_zone: str | None = None,
     ) -> dict[str, Any]:
         with db() as conn:
             return quality_fix_ops.fill(
-                conn, finding, method, value=value, note=note, by="agent", commit=commit
+                conn,
+                finding,
+                method,
+                value=value,
+                note=note,
+                by="agent",
+                commit=commit,
+                other=other,
+                series=series,
+                source=source,
+                time_zone=time_zone,
             ).to_dict()
 
     @server.tool(
@@ -1135,7 +1178,13 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "brackets another point of the same equipment, meter or room, by its name or its "
             "Brick class, read as it was at that moment: `value = 0 and [Supply Fan Run "
             "Status] = on`. Also + - * /, ( ), = != < <= > >=, and, or, not, abs(x), "
-            "min(a, b), max(a, b). Nothing else: no functions, no text, no dates. "
+            "min(a, b), max(a, b). Since 0.35.0 also `hour` (the time of day, 0 up to 24; "
+            "half past seven is 7.5), `weekday` (`monday` = 1 to `sunday` = 7) and "
+            "`average(n)` (this point's average over the n minutes up to the sample, n up "
+            "to 1440): `value > 78 and hour >= 8 and hour < 18 and weekday <= friday`. A "
+            "condition that names `hour` or `weekday` needs `time_zone`, an IANA name such "
+            "as America/Chicago: ask the operator which, Plenum keeps none for a building. "
+            "Nothing else: no other functions, no text, no dates. "
             "`minutes`: the condition must hold that long, sample after sample; left out, "
             "any one sample counts. Each result is a point, the range, how many samples, and "
             "the lowest and highest value read. `checked` of `points` says how many of the "
@@ -1152,10 +1201,19 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         end: str,
         minutes: float | None = None,
         unit: str | None = None,
+        time_zone: str | None = None,
     ) -> dict[str, Any]:
         with db() as conn:
             return quality_checks_ops.look(
-                conn, building, group, condition, start, end, minutes=minutes, unit=unit
+                conn,
+                building,
+                group,
+                condition,
+                start,
+                end,
+                minutes=minutes,
+                unit=unit,
+                time_zone=time_zone,
             ).to_dict()
 
     @server.tool(
@@ -1164,8 +1222,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "The saved custom data quality checks: each one's name, its group of points, "
             "its condition, how long it must hold, whether it is off, and how many points "
             "in the store it checks. The operator sees them on the Data quality page's "
-            "Rules tab, with the rules, and can remove one there; a check is added or "
-            "changed by asking (set_data_quality_check)."
+            "Rules tab, with the rules, and can write, try, change and remove one there "
+            "(Write a formula); by asking, a check is added or changed with "
+            "set_data_quality_check. `time_zone` is where a check's `hour` and `weekday` "
+            "are read."
         ),
     )
     @guard
@@ -1188,7 +1248,13 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "brackets another point of the same equipment, meter or room, by its name or its "
             "Brick class, read as it was at that moment: `value = 0 and [Supply Fan Run "
             "Status] = on`. Also + - * /, ( ), = != < <= > >=, and, or, not, abs(x), "
-            "min(a, b), max(a, b). Nothing else: no functions, no text, no dates. "
+            "min(a, b), max(a, b). Since 0.35.0 also `hour` (the time of day, 0 up to 24; "
+            "half past seven is 7.5), `weekday` (`monday` = 1 to `sunday` = 7) and "
+            "`average(n)` (this point's average over the n minutes up to the sample, n up "
+            "to 1440): `value > 78 and hour >= 8 and hour < 18 and weekday <= friday`. A "
+            "condition that names `hour` or `weekday` needs `time_zone`, an IANA name such "
+            "as America/Chicago: ask the operator which, Plenum keeps none for a building. "
+            "Nothing else: no other functions, no text, no dates. "
             "off=true keeps the check and stops it finding. The dry run says how many points "
             "it would check; say that before commit=true. Used from the next run, on new "
             "samples. Whether equipment behaves well is fault detection, not data quality: "
@@ -1204,6 +1270,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         unit: str | None = None,
         off: bool = False,
         commit: bool = False,
+        time_zone: str | None = None,
     ) -> dict[str, Any]:
         with db() as conn:
             return quality_checks_ops.set_quality_check(
@@ -1216,6 +1283,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 off=off,
                 by="agent",
                 commit=commit,
+                time_zone=time_zone,
             ).to_dict()
 
     @server.tool(

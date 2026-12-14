@@ -1307,6 +1307,9 @@ _METHOD_WORDS = {
     "hold": "Hold last good value",
     "line": "Straight line",
     "spread": "Counter spread",
+    "typical": "Typical day",
+    "similar": "From a similar point",
+    "file": "From a file",
 }
 
 

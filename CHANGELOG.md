@@ -5,6 +5,55 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.35.0
+
+### More ways to clean, and rules you write yourself
+
+Until now Plenum could fill a gap four ways: a straight line, the last
+value held, a meter's total spread evenly, or a value you type. That is
+right for a few minutes. For a gap of hours it had no suggestion.
+
+**Three more ways to clean**, on the Data quality page under "Pick a way
+to clean it". Each is drawn on the graph before anything is written, and
+each is undone like any other fix.
+
+- **Typical day.** What the point usually reads at that time on that day
+  of the week: the middle of the last four weeks, moved to meet the good
+  readings either side. For a long gap Plenum now starts on this one and
+  marks it "Try this first". It needs two weeks of history.
+- **From a similar point.** Worked out from another point of the same
+  equipment that moves with this one. Plenum shows how closely each
+  candidate follows it and starts with the closest.
+- **From a file.** Readings you have from somewhere else, such as a
+  utility's interval data: a file with a time and a value on each line.
+
+Plenum only uses these when you pick them. What it cleans on its own,
+and the one-press fill of a whole outage, still use the first four.
+
+**Write a formula**, on the Rules tab beside Add a rule, for a rule the
+sentence form cannot say. Until now such a rule could only be made by
+asking the agent.
+
+- Type it, or build it from the words under the box. **Insert a point**
+  lists the other points on the same equipment.
+- It is checked as you type, and a mistake is said in a sentence.
+- **Try it on the last 31 days** shows what it would have flagged before
+  you save it.
+- A formula can now say the time of day and the day of the week
+  (`value > 78 and hour >= 8 and hour < 18 and weekday <= friday`) and
+  an average over time (`average(60) > 85`).
+- **Change** on a check of yours opens it in the same form.
+
+For an assistant: `preview_data_quality_fill` and `fill_data_quality`
+take the new ways (`similar`, `other`, `series`, `time_zone`, `source`),
+and `look_for_data_quality` and `set_data_quality_check` take
+`time_zone`. In a shell: `plenum quality preview` and `fill` take
+`--similar`, `--other`, `--file` and `--tz`; `look` and `custom` take
+`--tz`. Reconnect an AI client to see the new parameters.
+
+Migration 0079. The node packages are unchanged but for the version
+number.
+
 ## 0.34.2
 
 ### A Haystack source keeps the server's structure

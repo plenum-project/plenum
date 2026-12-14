@@ -2881,6 +2881,41 @@ a.button:hover {
   font-size: var(--fs-sm);
 }
 
+/* 0.35.0: a rule written as a formula */
+.q-f-cond {
+  width: 100%;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--fs-lg);
+  resize: vertical;
+}
+.q-f-name {
+  width: 220px;
+}
+.q-f-words {
+  flex: 1 1 320px;
+}
+.q-f-more {
+  font-size: inherit;
+}
+.q-pieces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.q-pieces button {
+  font-family: var(--mono, ui-monospace, monospace);
+}
+.q-tried {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  padding: 8px 10px;
+  border-radius: var(--r);
+  background: var(--bg);
+}
+
 /* 0.33.0: critical points, and what Plenum cleans without asking */
 .q-rules {
   flex: 1 1 0;
