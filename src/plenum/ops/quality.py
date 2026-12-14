@@ -83,7 +83,7 @@ OUTCOME_WORDS = {
 }
 # which findings a list holds: `todo` is what still wants a person (nobody
 # has said, or it is to be fixed at the source and still going on)
-_SHOWN = ("todo", "open", *OUTCOMES, "cleaned", "all")
+_SHOWN = ("todo", "open", *OUTCOMES, "cleaned", "auto", "all")
 OUTAGE_DEVICES = 3  # this many of a node's devices quiet together is one outage
 _AGAIN = dt.timedelta(minutes=30)  # bad again within this: the same finding
 _TOGETHER = dt.timedelta(minutes=5)  # "together": begun, and ended, within this
@@ -915,6 +915,7 @@ class Checked:
     caught_up: bool = False
     found: int = 0  # findings this run added
     cleared: int = 0  # missing findings whose samples arrived late
+    cleaned: int = 0  # findings Plenum cleaned itself, by the owner's rule (0.33.0)
     error: str | None = None
 
 
@@ -1006,7 +1007,7 @@ def run(
     time is looked at 30 days back (the setting), a day at a time, for about
     `budget_s` seconds a run: the next run goes on. Safe to run twice at
     once: the second does nothing."""
-    from plenum.ops import quality_fix
+    from plenum.ops import quality_auto, quality_fix
 
     result = RunResult()
     with conn.cursor() as cur:
@@ -1042,6 +1043,8 @@ def run(
                 _check_building(conn, store, one, newest, deadline)
                 # ranges excluded before exclusions were written to the store (0.20.3)
                 quality_fix.apply_pending(conn, store, bid)
+                # 0.33.0: what the owner's rule lets Plenum clean by itself
+                one.cleaned = quality_auto.run_building(conn, store, bid).findings
             except StoreError as exc:
                 conn.rollback()
                 one.error = str(exc)
@@ -1328,6 +1331,8 @@ class Finding:
     note: str | None = None
     correction: str | None = None  # the correction in the store, to undo it by
     method: str | None = None  # how it was filled, in words
+    critical: bool = False  # a critical point's: never cleaned by Plenum itself, listed first
+    by_rule: bool = False  # Plenum cleaned it itself, by the owner's rule
 
 
 def _one_outcome(outcomes: list[str | None]) -> str | None:
@@ -1350,6 +1355,8 @@ class Group:
     findings: list[Finding] = field(default_factory=list)
     area: str = "mechanical"
     outcome: str | None = None  # the findings' when they agree; `mixed` when not
+    critical: bool = False  # one of its points is critical
+    by_rule: bool = False  # Plenum cleaned every one of them itself
 
 
 @dataclass
@@ -1392,6 +1399,8 @@ class FindingsResult(Result):
     utility: int = 0  # of them, on a meter's points
     mechanical: int = 0  # and on everything else's
     undecided: int = 0  # of them, nobody has said what happens to it
+    critical: int = 0  # of them, on a critical point
+    by_rule: int = 0  # of them, cleaned by Plenum itself
     shown: str = "todo"  # which findings were asked for (see `findings`)
     truncated: bool = False  # more matched than are listed: those going on now come first
     listed: int = 0
@@ -1531,7 +1540,9 @@ def findings(
     source that are still going on; `open` is the undecided alone; `source`,
     `fill`, `exclude` or `dismiss` is the ones decided so; `cleaned` is the
     filled and the excluded together (what changed samples in the store);
-    `all` is everything."""
+    `auto` is what Plenum cleaned itself by the owner's rule; `all` is
+    everything. A finding on a critical point says so, and such lines come
+    first on their device."""
     result = FindingsResult()
     now = _naive(now or dt.datetime.now(dt.UTC))
     if kind and kind not in KINDS:
@@ -1575,9 +1586,10 @@ def findings(
                    ps.row ->> 'owner_name', ps.row ->> 'unit', f.started_at, f.ended_at,
                    f.samples, f.detail, coalesce(cp.connection_id, f.connection_id)::text,
                    ps.row ->> 'owner_kind', n.label,
-                   f.outcome, f.decided_by, f.decided_at, f.note, c.id::text, c.method
+                   f.outcome, f.decided_by, f.decided_at, f.note, c.id::text, c.method,
+                   coalesce(c.auto is not null, false)
             from quality_finding f
-            left join lateral (select id, method from quality_correction
+            left join lateral (select id, method, auto from quality_correction
                                where finding_id = f.id and state = 'done'
                                order by made_at desc limit 1) c on true
             left join point_stream ps on ps.point_id = f.point_id
@@ -1597,6 +1609,7 @@ def findings(
                     when 'all' then true
                     when 'open' then f.outcome is null
                     when 'cleaned' then f.outcome in ('fill', 'exclude')
+                    when 'auto' then f.outcome = 'fill' and c.auto is not null
                     when 'todo' then f.outcome is null
                                      or (f.outcome = 'source' and f.ended_at is null)
                     else f.outcome = %(shown)s
@@ -1622,6 +1635,9 @@ def findings(
                 "select id::text, label from connection where id = any(%s::uuid[])", (list(ids),)
             )
             labels = dict(cur.fetchall())
+        from plenum.ops import quality_auto
+
+        crit = quality_auto.critical_points(cur, bid) if rows else set()
     conn.rollback()
     if device:
         rows = [r for r in rows if r[10] == device]
@@ -1635,11 +1651,13 @@ def findings(
     groups: dict[tuple, Group] = {}
     for row in rows:
         fid, fkind, pid, pname, owner, unit, s, e, samples, detail, dev, okind, _node = row[:13]
-        said, said_by, said_at, note, fix, how = row[13:]
+        said, said_by, said_at, note, fix, how, ruled = row[13:]
         farea = "utility" if okind == "meter" else "mechanical"
         result.total += 1
         result.now += e is None
         result.undecided += said is None
+        result.critical += pid in crit
+        result.by_rule += ruled
         if farea == "utility":
             result.utility += 1
         else:
@@ -1678,6 +1696,8 @@ def findings(
             note=note,
             correction=fix,
             method=_METHOD_WORDS.get(how),
+            critical=pid in crit,
+            by_rule=ruled,
         )
         # what happened together: the same check, begun and ended in the same
         # minutes, and decided the same way
@@ -1708,9 +1728,17 @@ def findings(
             what = f"over {took}" + (", still so" if g.ended_at is None else "")
         g.words = what
         g.outcome = _one_outcome([f.outcome for f in g.findings])
+        g.critical = any(f.critical for f in g.findings)
+        g.by_rule = all(f.by_rule for f in g.findings)
+    for d in devices.values():
+        d.groups.sort(key=lambda g: not g.critical)  # stable: critical first, then as found
     result.devices = sorted(
         devices.values(),
-        key=lambda d: (-sum(g.ended_at is None for g in d.groups), d.label.lower()),
+        key=lambda d: (
+            -sum(g.critical for g in d.groups),
+            -sum(g.ended_at is None for g in d.groups),
+            d.label.lower(),
+        ),
     )
     return result
 

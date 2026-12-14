@@ -76,7 +76,9 @@ Kept: spaces, equipment, points, meters, loops and collections, links,
 attributes and their definitions, mappings, loads, nodes, devices, learned
 points, tuning profiles, Modbus templates, units, virtual points and their
 templates, point adjustments, corrections of stored history, data quality
-rules, custom checks, decisions about findings, fills and exclusions,
+rules, custom checks, critical points, the automatic cleaning switches,
+decisions about findings, fills and exclusions (those Plenum made by the
+owner's rule included, as "Plenum, by rule"),
 sampling rules, streaming, the Wiki, publishes, Brick deviations and
 releases; and, for admins only, settings, users, access tokens,
 credentials and node tokens.

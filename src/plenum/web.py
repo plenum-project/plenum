@@ -49,6 +49,7 @@ from plenum.ops import mqtt as mqtt_ops
 from plenum.ops import node_sync
 from plenum.ops import publish as publish_ops
 from plenum.ops import quality as quality_ops
+from plenum.ops import quality_auto as quality_auto_ops
 from plenum.ops import quality_checks as quality_checks_ops
 from plenum.ops import quality_fix as quality_fix_ops
 from plenum.ops import quality_rules as quality_rules_ops
@@ -690,6 +691,29 @@ class QualityRuleIn(BaseModel):
     hours: float | None = None
     zero_ok: bool | None = None
     intervals: int | None = None
+    commit: bool = False
+
+
+class QualityCriticalIn(BaseModel):
+    group: str | None = None  # a Brick point class
+    on: str | None = None  # the class of what the point is on
+    point: str | None = None  # or one point, by its id
+    critical: bool = True  # false: this one point is not critical
+    remove: bool = False
+    commit: bool = False
+
+
+class QualityAutoIn(BaseModel):
+    on: bool | None = None  # the master switch
+    missing: bool | None = None
+    spike: bool | None = None
+    range: bool | None = None
+    counter: bool | None = None
+    established_days: int | None = None
+    long_days: int | None = None
+    short_minutes: int | None = None
+    long_minutes: int | None = None
+    per_day: int | None = None
     commit: bool = False
 
 
@@ -2844,6 +2868,52 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 zero_ok=body.zero_ok,
                 intervals=body.intervals,
                 unit=body.unit,
+                by=_who(request),
+                commit=body.commit,
+            ).to_dict()
+        )
+
+    # 0.33.0: automatic cleaning. Which points are critical, and the switches
+    # that let Plenum commit its own suggested fill on a small finding. Both
+    # are an operator's to change (required_role: a write), dry unless commit.
+    @app.get("/api/quality/critical")
+    def quality_critical_get():
+        return run(lambda c: quality_auto_ops.critical(c).to_dict())
+
+    @app.post("/api/quality/critical")
+    def quality_critical_post(body: QualityCriticalIn, request: Request):
+        return run(
+            lambda c: quality_auto_ops.set_critical(
+                c,
+                group=body.group,
+                on=body.on,
+                point=body.point,
+                critical=body.critical,
+                remove=body.remove,
+                by=_who(request),
+                commit=body.commit,
+            ).to_dict()
+        )
+
+    @app.get("/api/quality/auto")
+    def quality_auto_get(count: bool = True):
+        return run(lambda c: quality_auto_ops.auto(c, count=count).to_dict())
+
+    @app.post("/api/quality/auto")
+    def quality_auto_post(body: QualityAutoIn, request: Request):
+        return run(
+            lambda c: quality_auto_ops.set_auto(
+                c,
+                on=body.on,
+                missing=body.missing,
+                spike=body.spike,
+                range=body.range,
+                counter=body.counter,
+                established_days=body.established_days,
+                long_days=body.long_days,
+                short_minutes=body.short_minutes,
+                long_minutes=body.long_minutes,
+                per_day=body.per_day,
                 by=_who(request),
                 commit=body.commit,
             ).to_dict()

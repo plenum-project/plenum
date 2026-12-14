@@ -27,7 +27,7 @@ An admin also has **Sign-in** under What: who signed in and out, sign-ins that f
 
 - The value before and after. Activity says that AHU-1 was changed, not that its name was "AHU1" before. A point's formula and a Wiki page keep their own history, and a fill or a correction of stored samples can be undone from where it was made.
 - Anything from before Plenum 0.26.0. The list begins on the day of that upgrade; the page says the date under its heading.
-- Plenum's own work. Samples arriving, the data quality checks finding something, a scheduled job: none of it is a person's change. A finding shows here when someone decides about it.
+- Plenum's own work. Samples arriving, the data quality checks finding something, a scheduled job: none of it is a person's change. A finding shows here when someone decides about it. The one exception is automatic cleaning, when it is turned on (Data quality, Rules): each fix Plenum makes by that rule is listed, as done by "Plenum, by rule".
 - A reading. Who looked at a page is not kept.
 - A proposal, until it is accepted. What was accepted shows as the change it made.
 

@@ -62,6 +62,8 @@ _TABLE = {
     "point_history_correction": "History corrections",
     "quality_rule": "Data quality rules",
     "quality_check": "Custom checks",
+    "quality_critical": "Critical points",
+    "quality_auto": "Automatic cleaning",
     "quality_finding": "Data quality decisions",
     "quality_correction": "Fills and exclusions",
     "sampling_rule": "Sampling rules",
@@ -101,6 +103,7 @@ NOT_KEPT = {
     "sync_list": "a point list that is still arriving",
     "quality_building": "written by the data quality job",
     "quality_point": "written by the data quality job",
+    "quality_trust": "written by the data quality job",
     "quality_point_day": "written by the data quality job",
     "point_stream": "written by the send to the store",
     "point_stream_batch": "written by the send to the store",
@@ -130,6 +133,7 @@ VIA = {
     "agent": "the agent in Plenum",
     "assistant": "an AI assistant",
     "cli": "the command line",
+    "rule": "the owner's rule",
 }
 _EVENT = {
     "login": "signed in",

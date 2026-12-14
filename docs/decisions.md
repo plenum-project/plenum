@@ -4236,3 +4236,49 @@ got there.
   - **Each graph is scaled to what it draws.** With a reading of 900 °F
     taken out, the graph after shows the room's few degrees again; on one
     shared scale it would be a flat line.
+- **2026-12-14, 0.33.0: Plenum may clean small problems by itself, by a
+  rule the owner turns on.** Since 0.20.3 the outcome of a finding was
+  always a person's. On a real building most of those choices are the
+  same press: a short gap, the suggestion, Commit. The owner asked for
+  that work to go away, and for Plenum to move toward running without
+  being watched, carefully.
+  - **A rule, not a judgment.** No model runs inside Plenum and nothing
+    is scored or learned. Plenum applies the suggestion it already shows
+    a person, under limits that are plain numbers. A scheme of levels
+    earned by measured agreement was weighed and set aside as a lot of
+    machinery for the first step.
+  - **Off when installed, and one switch a kind of problem.** Out of
+    range has its own switch, off like the rest: cleaning it can hide a
+    sensor that is failing, and that is the owner's risk to take. A stuck
+    value has no switch.
+  - **How bold Plenum is depends on how long it has known the point.**
+    Time alone: 30 days before it touches a point, a wider limit after
+    90. Seasons and a count of clean days were weighed and left out. The
+    clock starts again when the point's binding, unit or adjustment
+    changes.
+  - **Critical points are never cleaned by rule, and are listed first.**
+    Critical is the class of point and the kind of thing it is on, with
+    a list Plenum comes with and the owner changes. Two levels only.
+  - **The list Plenum comes with is wider than first written down.**
+    Water temperature and water flow are critical on anything, not only
+    on plant equipment: the class vocabulary has no one class for "the
+    plant", and a line a kind of plant equipment would have missed the
+    headers and loops they sit on. Plant power is four lines (chiller,
+    boiler, cooling tower, pump) for the same reason. An owner who finds
+    it too wide removes a line.
+  - **A point with no class is flagged and left.** Plenum cannot say
+    whether it is critical.
+  - **A daily limit a point.** A point that needs a fourth fix in a day
+    has something wrong with it, and hiding that is worse than a gap.
+  - **An undo is a no.** Plenum does not clean again what a person
+    undid.
+  - **Every number is the owner's**, shown as one sentence on the Rules
+    tab. The two-hour ceiling is not: it is where Plenum's suggestion for
+    a sensor ends.
+  - **The count before saving is of what is waiting now**, not of a past
+    period. What would have happened over the last month cannot be said
+    honestly once those findings have been decided by a person.
+  - **No separate switch to keep the rule off one point.** Marking the
+    point critical does it, and says why.
+  - **Recorded as "Plenum, by rule"**, with the limits in force, in the
+    correction, in History and in Activity.

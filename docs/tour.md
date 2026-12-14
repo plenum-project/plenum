@@ -55,7 +55,9 @@ One app; its workflows are listed down the left side:
 - **Data quality** — what Plenum found in the stored samples: missing
   data, flatlines, values out of range, spikes, counter faults, and your
   own checks. You decide what happens to each finding; a fill or an
-  exclusion keeps what was measured and can be undone
+  exclusion keeps what was measured and can be undone. Once you trust
+  it, Plenum can clean the small ones itself, never on the points you
+  mark critical
   ([`docs/data-quality.md`](data-quality.md)).
 - **Trends** — points over time, read from the analytics store: tick
   points from the model, of one building or several, and see them as

@@ -5,6 +5,48 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.33.0
+
+### Automatic cleaning, and critical points
+
+Most of what gets cleaned is the same small thing: a few minutes of
+missing data, Plenum's suggestion, Commit. Plenum can now make that
+press itself. It is **off until you turn it on**.
+
+- **Critical points.** The Rules tab of Data quality has a new section
+  that says which points you cannot afford to have wrong, by the kind of
+  point and what it is on ("Supply Air Temperature Sensor on any AHU").
+  Plenum comes with a list: every point on a meter, water temperature
+  and flow sensors, power on chillers, boilers, cooling towers and
+  pumps, and an air handler's supply air temperature and static
+  pressure. Add to it, remove from it, or mark one point from its graph.
+  What is found on a critical point is listed first, and Plenum never
+  cleans it on its own.
+- **What Plenum cleans without asking.** A switch, a tick for each kind
+  of problem (missing data, spikes, out of range, counter faults) and
+  one sentence of limits. Plenum applies the fix it already suggests,
+  and only to a problem that is over and short, on a point that is not
+  critical, has a class, and has had steady data for a while: 30 days
+  before it touches a point, problems up to 15 minutes then, up to an
+  hour after 90 days, and no more than 3 fixes on one point in a day.
+  Every number is yours to change. A stuck value is never cleaned.
+- **It tells you first.** Before you save, Plenum counts what the next
+  check would clean with your settings and what it would leave for you,
+  and why.
+- **Nothing is hidden.** What Plenum cleaned is listed under **Cleaned
+  by Plenum**, shown in History and in Activity as done by "Plenum, by
+  rule", and has the same Undo as a fix of your own. If you undo one,
+  Plenum does not clean it again. A point starts over when its unit,
+  adjustment or binding changes.
+- **Shell and agent.** `plenum quality critical` and `plenum quality
+  auto`; four new tools for an AI client (`data_quality_critical`,
+  `set_data_quality_critical`, `data_quality_auto`,
+  `set_data_quality_auto`).
+
+Upgrading: install, run `plenum migrate` (migration 0076), restart
+`plenum-web`. Reconnect an AI client to see the new tools. The node
+packages are unchanged but for the version number.
+
 ## 0.32.2
 
 ### The Data quality page is laid out for cleaning
