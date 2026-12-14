@@ -480,9 +480,10 @@ def test_the_help_names_only_controls_the_page_has():
         assert name in page, f"the help names {name!r}, which the page does not have"
     assert {"Check an older range", "Check this range", "Building", "Missing"} <= named
     assert {"Utility", "Mechanical", "Outage"} <= named
-    assert {"Fix at the source", "Exclude", "Not a problem", "Take back"} <= named
-    assert "Do not raise it again" in named
-    assert {"Fill…", "Undo", "History", "Counter spread", "Straight line"} <= named
+    assert {"Needs repair", "Leave blank", "This reading is real", "Take back"} <= named
+    assert "and stop flagging it on this point" in named
+    assert {"Commit this fix", "Undo", "History", "Spread the total", "Straight line"} <= named
+    assert {"Clean", "Rules", "Add a rule", "Save rule"} <= named
 
 
 # --- 0.20.1: what the first building's real samples showed -----------------------

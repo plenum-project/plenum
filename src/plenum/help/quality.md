@@ -7,7 +7,7 @@ Whether the equipment behaved well (a valve hunting, a setpoint not met) is faul
 ## What Plenum looks for
 
 - **Missing**: a sample that was due did not arrive. What is due comes from how the point is kept (**Settings**, Sampling rules): a point kept every minute is due every minute; a point kept on change is due at least once each heartbeat. A gap of three intervals or more is a finding.
-- **Flatline**: a sensor read exactly the same value for a day or more. Temperature, humidity and CO2 sensors; and pressure, flow and power sensors unless the value is zero, which is equipment that is off. A setpoint, a command or a status that does not change is not a finding. A value next to zero, such as 3.5e-44, is read as zero: some devices send that when equipment is off.
+- **Stuck value**: a sensor read exactly the same value for a day or more. Temperature, humidity and CO2 sensors; and pressure, flow and power sensors unless the value is zero, which is equipment that is off. A setpoint, a command or a status that does not change is not a finding. A value next to zero, such as 3.5e-44, is read as zero: some devices send that when equipment is off.
 - **Out of range**: a value its class cannot have (a temperature above 500 °F, a humidity above 100 %), or a sample of a number point that is not a number. A point that keeps going out of range is one finding, not one a time, and it is still going on while it was bad in the last half hour.
 - **Spike**: one or two samples that jump and come straight back.
 - **Counter fault**: a running total (energy, water, gas) that went backwards, or took one step that stands alone, far above the steps either side of it and above the meter's own busiest steps. Equipment starting up takes many large steps in a row and is not a fault. Nor is a counter that rolls over: a drive that counts to 1,000 reads 999.9 and then 0, and that is the device's counter starting again. Under the graph of such a point Plenum says where it rolls over.
@@ -83,7 +83,7 @@ The **History** tab lists every fill and every stretch left blank in the buildin
 
 ## Rules
 
-The **Rules** tab is what counts as a problem. Plenum comes with a rule for each check, by the kind of point and its unit: a temperature below -60 or above 500 °F, a stuck value after a day, missing data after three readings missed in a row. **Show the rules Plenum comes with** lists them.
+The **Rules** tab is what counts as a problem. Plenum comes with a rule for each check, by the kind of point and its unit: a temperature below -60 or above 500 °F, a stuck value after a day, missing data after three readings missed in a row. The button that shows the **rules Plenum comes with** lists them.
 
 A rule of your own changes one check for a group of points: every point of a kind of value, a class of point with every class under it, or one point. The most specific rule wins, and what a rule does not say stays as it was. Rules are for every building.
 

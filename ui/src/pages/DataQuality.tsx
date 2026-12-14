@@ -54,7 +54,7 @@ const KINDS: [string, string][] = [
   ["range", "Out of range"],
   ["spike", "Spike"],
   ["counter", "Counter fault"],
-  ["custom", "A check of your own"],
+  ["custom", "Custom check"],
 ];
 const KIND_WORDS: Record<string, string> = Object.fromEntries(KINDS.filter(([k]) => k));
 // which findings are listed; the first is what still wants a person
