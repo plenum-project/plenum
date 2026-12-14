@@ -269,6 +269,7 @@ def test_the_help_names_only_controls_the_page_has():
                 "SyncSources.tsx",
                 "MqttSources.tsx",  # MQTT sources (0.31.0)
                 "MqttBroker.tsx",  # Plenum's broker (0.32.0)
+                "HaystackSources.tsx",  # Haystack sources (0.34.0)
                 "SyncTree.tsx",  # a sync source's tree on Bind (0.30.1)
                 "BuildingScope.tsx",
                 "App.tsx",

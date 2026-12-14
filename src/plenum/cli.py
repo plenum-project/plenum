@@ -1151,6 +1151,142 @@ def cmd_mqtt(args: argparse.Namespace) -> int:
         return 0 if r.ok else 1
 
 
+def cmd_haystack(args: argparse.Namespace) -> int:
+    """Haystack sources: servers Plenum signs in to and reads stored history
+    from (docs/data-integration.md, Haystack sources)."""
+    from plenum.ops import haystack, sync
+
+    if args.action == "run":
+        import logging
+
+        from plenum import haystack_reader
+
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+        return haystack_reader.run(args.database_url, every=args.every)
+    with connect(args.database_url) as conn:
+        if args.action == "list":
+            r = haystack.haystack_sources(conn)
+            lines = []
+            for s in r.sources:
+                lines.append(
+                    f"{s.code}  {s.label}: {s.status}"
+                    + (f" ({s.last_error})" if s.last_error and s.status == "not connected" else "")
+                )
+                lines.append(
+                    f"  {s.uri}"
+                    + ("" if s.uri.startswith("https") else " (not encrypted)")
+                    + f", login {s.credential or 'none'}"
+                    + (f", signed in the {s.signed_in_as} way" if s.signed_in_as else "")
+                    + (f"; {s.server}" if s.server else "")
+                )
+                learned = (
+                    f"learned {s.learned_at:%Y-%m-%d %H:%M} UTC"
+                    if s.learned_at
+                    else "never learned"
+                ) + (", a learn is asked for" if s.learn_asked_at else "")
+                lines.append(
+                    f"  lists '{s.learn_filter}' grouped by {s.group_tag}; {learned}"
+                    + (f"; {s.learn_error}" if s.learn_error else "")
+                )
+                last = (
+                    f"last round {s.cycle_at:%Y-%m-%d %H:%M} UTC: {s.cycle_points or 0:,} points "
+                    f"in {s.cycle_s or 0:.0f} s, {s.behind:,} still behind"
+                    if s.cycle_at
+                    else "no round yet"
+                )
+                lines.append(
+                    f"  every {s.every_s:,} s, {s.pause_ms:,} ms between requests; {last}; "
+                    f"{s.requests:,} requests ({s.failed:,} not answered)"
+                )
+                lines.append(
+                    f"  {s.points:,} points in {s.groups:,} groups, {s.bound_points:,} bound; "
+                    f"{s.samples:,} samples taken, {s.refused:,} not taken"
+                    + (f" (last: {s.last_refusal})" if s.last_refusal else "")
+                )
+            _emit(args, r, "\n".join(lines) or "no Haystack sources")
+            return 0
+        if args.action == "check":
+            got = haystack.check(conn, args.code)
+            lines = []
+            if got.connected:
+                what = ", ".join(f"{k} {v}" for k, v in sorted(got.server.items()))
+                lines.append(f"signed in to {got.uri} the {got.signed_in_as} way")
+                lines.append(f"  the server says: {what or 'nothing about itself'}")
+                for p in got.points:
+                    where = " / ".join(x for x in (p["group"], p["attributes"].get("equip")) if x)
+                    lines.append(
+                        f"  point {p['name']} ({p['kind']}, {p['unit'] or 'no unit'})"
+                        + (f" in {where}" if where else "")
+                    )
+                if not got.points:
+                    lines.append("  no record matches the source's filter")
+                if got.history:
+                    h = got.history
+                    lines.append(
+                        f"  history of {h['point']}, last day: {h['samples']:,} samples"
+                        + (f", {h['first']} to {h['last']}" if h["samples"] else "")
+                    )
+                lines.append("nothing was written, here or on the server")
+            _emit(args, got, "\n".join(lines), got.problems)
+            return 0 if got.ok else 1
+        if args.action == "learn":
+            r = sync.ask_points(conn, args.code, by=_cli_actor(), commit=args.commit)
+            text = (
+                f"asked {r.code} for its point list: the reader takes it up within seconds"
+                if r.committed
+                else f"would ask {r.code} for its point list\n(dry run; --commit to ask)"
+            )
+            _emit(args, r, text, r.problems)
+            return 0 if r.ok else 1
+        if args.action == "add":
+            r = haystack.add_haystack_source(
+                conn,
+                args.code,
+                args.uri,
+                args.label,
+                args.credential,
+                args.sign_in or "auto",
+                args.ca_file,
+                args.filter,
+                args.group_tag,
+                args.every,
+                args.pause,
+                by=_cli_actor(),
+                commit=args.commit,
+            )
+            text = (
+                f"{'added' if r.committed else 'would add'} Haystack source {r.code} ({r.label})"
+                + (
+                    f"\ntry it with: plenum haystack check {r.code}\n"
+                    f"then list its points with: plenum haystack learn {r.code} --commit"
+                    if r.committed
+                    else "\n(dry run; --commit to add it)"
+                )
+            )
+        else:
+            r = haystack.set_haystack_source(
+                conn,
+                args.code,
+                args.label,
+                args.uri,
+                args.credential,
+                args.sign_in,
+                args.ca_file,
+                args.filter,
+                args.group_tag,
+                args.every,
+                args.pause,
+                {"on": True, "off": False}.get(args.enabled),
+                by=_cli_actor(),
+                commit=args.commit,
+            )
+            text = f"{'changed' if r.committed else 'would change'} Haystack source {r.code}" + (
+                "" if r.committed else "\n(dry run; --commit to change it)"
+            )
+        _emit(args, r, text, r.problems)
+        return 0 if r.ok else 1
+
+
 def cmd_sync(args: argparse.Namespace) -> int:
     """Sync sources: systems that send Plenum their points and samples, with
     their own times (docs/data-integration.md, Sync sources)."""
@@ -3153,6 +3289,55 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--enabled", choices=("on", "off"), help="off: disconnect from its broker")
     _mqtt_fields(x, False)
     s.set_defaults(func=cmd_mqtt)
+
+    s = sub.add_parser(
+        "haystack",
+        help="Haystack sources: servers Plenum signs in to and reads stored history from, "
+        "and the reader itself (docs/data-integration.md)",
+    )
+    yh = s.add_subparsers(dest="action", required=True)
+    yh.add_parser("list", help="the Haystack sources, and what the reader last saw of each")
+    x = yh.add_parser(
+        "run", help="the reader: sign in to every source and read its bound points' history"
+    )
+    x.add_argument(
+        "--every", type=float, default=5.0, help="seconds between looks at the setup (default 5)"
+    )
+    x = yh.add_parser(
+        "check",
+        help="try a source's address and login: sign in, read three points and a day of "
+        "history, write nothing",
+    )
+    x.add_argument("code", help="the Haystack source")
+    x = yh.add_parser("learn", help="ask a source for its point list (one read of its filter)")
+    x.add_argument("code", help="the Haystack source")
+    x.add_argument("--commit", action="store_true", help="ask; the default is a dry run")
+
+    def _haystack_fields(x: argparse.ArgumentParser) -> None:
+        x.add_argument("--label", help="what people call it")
+        x.add_argument("--credential", help="the server login's name in the credential store")
+        x.add_argument(
+            "--sign-in",
+            choices=("auto", "haystack", "station", "basic"),
+            help="how the server signs in (default auto: ask the server)",
+        )
+        x.add_argument("--ca-file", help="for a server with a private certificate: its CA file")
+        x.add_argument("--filter", help="which records Learn lists (default 'point and his')")
+        x.add_argument("--group-tag", help="the tag that groups its points (default siteRef)")
+        x.add_argument("--every", type=int, help="seconds between rounds (default 900)")
+        x.add_argument("--pause", type=int, help="milliseconds between requests (default 250)")
+        x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+
+    x = yh.add_parser("add", help="add a Haystack source")
+    x.add_argument("code", help="a short name: lowercase letters, digits and dashes")
+    x.add_argument("uri", help="where its Haystack service is, such as https://host/haystack")
+    _haystack_fields(x)
+    x = yh.add_parser("set", help="change a Haystack source; only what is given changes")
+    x.add_argument("code", help="the Haystack source")
+    x.add_argument("--uri", help="where its Haystack service is")
+    x.add_argument("--enabled", choices=("on", "off"), help="off: stop reading its server")
+    _haystack_fields(x)
+    s.set_defaults(func=cmd_haystack)
 
     s = sub.add_parser(
         "broker",

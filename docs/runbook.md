@@ -1314,6 +1314,75 @@ Things to know:
 - **Published points may count** against what the system is licensed
   for. Ask its supplier before publishing a whole building.
 
+### 8.14 Haystack sources: reading a server's stored history (0.34.0)
+
+A server that keeps history and answers the open Haystack protocol, such
+as a building controller with a Haystack service installed, is read by
+Plenum: it signs in and reads the stored history of the points that are
+bound. `data-integration.md` (Haystack sources) has the design. It needs
+no node, no VOLTTRON and nothing installed on the server: only a route
+from the Plenum host to the server's HTTPS port, and a user there.
+Plenum never writes to the server and never subscribes to live values.
+
+Nothing is installed or started for it: the web app reads by itself
+(`plenum-web`), and a source added on the screen is taken up within
+seconds. `PLENUM_HAYSTACK=off` in `plenum.env` keeps the web app from
+reading; `plenum haystack run` is the same reader as a command, for a
+site that wants it as a service of its own (the unit in 8.11 with that
+command). One reader reads at a time, whoever started it.
+
+1. **A user on the server for Plenum**, of its own, that may only read,
+   and that sees only what Plenum should bring in. Do not use a person's
+   login: it stops working when that person's password changes, and it
+   can do more than read.
+2. **Check the route** from the Plenum host. Any answer, a redirect to a
+   login page included, means the server is reached:
+
+   ```
+   curl -s -o /dev/null -w "%{http_code}\n" https://server.example.org/haystack/about
+   ```
+3. **The login**, in the credential store (8.6): on Data sources,
+   Haystack, **Credentials**, or in a shell, where the password is asked
+   for and not typed on the line:
+
+   ```
+   /opt/plenum/venv/bin/plenum secrets set plant-login --username plenum --source haystack
+   ```
+4. **The source.** On Data sources, Haystack, **Sources**, **Add a
+   Haystack source…**: the address of the server's Haystack service and
+   the login. Or
+
+   ```
+   plenum haystack add plant https://server.example.org/haystack \
+       --credential plant-login --commit
+   ```
+
+   A server with a private certificate is given its CA file
+   (`--ca-file`). Sign-in is found by asking the server; `--sign-in`
+   names it when that fails (`haystack`, `station`, `basic`).
+5. **Test** it (`plenum haystack check plant`): Plenum signs in, reads
+   the server's name, three points and a day of one point's history, and
+   says what each step returned. Nothing is written.
+6. **Learn** (`plenum haystack learn plant --commit`): one read of the
+   source's filter, `point and his` unless changed. On a server with a
+   very large number of points, narrow the filter to a site first.
+7. **Bind** on Data integration, as for any source. Only a bound point is
+   read. A newly bound point catches up a day a request from as far back
+   as Postgres keeps point data.
+
+**How gently it reads.** One request at a time, one point and at most a
+day of history a request, a pause between requests (250 ms unless
+changed) that grows by itself when the server answers slowly, and a
+round over the bound points every 15 minutes. All of it is on the
+source's **Edit…**. `plenum haystack list` shows, for each source,
+whether Plenum is signed in, the last round, the points still behind and
+the pause in use.
+
+**When it reads "not signed in".** The reason is beside it. The login
+being refused is the user or its password on the server. A certificate
+that cannot be checked needs the CA file. After five unanswered requests
+Plenum stops the round and signs in again a minute later.
+
 ## 9. Publishing: the analytics store
 
 The model is published to ClickHouse by a person, from the *Publish* page
@@ -1957,6 +2026,7 @@ A fresh install needs none of this table.
 | 0.32.2 | none | **The Data quality page is laid out for cleaning.** The page has three tabs. **Clean** lists what was found as sentences; picking one shows the measured trend with the flagged stretch marked, the ways to clean it with the suggested one chosen, and the same trend after cleaning, then one **Commit this fix**. **Rules** holds what counts as a problem, with a form to add or change a rule; these left Settings, which now points there. **History** lists every correction with its Undo. What is stored, the command line and the tools an AI client uses are unchanged, apart from one added filter (`cleaned`). Install, restart `plenum-web`. No migration. The node packages are unchanged but for the version number. |
 | 0.33.0 | 0076 | **Automatic cleaning, and critical points.** The Rules tab of Data quality gains two sections. **Critical points** says which points are handled with care, by the kind of point and what it is on; Plenum comes with a list (meters, plant water temperature and flow, plant power, air handler supply air temperature and static pressure) that an operator changes. What is found on a critical point is listed first. **What Plenum cleans without asking** lets Plenum apply its own suggested fix to small problems that are over, on points that are not critical, have a class and have had steady data for a while. It is **off until an operator turns it on**, with a tick for each kind of problem and every limit adjustable, and it says what the next check would clean before it is saved. What it cleans is listed under **Cleaned by Plenum**, shown in History and Activity as "Plenum, by rule", and has the same Undo. Install, `plenum migrate`, restart `plenum-web`. Nothing changes in how data is cleaned until the switch is turned on. An AI client must reconnect to see the four new tools (`data_quality_critical`, `set_data_quality_critical`, `data_quality_auto`, `set_data_quality_auto`). New shell commands: `plenum quality critical`, `plenum quality auto`. The node packages are unchanged but for the version number. |
 | 0.33.1 | none | **Automatic cleaning counts on a large building.** On a building with a few thousand points the Rules tab said "What it would clean was not counted" with an error from the analytics store, and a run of automatic cleaning would have stopped the same way: Plenum named every point of the building in one question to the store. It now asks a few hundred at a time. Install, restart `plenum-web`. No migration. The node packages are unchanged but for the version number. |
+| 0.34.0 | 0077 | **Haystack sources: Plenum reads a server's stored history.** A fourth kind of data source: a server that already keeps history and answers the open Haystack protocol, such as a building controller with a Haystack service installed. An admin adds one on **Data sources**, under the new **Haystack** kind, or with `plenum haystack add`: the address of its Haystack service and a login from the credential store. **Test** signs in and reads a little; **Learn** lists its points with one read; points are bound on Data integration, where the source opens as a tree. Only a bound point is read: its stored history since the last read, one point and at most one day a request, one request at a time, with a pause that grows when the server answers slowly. No live values are subscribed to and nothing is ever written to the server. Give Plenum a user of its own there that may only read (section 8.14). Nothing is installed or started: `plenum-web` reads by itself. Run `plenum migrate`, restart `plenum-web`; reconnect an AI client to see the four new tools. No new dependency. The node packages are unchanged but for the version number. |
 
 **Swapping the node packages at 0.16.0.** The old and the new Distech
 package hold the same files, so take the old one out first. On the Plenum

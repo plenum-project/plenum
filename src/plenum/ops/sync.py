@@ -175,14 +175,22 @@ def _source_row(cur: psycopg.Cursor, ref: str) -> tuple[str, str, str]:
     return row[0], row[1], row[2]
 
 
-def _sender_only(cur: psycopg.Cursor, nid: str, code: str) -> None:
+def _sender_only(cur: psycopg.Cursor, nid: str, code: str, learn: bool = False) -> None:
     """A token, a project and Learn are a sender's. An MQTT source has no
-    sender outside Plenum (ops.mqtt)."""
+    sender outside Plenum (ops.mqtt). A Haystack source has none either
+    (ops.haystack), but it can be asked for its point list: Plenum's own
+    reader does the Learn (`learn` true)."""
     cur.execute("select 1 from mqtt_source where node_id = %s", (nid,))
     if cur.fetchone():
         raise LookupError(
             f"{code} is an MQTT source: Plenum listens to its broker itself, so it has "
             "no token, project or Learn. Change it under Data sources, MQTT"
+        )
+    cur.execute("select 1 from haystack_source where node_id = %s", (nid,))
+    if cur.fetchone() and not learn:
+        raise LookupError(
+            f"{code} is a Haystack source: Plenum reads its server itself, so it has "
+            "no token or project. Change it under Data sources, Haystack"
         )
 
 
@@ -299,12 +307,14 @@ def ask_points(
     """Learn: ask a sync source for its point list. Plenum does not reach
     into the source, so the ask waits for the sender's next call (`wanted`
     says `send_points`); the list then arrives as it always does. The
-    source's `points_asked_at` stays set until a whole list has ended."""
+    source's `points_asked_at` stays set until a whole list has ended. For
+    a Haystack source the ask is taken up by Plenum's own reader, within
+    seconds."""
     out = SyncSourceWrite(action="learn-sync-source")
     with conn.cursor() as cur:
         try:
             nid, out.code, out.label = _source_row(cur, source)
-            _sender_only(cur, nid, out.code)
+            _sender_only(cur, nid, out.code, learn=True)
         except LookupError as exc:
             out.problems.append(str(exc))
             conn.rollback()
@@ -354,7 +364,10 @@ def sync_sources(conn: psycopg.Connection) -> SyncSourcesResult:
                          and (k.points_at is null or k.points_at < g.points_asked_at)
                         then g.points_asked_at end,
                    k.points,
-                   exists (select 1 from mqtt_source m where m.node_id = n.id),
+                   case when exists (select 1 from mqtt_source m where m.node_id = n.id)
+                        then 'mqtt'
+                        when exists (select 1 from haystack_source h where h.node_id = n.id)
+                        then 'haystack' else 'sender' end,
                    now()
             from acquisition_node n
             left join sync_contact k on k.node_id = n.id
@@ -364,9 +377,9 @@ def sync_sources(conn: psycopg.Connection) -> SyncSourcesResult:
             """,
             (KIND,),
         )
-        for *row, interval_s, scope, asked, listed, mqtt, now in cur.fetchall():
+        for *row, interval_s, scope, asked, listed, via, now in cur.fetchall():
             s = SyncSource(*row)
-            s.via = "mqtt" if mqtt else "sender"
+            s.via = via
             s.interval_s = interval_s or _default_interval(cur)
             s.scope, s.points_asked_at, s.listed = scope, asked, listed
             if s.seen_at is not None:

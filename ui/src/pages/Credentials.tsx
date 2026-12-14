@@ -13,6 +13,7 @@ const KIND_HELP: Record<string, string> = {
 const SOURCE_CREDENTIAL_KINDS: Record<string, string[]> = {
   "distech-rest": ["login"],
   mqtt: ["login"], // a broker's
+  haystack: ["login"], // a Haystack server's
 };
 export const usesCredentials = (source: string) => source in SOURCE_CREDENTIAL_KINDS;
 

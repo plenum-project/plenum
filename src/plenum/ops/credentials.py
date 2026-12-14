@@ -485,9 +485,20 @@ def remove_credential(
                 (row[0],),
             )
             used = [code for (code,) in cur.fetchall()]
+            cur.execute(
+                "select n.code from haystack_source h join acquisition_node n "
+                "on n.id = h.node_id where h.credential_id = %s order by n.code",
+                (row[0],),
+            )
+            reads = [code for (code,) in cur.fetchall()]
         if not r.problems and used:
             r.problems.append(
                 f"the MQTT source {', '.join(used)} logs in with {name!r}; give it another first"
+            )
+        elif not r.problems and reads:
+            r.problems.append(
+                f"the Haystack source {', '.join(reads)} signs in with {name!r}; "
+                "give it another first"
             )
         elif not r.problems:
             _event(cur, "remove", credential=name, actor=actor)  # before: it reads the source

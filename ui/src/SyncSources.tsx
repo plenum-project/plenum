@@ -158,8 +158,8 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
   const load = useCallback(() => {
     syncApi
       .sources()
-      // an MQTT source is held as one, and is set up under MQTT
-      .then((r) => setList(r.sources.filter((s) => s.via !== "mqtt")))
+      // an MQTT source and a Haystack source are held as one, and are set up under their own kind
+      .then((r) => setList(r.sources.filter((s) => s.via === "sender")))
       .catch((e) => setErr((e as Error).message));
   }, []);
   // while a learn is waiting for the sender, look more often

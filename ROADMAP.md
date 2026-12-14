@@ -21,6 +21,10 @@ brought is in [`CHANGELOG.md`](CHANGELOG.md); how the plan got here is in
   Sparkplug B. The
   contract a polled connector implements is
   [`docs/connector-interface.md`](docs/connector-interface.md).
+- **Haystack sources, the rest of it.** 0.34.0 reads the stored history
+  of a server that answers the open Haystack protocol, for the points
+  that are bound. Next: a backfill of older history, and proposing the
+  rebind when a point moved on the server.
 - **An easier first run.** One command that starts Plenum, Postgres and the
   sample building in containers, and a package on PyPI.
 - **More data sources.** Utility data that arrives as files or from a

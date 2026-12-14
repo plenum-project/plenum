@@ -389,6 +389,9 @@ ADMIN_TOOLS = frozenset(
         "remove_broker_login",
         "add_broker_source",
         "set_mqtt_source",
+        "add_haystack_source",
+        "set_haystack_source",
+        "check_haystack_source",
     }
 )
 OPERATOR_READS = frozenset({"read_modbus"})  # reads a live device, like its screen route
@@ -3027,6 +3030,123 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=READ,
         description=(
+            "The Haystack sources: servers that already keep history and answer the open "
+            "Haystack protocol (a building controller with a Haystack service, another "
+            "historian), which Plenum signs in to and reads. Plenum reads only the stored "
+            "history of points a person bound, one small request at a time; it never "
+            "subscribes to live values and never writes to the server. For each: the "
+            "address (uri), the name of its login in the credential store (never the login), "
+            "the filter Learn lists by, the tag that groups its points, how often bound "
+            "points are read (every_s) and the pause between requests (pause_ms), and what "
+            "the reader last saw: status (off; no reader: Plenum is not reading, restart it; "
+            "connected; not connected, with last_error), what the server says it is, the "
+            "last round (cycle_at, cycle_s, cycle_points), how many bound points are still "
+            "catching up (behind), requests and failed ones, samples taken. Its points are a "
+            "tree like a sync source's: learn_sync_source with the source's code asks for "
+            "its point list, sync_tree shows it, bind_points keeps a point's history."
+        ),
+    )
+    @guard
+    def haystack_sources() -> dict[str, Any]:
+        from plenum.ops import haystack
+
+        with db() as conn:
+            return haystack.haystack_sources(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Add a Haystack source: a server Plenum signs in to and reads stored history "
+            "from. `code` is a short name (lowercase letters, digits, dashes) that starts "
+            "its points' paths; `uri` is where the server's Haystack operations are, such "
+            "as https://host/haystack. `credential` names a server login in the credential "
+            "store (source kind haystack): ask the person to add it there, never take a "
+            "password here, and advise a user of Plenum's own that may only read. `sign_in`: "
+            "auto (ask the server; the default), haystack (the protocol's own), station (a "
+            "building controller's web sign-in), basic. `learn_filter` is which records "
+            "Learn lists (default 'point and his': points that keep history); narrow it on "
+            "a large server. `group_tag` is the tag that says what a point belongs to "
+            "(default siteRef). `every_s` (default 900) is how often bound points are read "
+            "for new history, `pause_ms` (default 250) the pause between two requests: "
+            "raise it to go easier on a small controller. A server with a private "
+            "certificate needs its CA file, set on the screen or with `plenum haystack set "
+            "--ca-file`. Nothing is read until Learn is asked for (learn_sync_source), and "
+            "no history until a point is bound. An admin's. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def add_haystack_source(
+        code: str,
+        uri: str,
+        label: str | None = None,
+        credential: str | None = None,
+        sign_in: str = "auto",
+        learn_filter: str | None = None,
+        group_tag: str | None = None,
+        every_s: int | None = None,
+        pause_ms: int | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        from plenum.ops import haystack
+
+        with db() as conn:
+            return haystack.add_haystack_source(
+                conn, code, uri, label, credential, sign_in, None, learn_filter, group_tag,
+                every_s, pause_ms, by="agent", commit=commit,
+            ).to_dict()  # fmt: skip
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Change a Haystack source (`source`: its code); only what is given changes. The "
+            'fields are add_haystack_source\'s. `credential` "" takes the login away. '
+            "`enabled` false: Plenum stops reading the server. The reader takes a change up "
+            "within seconds. An admin's. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_haystack_source(
+        source: str,
+        label: str | None = None,
+        uri: str | None = None,
+        credential: str | None = None,
+        sign_in: str | None = None,
+        learn_filter: str | None = None,
+        group_tag: str | None = None,
+        every_s: int | None = None,
+        pause_ms: int | None = None,
+        enabled: bool | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        from plenum.ops import haystack
+
+        with db() as conn:
+            return haystack.set_haystack_source(
+                conn, source, label, uri, credential, sign_in, None, learn_filter, group_tag,
+                every_s, pause_ms, enabled, by="agent", commit=commit,
+            ).to_dict()  # fmt: skip
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Try a Haystack source's address and login, and write nothing in Plenum or on "
+            "the server: sign in, ask the server what it is, read three of the points Learn "
+            "would list and the last day of the first one's history. Five requests to the "
+            "server. Answers connected, signed_in_as (the sign-in that worked), server, "
+            "points and history, or problems that say why not. An admin's, since it makes "
+            "Plenum connect out with a stored login."
+        ),
+    )
+    @guard
+    def check_haystack_source(source: str) -> dict[str, Any]:
+        from plenum.ops import haystack
+
+        with db() as conn:
+            return haystack.check(conn, source).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
             "Plenum's own MQTT broker, for a site whose devices publish over MQTT and that has "
             "no broker: a standard Mosquitto that Plenum runs. Whether it is switched on, its "
             "status (off; not running: nothing of Plenum is running it, restart Plenum; running; "
@@ -3205,8 +3325,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "reach into the source: the sender is told at its next call and sends the list, "
             "usually within minutes. sync_sources then shows points_asked_at (set while the "
             "ask waits), points_at (when the last whole list ended) and listed (how many "
-            "points it had). Use it when the source has new points. An admin's. Dry run "
-            "unless commit=true."
+            "points it had). Use it when the source has new points. For a Haystack source "
+            "(via = haystack) Plenum's own reader does the asking: one read of the source's "
+            "filter, within seconds. An admin's. Dry run unless commit=true."
         ),
     )
     @guard

@@ -1035,6 +1035,161 @@ brings the broker to it:
 - **Bridging** to another broker, client certificates as logins, and
   topics a device may read (commands to devices).
 
+## Haystack sources (0.34.0)
+
+A fourth way samples arrive: a server that already keeps history and
+answers the open Haystack protocol, read by Plenum. A building controller
+or supervisor with a Haystack service installed (nHaystack is the open
+one) is the case it was built for, and any Haystack server reads the same
+way. Nothing is installed or changed on the server.
+
+| Kind | Who stamps the time | How the samples arrive |
+|---|---|---|
+| A device | Plenum, when it reads the value | A node polls it |
+| A sync source | The source | A sender on the source's side calls Plenum |
+| An MQTT source | The message, or Plenum when it arrives | The source publishes to a broker, and Plenum subscribes |
+| A **Haystack source** | The server, when it stored the sample | Plenum signs in and reads the stored history |
+
+### Stored history, not live values
+
+Plenum reads what the server has **already stored** (`hisRead`), from
+where it last read to now. It does not open watches and does not poll
+current values. Three reasons:
+
+- The server stamped each sample when it measured it, so nothing is lost
+  while Plenum or the network is down: the next read picks up where the
+  last one ended.
+- A subscription to thousands of live values is what makes these services
+  heavy on a controller. A small read of stored rows is the lightest
+  thing that can be asked of one.
+- One path. What arrives is the same whether it is five minutes old or
+  five days old.
+
+The cost: **a point the server keeps no history for has nothing to
+read.** Live sampling of such points is not built, and would be added
+only if a site cannot do without it.
+
+Plenum sends only `about`, `read` and `hisRead`. There is no code that
+writes to a server.
+
+### It is held as a sync source
+
+Exactly as an MQTT source is: an `acquisition_node` of kind `sync`, its
+groups as `connection` rows, its points as `connection_point` rows, its
+samples through `sync.take_samples`. So Learn's list, the tree on Data
+integration, binding, the Historian ID, late samples and
+`plenum.point_data` are the code that was already there. `sync_sources`
+lists it with `via = "haystack"`. A token and a project are refused for
+one (nothing calls Plenum); **Learn is not**: asking for the point list
+is the same call as for a sender (`ask_points`), and the reader answers
+it.
+
+Its own are three tables (migration 0077): `haystack_source`, what a
+person says about the server; `haystack_status`, what the reader last
+saw; `haystack_cursor`, how far each bound point has been asked.
+
+### Signing in
+
+The login is a credential of kind `haystack` in the credential store,
+sealed as every credential is and never returned by the API, the tools or
+the logs. `sign_in` says how the server signs a caller in:
+
+| `sign_in` | What it is |
+|---|---|
+| `auto` (default) | Ask the server: a Haystack challenge is answered the Haystack way, a redirect to a login page with the station sign-in, a Basic challenge with Basic |
+| `haystack` | The protocol's own sign-in (HELLO, SCRAM, a bearer token) |
+| `station` | The web sign-in of a controller station: its login steps with SCRAM-SHA-256, then a session cookie |
+| `basic` | HTTP Basic, over TLS |
+
+The client is `plenum/haystack_client.py`, standard library only. TLS is
+verified; a server with a private certificate is given its CA file
+(`ca_file`). Give Plenum **a user of its own that may only read**, and
+only what it should see.
+
+The station sign-in was proven against a real station (SCRAM-SHA-256,
+then `about`, `read` and `hisRead`). The protocol's own sign-in is tested
+against a stand-in only in this release.
+
+### Learn: one read, when a person asks
+
+Nothing is listed until a person presses **Learn** (or
+`plenum haystack learn CODE --commit`, or `learn_sync_source`). The reader
+then sends one `read` with the source's filter (`learn_filter`, default
+`point and his`: every point that keeps history) and takes the answer
+through `sync.take_points` as one complete listing, so a point the server
+no longer has is marked missing. The protocol has no paging: a server
+with a very large number of points is narrowed with the filter, for
+example to one site. More than 200,000 records in one answer is refused.
+
+Each record becomes a point (`ops/haystack.to_point`):
+
+- **Its id** is the record's id, as the server gives it. On a controller
+  station that is the point's path, so **a point that is renamed or moved
+  there is a new point to Plenum**. Proposing the rebind is not in this
+  release.
+- **Its group** is the value of `group_tag` (default `siteRef`), and its
+  **equipment** the value of `equipRef`. A server that tags neither is
+  grouped by where it keeps the point: the equipment is the component
+  above the point's folder, the group what is above that.
+- **Its name, unit and kind** are the record's (`navName` or `dis`,
+  `unit`, `kind`).
+
+### Reading history, at a pace the server can carry
+
+Only **bound** points are read. The reader (`plenum/haystack_reader.py`)
+is one thread a source in the web app, with the same single-reader lock
+across processes as the MQTT listener (`plenum haystack run` is the same
+reader as a command; `PLENUM_HAYSTACK=off` keeps the web app from
+reading).
+
+- **One request at a time** to a server, never two.
+- **One point and at most one day** a request. A point that is behind
+  catches up a day a request, round after round, until it is current.
+- **A pause between requests** (`pause_ms`, default 250). An answer that
+  takes more than three seconds, or a failed one, doubles the pause, to
+  30 seconds at most; quick answers halve it back. The pause in use is
+  shown.
+- **A round over the bound points every `every_s`** (default 900: history
+  kept every 15 minutes gains one row a round). While any point is behind
+  the next round follows at once.
+- **Five requests unanswered in a row** end the round; the reader signs
+  in again after a minute. One point the server refuses does not stop the
+  others: its error is kept beside it (`haystack_cursor.last_error`).
+- **How far a point has been asked** is `haystack_cursor.asked_through`.
+  It moves to the last sample's time, or past a day that held nothing
+  once that day is more than a day old. A recent empty answer does not
+  move it: history that reaches the server late (a supervisor that
+  collects from its controllers on a schedule) is still found.
+- **A newly bound point starts** as far back as point data is kept in
+  Postgres (`publish.sample_days`, 90 unless changed) and catches up from
+  there. Older history is a backfill, which is not in this release.
+- A server that refuses a range given as two times is asked by whole days
+  instead.
+
+### Its state
+
+`haystack_status` carries: signed in or not and as what, the server's own
+name and version, when the last round ended and how long it took, how
+many points it read and how many are still behind, requests sent and
+failed, the pause in use, and the last error. A group of a Haystack
+source has failed when the reader is not running or is not signed in.
+It is not judged by its newest sample: how many points are behind is
+shown on the source's row.
+
+`plenum haystack check CODE` (the **Test** button, the tool
+`check_haystack_source`) tries a source before anything is bound: it
+signs in, reads `about`, three points and a day of one point's history,
+and reports each step. It writes nothing, here or there.
+
+### Not in 0.34.0
+
+- **Backfill** of history older than what Postgres keeps, to the landing
+  table of the history import.
+- **"This moved"**: proposing the rebind when a point's path changed on
+  the server.
+- **Live values** of points the server keeps no history for.
+- **Writing** anything to a server, in any release.
+
 ## Finding the owner and the points (0.25.1)
 
 Tried on a real building, the form for a new virtual point was slow in
