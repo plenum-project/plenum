@@ -48,7 +48,7 @@ values of points the server keeps no history for. The sign-in of a
 controller station was tried against a real one; the protocol's own
 sign-in was tried against a stand-in only.
 
-Migration 0076. No new dependency. The design is in
+Migration 0077. No new dependency. The design is in
 `docs/data-integration.md` (Haystack sources), the setup in
 `docs/runbook.md` (8.14), and Help has a section for it.
 

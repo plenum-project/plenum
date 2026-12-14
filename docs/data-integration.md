@@ -1084,7 +1084,7 @@ one (nothing calls Plenum); **Learn is not**: asking for the point list
 is the same call as for a sender (`ask_points`), and the reader answers
 it.
 
-Its own are three tables (migration 0076): `haystack_source`, what a
+Its own are three tables (migration 0077): `haystack_source`, what a
 person says about the server; `haystack_status`, what the reader last
 saw; `haystack_cursor`, how far each bound point has been asked.
 
