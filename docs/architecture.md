@@ -80,7 +80,7 @@ coupling.
 ## Two databases, two jobs
 
 **Postgres — the build side.** System of record for the model: spaces,
-equipment, points, meters, their Brick classes, Haystack tags, relationships,
+equipment, points, meters, their Brick classes, relationships,
 identities across source systems, and the provenance of every fact. Also a
 short-retention staging area for incoming samples while they are cleaned
 (status flags attached, duplicates dropped, units normalized, virtual points
@@ -96,7 +96,7 @@ only coupling. Three kinds of tables land there:
 - time-series samples, each row carrying a stable point id, the cleaned value,
   and standardized status flags;
 - flattened dimensions: one row per point with its equipment, equipment type,
-  zone, rooms, floor, building, site, Brick class and Haystack tags, so a query
+  zone, rooms, floor, building, site and Brick class, so a query
   is a single-table filter, not a graph walk;
 - edge lists and a precomputed ancestor closure for the relationships a flat
   row can't hold (one terminal serving several rooms; everything downstream of
@@ -110,7 +110,15 @@ are in `publish.md`.
 
 ## The model
 
-Brick is the ontology; Haystack tags are the field vocabulary. ASHRAE
+Brick is the ontology. Plenum's model is a graph of classed things and
+typed relationships, not a set of tags. The goal is that Plenum reads many
+data sources and the vocabularies they come in, and translates them into
+that one model. Haystack is the first such vocabulary: Plenum can read
+Haystack data and adapt it to Brick. A system that speaks Haystack is a
+data source, its
+points and history are read and placed in the Brick model, and its tags
+are not kept as the model. An attribute
+records the Haystack name it corresponds to, where there is one. ASHRAE
 Standard 223 (published as 223-2026; its ontology is free under Apache 2.0)
 is the standard we watch but don't export to yet: `decisions.md`, 2026-12-09,
 says what Plenum already holds for it and what it lacks.
