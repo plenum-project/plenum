@@ -86,6 +86,20 @@ def shapes(release: bytes) -> Graph:
     return g
 
 
+def _lettered(message: str, base: str, focus: str) -> str:
+    """The message with each thing it names as a letter: X is the thing the
+    finding is about, Y and Z the others, in the order they are named."""
+    letters: dict[str, str] = {focus: "X"}
+
+    def letter(found: re.Match) -> str:
+        iri = found.group(0).strip("<>")
+        if iri not in letters:
+            letters[iri] = "YZWVU"[min(len(letters) - 1, 4)]
+        return letters[iri]
+
+    return re.sub(rf"<?{re.escape(base)}[0-9a-f-]+>?", letter, message)
+
+
 def check(model: Graph, base: str, release: bytes) -> CheckResult:
     try:
         import shifty
@@ -106,8 +120,9 @@ def check(model: Graph, base: str, release: bytes) -> CheckResult:
         severity = severity if severity in ("violation", "warning", "info") else "violation"
         component = str(report.value(res, SH.sourceConstraintComponent) or "").rpartition("#")[2]
         message = " ".join(str(report.value(res, SH.resultMessage) or component).split())
-        # a message that names a thing is one finding per thing: count the kind
-        message = re.sub(rf"<?{re.escape(base)}[0-9a-f-]+>?", "a thing", message)
+        # a message that names things is one finding per thing: count the kind,
+        # with a letter for each thing so the sentence still says which is which
+        message = _lettered(message, base, str(focus))
         message = re.sub(r"^s223:\s*", "", message)
         absent = component in _ABSENT or any(w in message for w in _ABSENT_WORDS)
         kind = "missing" if absent else "broken"
