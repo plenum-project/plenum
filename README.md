@@ -7,7 +7,8 @@
 
 # Plenum GDF
 
-The Grounded Data Foundation for Buildings.
+The Grounded Data Foundation for Buildings. Built to be worked with an AI
+assistant.
 
 [![Release](https://img.shields.io/github/v/release/plenum-project/plenum)](https://github.com/plenum-project/plenum/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
@@ -21,6 +22,8 @@ distributed. Plenum does that for building data: spaces from a space-management
 system, points from BMS controllers, meters, documents — gathered into one
 Brick-modeled store in Postgres, cleaned and related, then published to an
 analytics database where an agent or an analyst can query everything in one place.
+An AI assistant does the gathering, modeling and checking with you; you
+review what it proposes and say go.
 
 **Status: alpha.** Plenum runs against its first buildings on an owner's
 own host: the spatial, mechanical and utility model, live data from BACnet,
@@ -30,6 +33,30 @@ quality, virtual points, trends and diagnostics on top of that. Expect
 changes between releases; [`CHANGELOG.md`](CHANGELOG.md) says what each one
 brings, and the runbook's Upgrading section what each one needs. A new
 kind of source implements [`docs/connector-interface.md`](docs/connector-interface.md).
+
+## Use it with an AI assistant
+
+Plenum is designed to be driven by an AI assistant, and that is how you
+should try it. Modeling a building means thousands of small decisions:
+naming equipment, classifying points, relating what serves what, checking
+the data. An assistant does that work in minutes and you review what it
+proposes. Doing the same by hand in the web app works, but it is slow, and
+it is not what Plenum was built for.
+
+There are two ways in:
+
+- **The agent in the web app**, docked under every page. An admin gives it
+  a model to use, once, under Settings › Model connection.
+- **The assistant you already use**, connected to Plenum's MCP server,
+  which offers what the web app and the command line do.
+  [`docs/connect-an-assistant.md`](docs/connect-an-assistant.md) is the
+  recipe for any client.
+
+Either way you stay in charge. A load is shown as a dry run first, and
+nothing is built until you say go: in the web app the agent builds only on
+the message where you tell it to, and an assistant connected from outside
+can read and dry-run only until an admin allows it to build. Every fact
+records who or what made it, and Activity lists every change.
 
 ## The idea in one paragraph
 
@@ -107,6 +134,23 @@ plenum web                                     # http://127.0.0.1:8420
 It has spaces, an air handler and its boxes, a meter, devices and bound
 points, and no values: nothing is polled.
 
+**Then connect an assistant.** This is the step that shows what Plenum is
+for; clicking through the pages alone does not. Either open Settings ›
+Model connection and give the agent in the web app a model, or connect
+your own assistant
+([`docs/connect-an-assistant.md`](docs/connect-an-assistant.md)). On the
+machine Plenum runs on, an assistant that can start a program needs only
+this, with the same `PLENUM_DATABASE_URL` (Claude Code shown):
+
+```bash
+claude mcp add plenum -e PLENUM_DATABASE_URL="$PLENUM_DATABASE_URL" -- plenum serve
+```
+
+Ask it "Using Plenum, what is in Demo Building, and what is missing?" To
+let it build and not only read and dry-run, run `plenum mcp-builds on`
+(or Settings › MCP › **Allow builds over MCP**), and keep your
+assistant's own approval prompt on.
+
 **The longer way, with the example files.** From a clone of this repository, with Postgres 16 or newer running, a
 database named `plenum` and Node 22 (to build the web app). Every file
 named is in `examples/`, so this runs as written:
@@ -164,9 +208,9 @@ The screens below are the made-up building that `plenum demo` builds.
   be undone. Virtual points are worked out from other points by a formula.
 - **One place to read.** A person publishes the model and its data to
   ClickHouse, where an agent, an analyst or a dashboard reads everything.
-- **Built to be driven by an agent.** The web app, the command line and an
-  MCP server are fronts on one service layer; every load is a dry run until
-  you say go.
+- **Built to be driven by an AI assistant.** The web app, its agent, the
+  command line and an MCP server are fronts on one service layer; every
+  load is a dry run until you say go.
 
 [`docs/tour.md`](docs/tour.md) goes through every page of the web app, how
 devices and points reach the model, using Plenum from an AI assistant, the
