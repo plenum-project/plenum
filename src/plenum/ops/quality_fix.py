@@ -802,6 +802,7 @@ class Correction:
     undone_at: dt.datetime | None = None
     value: float | None = None
     error: str | None = None
+    auto: dict[str, Any] | None = None  # Plenum made it itself: the rule that allowed it
 
 
 @dataclass
@@ -832,7 +833,7 @@ def corrections(conn: psycopg.Connection, building: str, limit: int = 200) -> Hi
             "trim(coalesce(ps.row ->> 'owner_name', '') || ' ' || "
             "coalesce(ps.row ->> 'point_name', 'a removed point')), c.outcome, c.method, "
             "c.samples, c.added, c.first_ts, c.last_ts, c.state, c.made_by, c.made_at, "
-            "c.undone_by, c.undone_at, c.value, c.error "
+            "c.undone_by, c.undone_at, c.value, c.error, c.auto "
             "from quality_correction c left join point_stream ps on ps.point_id = c.point_id "
             "where c.building_id = %s order by c.made_at desc limit %s",
             (bid, limit),

@@ -37,6 +37,7 @@ from plenum.ops import credentials as credential_ops
 from plenum.ops import diagnostics as diagnostics_ops
 from plenum.ops import publish as publish_ops
 from plenum.ops import quality as quality_ops
+from plenum.ops import quality_auto as quality_auto_ops
 from plenum.ops import quality_checks as quality_checks_ops
 from plenum.ops import quality_fix as quality_fix_ops
 from plenum.ops import quality_rules as quality_rules_ops
@@ -894,7 +895,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "person, the ones nobody has decided and the ones to be fixed at the source "
             "that are still going on; `open` the undecided alone; `source`, `fill`, "
             "`exclude` or `dismiss` the ones decided so; `cleaned` the filled and the "
-            "excluded together; `all` everything. On the Data quality page the operator "
+            "excluded together; `auto` what Plenum cleaned itself by the owner's rule "
+            "(data_quality_auto); `all` everything. A finding says `critical` when its "
+            "point is critical (data_quality_critical): those lines come first, and Plenum "
+            "never cleans them itself. `by_rule` says Plenum cleaned it itself. "
+            "On the Data quality page the operator "
             "sees these as Needs attention (`todo`), Cleaned (`cleaned`) and All, and the "
             "outcomes as Needs repair (`source`), This reading is real (`dismiss`), Leave "
             "blank (`exclude`) and a fill: use the page's words with them. Each finding "
@@ -1264,6 +1269,139 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         with db() as conn:
             return quality_rules_ops.remove_quality_rule(
                 conn, check, group, unit=unit, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Which points are critical. A critical point is never cleaned by Plenum itself "
+            "(automatic cleaning leaves it for a person) and what is found on it is listed "
+            "first. A line is a Brick point class (`group`, with every class under it), what "
+            "the point is on (`on`: a class of equipment, meter, loop or system, with every "
+            "class under it), or both; or one point, which can also be said not critical. "
+            "Plenum comes with lines for every point on a meter, water temperature and "
+            "water flow sensors, power on chillers, boilers, cooling towers and pumps, and "
+            "supply air temperature and static pressure on air handling units; an owner "
+            "changes the list. Each line says how many points in the store it covers; "
+            "`points` is how many are critical in all. `groups` and `on` are what a new "
+            "line can be for. The operator sees and edits the same list on the Data quality "
+            "page: Rules tab, Critical points."
+        ),
+    )
+    @guard
+    def data_quality_critical() -> dict[str, Any]:
+        with db() as conn:
+            return quality_auto_ops.critical(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Add a line to the critical points, or take one away (remove=true), when the "
+            "operator asks ('treat every chilled water valve as critical', 'that sensor is "
+            "not critical'). Give `group` (a Brick point class by name), `on` (the class of "
+            "what the point is on: `AHU`, `Meter`, `Chiller`), or both; or `point` (one "
+            "point by its id, `point_id` in data_quality) with critical=false to say it is "
+            "not critical whatever the lines say. The dry run says how many points in the "
+            "store the line covers: tell the operator before committing. Used from the next "
+            "run of the checks. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_data_quality_critical(
+        group: str | None = None,
+        on: str | None = None,
+        point: str | None = None,
+        critical: bool = True,
+        remove: bool = False,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return quality_auto_ops.set_critical(
+                conn,
+                group=group,
+                on=on,
+                point=point,
+                critical=critical,
+                remove=remove,
+                by="agent",
+                commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Automatic cleaning: whether Plenum may commit its own suggested fill on a small "
+            "finding without a person, and by what limits. It is off unless an owner turned "
+            "it on. `auto.on` is the master switch; `kinds` are the kinds of finding "
+            "switched on (missing, spike, range, counter; a stuck value is never cleaned). "
+            "A finding is cleaned only when all of this is true: its kind is on; the point "
+            "is not critical (data_quality_critical); the point has a Brick class of its "
+            "own; the point is established (its unit, adjustment and binding unchanged for "
+            "`established_days`); the finding is over and no longer than `short_minutes` "
+            "(`long_minutes` once the point is `long_days` old); Plenum has a suggestion "
+            "for it (a straight line over a short stretch of a sensor, the last value held "
+            "for a setpoint or command, the total spread for a counter); fewer than "
+            "`per_day` were cleaned on that point in the last day; and no person undid "
+            "Plenum's fix of it before. No model decides: it is a fixed rule. `would` is "
+            "what the next run would clean and `would.left` why the other waiting findings "
+            "are left for a person; `cleaned_7d` is how many Plenum cleaned in the last 7 "
+            "days. What it cleaned is listed by data_quality with outcome=`auto` "
+            "(`by_rule` on a finding), recorded by 'Plenum, by rule' in "
+            "data_quality_corrections with the rule that allowed it (`auto`), and undone "
+            "like any correction (undo_data_quality_correction). The operator sees the "
+            "same on the Data quality page: Rules tab, What Plenum cleans without asking."
+        ),
+    )
+    @guard
+    def data_quality_auto() -> dict[str, Any]:
+        with db() as conn:
+            return quality_auto_ops.auto(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Change the switches and limits of automatic cleaning, when the operator asks "
+            "('let Plenum fill short gaps itself', 'stop automatic cleaning'). What is not "
+            "given stays. `on` is the master switch: false stops all new automatic "
+            "cleaning at once, and what was cleaned stays until it is undone. `missing`, "
+            "`spike`, `range` and `counter` switch one kind of finding. "
+            "`established_days` (30), `long_days` (90), `short_minutes` (15), "
+            "`long_minutes` (60, at most 120) and `per_day` (3) are the limits "
+            "data_quality_auto explains. The dry run counts what the next run would clean "
+            "with the new switches (`would`): always tell the operator that number, and "
+            "that every fix can be undone, before committing. Never turn it on or widen a "
+            "limit unless the operator asked for exactly that. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_data_quality_auto(
+        on: bool | None = None,
+        missing: bool | None = None,
+        spike: bool | None = None,
+        range: bool | None = None,  # noqa: A002 - the check's name
+        counter: bool | None = None,
+        established_days: int | None = None,
+        long_days: int | None = None,
+        short_minutes: int | None = None,
+        long_minutes: int | None = None,
+        per_day: int | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return quality_auto_ops.set_auto(
+                conn,
+                on=on,
+                missing=missing,
+                spike=spike,
+                range=range,
+                counter=counter,
+                established_days=established_days,
+                long_days=long_days,
+                short_minutes=short_minutes,
+                long_minutes=long_minutes,
+                per_day=per_day,
+                by="agent",
+                commit=commit,
             ).to_dict()
 
     @server.tool(
