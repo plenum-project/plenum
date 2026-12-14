@@ -140,11 +140,13 @@ Model connection and give the agent in the web app a model, or connect
 your own assistant
 ([`docs/connect-an-assistant.md`](docs/connect-an-assistant.md)). On the
 machine Plenum runs on, an assistant that can start a program needs only
-this, with the same `PLENUM_DATABASE_URL` (Claude Code shown):
+three things in its form for adding an MCP server:
 
-```bash
-claude mcp add plenum -e PLENUM_DATABASE_URL="$PLENUM_DATABASE_URL" -- plenum serve
-```
+| Field | Value |
+|---|---|
+| Command | `plenum` (the full path, if it is in a virtual environment) |
+| Arguments | `serve` |
+| Environment variable | `PLENUM_DATABASE_URL`, the same value as above |
 
 Ask it "Using Plenum, what is in Demo Building, and what is missing?" To
 let it build and not only read and dry-run, run `plenum mcp-builds on`
