@@ -51,6 +51,7 @@ sign-in was tried against a stand-in only.
 Migration 0077. No new dependency. The design is in
 `docs/data-integration.md` (Haystack sources), the setup in
 `docs/runbook.md` (8.14), and Help has a section for it.
+
 ## 0.33.1
 
 ### Automatic cleaning counts on a large building
