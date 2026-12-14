@@ -319,11 +319,13 @@ function DecideMany({
     }
     setBusy(false);
   }
-  async function fill(commit: boolean) {
+  // critical points are left out unless the person ticks to include them
+  const [crit, setCrit] = useState(false);
+  async function fill(commit: boolean, withCritical = crit) {
     setBusy(true);
     setErr(null);
     try {
-      const r = await qualityApi.fillSuggested(ids, commit);
+      const r = await qualityApi.fillSuggested(ids, commit, withCritical);
       if (r.problems.length) setErr(r.problems[0]);
       if (!commit) setSeen(r.problems.length ? null : r);
       else {
@@ -405,6 +407,25 @@ function DecideMany({
                     .join(", ")}
                   .
                 </div>
+              ) : null}
+              {seen.left["a critical point"] || crit ? (
+                <label className="q-crit">
+                  <input
+                    type="checkbox"
+                    checked={crit}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setCrit(e.target.checked);
+                      void fill(false, e.target.checked);
+                    }}
+                  />{" "}
+                  Include the critical points
+                  <span className="muted">
+                    {crit
+                      ? ` (${seen.critical.toLocaleString()} of these are on a critical point)`
+                      : ": meters and plant points Plenum never cleans on its own. Tick it when you have looked and a short estimate is fine for them too."}
+                  </span>
+                </label>
               ) : null}
               <div className="row">
                 {seen.findings ? (

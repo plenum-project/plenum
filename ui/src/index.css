@@ -3918,3 +3918,6 @@ button.primary:disabled {
   font-size: var(--fs-sm);
   max-width: 62ch;
 }
+.q-crit {
+  display: block;
+}

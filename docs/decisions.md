@@ -4345,8 +4345,11 @@ got there.
   - **It is still the person's call.** They ask for it and see the count
     first. Plenum uses only the way it would have suggested for each
     finding alone; a finding with no suggestion is left.
-  - **Critical points are always left**, as in automatic cleaning. A
-    meter is looked at by a person.
+  - **Critical points are left out unless the person includes them**
+    (changed the same day, 0.34.2; first built as "always left"). The
+    first real outage it was tried on was 142 critical points of 143. The
+    tick is off each time and is a person's; automatic cleaning still
+    never cleans a critical point.
   - **One batch, one undo.** What was filled together is one line of
     History; each correction is still its own record and can be undone
     alone.

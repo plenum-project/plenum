@@ -755,6 +755,7 @@ class ManyResult(Result):
     by_method: dict[str, int] = field(default_factory=dict)  # the way, in words -> findings
     left: dict[str, int] = field(default_factory=dict)  # why not, in words -> findings
     left_points: int = 0  # points with a finding that was left
+    critical: int = 0  # of `findings`, on a critical point (only with include_critical)
     batch: str | None = None  # what was filled together: undo it all by this
     note: str = ""
     committed: bool = False
@@ -961,6 +962,7 @@ def fill_suggested(
     by: str | None = None,
     commit: bool = False,
     store: Store | None = None,
+    include_critical: bool = False,
 ) -> ManyResult:
     """Fill many findings at once, each by the way Plenum suggests for it:
     every point of an outage, or of a line of several points. Which
@@ -969,7 +971,9 @@ def fill_suggested(
     `kind`, when given).
 
     A finding is left for a person, and counted under `left` with the
-    reason, when its point is critical, when Plenum has no suggestion for
+    reason, when its point is critical (unless `include_critical`: the
+    person asking has seen that count and said to fill those too; Plenum
+    on its own never does), when Plenum has no suggestion for
     it (a long gap in a sensor, a point with no good sample either side),
     when it is still going on, or when it is already decided. The rest are
     filled as `fill` would: estimated samples, what was measured kept, the
@@ -1022,7 +1026,7 @@ def fill_suggested(
     able: list[_Finding] = []
     for f in found:
         why = _why_short(f)
-        if why is None and f.point in crit[f.building]:
+        if why is None and f.point in crit[f.building] and not include_critical:
             why = _CRITICAL
         if why:
             leave(f, why)
@@ -1041,6 +1045,7 @@ def fill_suggested(
         result.samples += len(p.t.times)
         words = METHOD_WORDS[p.method]
         result.by_method[words] = result.by_method.get(words, 0) + 1
+        result.critical += p.f.point in crit[p.f.building]
         filled.add(p.f.point)
 
     try:
@@ -1128,6 +1133,10 @@ def _many_words(r: ManyResult, commit: bool) -> str:
             f"{'' if commit else ' would be'} added."
             + (" One undo takes it all back." if commit else " It can be undone in one go.")
         )
+        if r.critical:
+            said += (
+                f" {r.critical:,} of them {'are' if r.critical > 1 else 'is'} on a critical point."
+            )
     else:
         said = "Nothing " + ("was" if commit else "would be") + " filled."
     if r.left:

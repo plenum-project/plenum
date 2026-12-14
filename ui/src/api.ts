@@ -1917,6 +1917,7 @@ export type QualityFilledMany = {
   by_method: Record<string, number>; // the way, in words -> findings
   left: Record<string, number>; // why not, in words -> findings
   left_points: number;
+  critical: number; // of `findings`, on a critical point (only when they were asked for)
   batch: string | null; // what was filled together: one undo, by this
   note: string;
   committed: boolean;
@@ -2133,8 +2134,8 @@ export const qualityApi = {
       body: JSON.stringify({ correction, commit: true }),
     }),
   // every one of these findings by Plenum's suggestion; `commit` false: only count
-  fillSuggested: (ids: string[], commit: boolean) =>
-    call<QualityFilledMany>("/api/quality/fill-suggested", { method: "POST", body: JSON.stringify({ ids, commit }) }),
+  fillSuggested: (ids: string[], commit: boolean, include_critical = false) =>
+    call<QualityFilledMany>("/api/quality/fill-suggested", { method: "POST", body: JSON.stringify({ ids, commit, include_critical }) }),
   undoBatch: (batch: string) =>
     call<{ corrections: number; samples: number; note: string; committed: boolean; problems: string[] }>("/api/quality/undo", {
       method: "POST",

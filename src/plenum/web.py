@@ -713,6 +713,7 @@ class QualityFillManyIn(BaseModel):
     until: str | None = None
     kind: str | None = None
     note: str | None = None
+    include_critical: bool = False  # the person said to fill critical points too
     commit: bool = False
 
 
@@ -2935,6 +2936,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 note=body.note,
                 by=_who(request),
                 commit=body.commit,
+                include_critical=body.include_critical,
             ).to_dict()
         )
 
