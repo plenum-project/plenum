@@ -12,7 +12,8 @@ model holds:
 - what is on a loop or in a system: `s223:hasMember`;
 - a point as a 223 property of what owns it (`s223:hasProperty`), with its
   unit, and where it is read from a BACnet device, the reference to it;
-- equipment that feeds equipment: `s223:connectedTo`, in the direction of flow.
+- equipment that feeds equipment: `s223:connectedTo`, in the direction of flow, said on
+  the unit when an end is a part inside one (see `_outside`).
 
 223 describes far more than that: the inlets and outlets of each equipment,
 the ducts and pipes between them and what flows in each. Plenum does not
@@ -157,12 +158,19 @@ def add_223(
         for eid, loc in cur.fetchall():
             link(eid, "hasPhysicalLocation", loc, equip, space)
         cur.execute("select subject_id::text, predicate, object_id::text from relationship")
-        for s, predicate, o in cur.fetchall():
-            if predicate == "feeds":
-                link(s, "connectedTo", o, equip, equip)
-            elif predicate in ("hasPart", "rec:includes"):
+        rows = cur.fetchall()
+        inside: dict[str, str] = {}
+        for s, predicate, o in rows:
+            if predicate in ("hasPart", "rec:includes"):
                 link(s, "contains", o, equip, equip)
                 link(s, "hasMember", o, system, (*equip, *system))
+                if family.get(s) in equip and family.get(o) in equip:
+                    inside.setdefault(o, s)
+        for s, predicate, o in rows:
+            if predicate == "feeds":
+                ends = _outside(s, o, inside)
+                if ends:
+                    link(ends[0], "connectedTo", ends[1], equip, equip)
         cur.execute(
             """
             select p.id::text, coalesce(p.equipment_id, p.location_id, p.collection_id)::text,
@@ -194,6 +202,32 @@ def add_223(
                 if prop and prop != "presentValue":
                     g.add((ref, BACNET["property-identifier"], Literal(prop)))
     return {"typed": len(family), "untyped": untyped}
+
+
+def _chain(node: str, inside: dict[str, str]) -> list[str]:
+    chain = [node]
+    while chain[-1] in inside and inside[chain[-1]] not in chain:
+        chain.append(inside[chain[-1]])
+    return chain
+
+
+def _outside(s: str, o: str, inside: dict[str, str]) -> tuple[str, str] | None:
+    """Where 223 says a feeds link between a part and something outside its unit.
+
+    223 does not let equipment inside another equipment be connected straight to
+    equipment outside it: the unit is what is connected, and the part is connected
+    within it. Brick has no such rule, so a model may say that a fan inside one unit
+    feeds a box that stands outside it. Each end is therefore raised to the
+    outermost unit the other end is not inside. A link between a unit and its own
+    part is not a connection in 223 and is left out.
+    """
+    up_s, up_o = _chain(s, inside), _chain(o, inside)
+    if o in up_s or s in up_o:
+        return None
+    shared = next((n for n in up_s if n in up_o), None)
+    a = up_s[up_s.index(shared) - 1] if shared else up_s[-1]
+    b = up_o[up_o.index(shared) - 1] if shared else up_o[-1]
+    return (a, b) if a != b else None
 
 
 def export_graph(

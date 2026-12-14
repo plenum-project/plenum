@@ -17,6 +17,8 @@ import {
   type QualityBatch,
   type QualityCheck,
   type QualityCheckNames,
+  type QualityLearn,
+  type QualityLevel,
   type QualityCheckSet,
   type QualityLook,
   type QualityMore,
@@ -1691,12 +1693,195 @@ function AutoPanel({ operator, onDone }: { operator: boolean; onDone: () => void
   );
 }
 
+// A rule that learns (0.37.0): nobody says what is wrong. Plenum takes what
+// is usual from each point's own history and flags what is far from it.
+const LEARNS: [QualityLearn, string, string][] = [
+  ["unusual", "readings far from what the point has read lately", "An hour far outside what this point read in the two weeks before. A sensor reading 95 in a room that sits between 68 and 74."],
+  ["pattern", "readings that are wrong for the time of the week", "An hour far from what this point reads at that time of the week, taken from the four weeks before. A fan that runs at night, or a room that never warms up on a Monday."],
+  ["shift", "a point that moved to a new level and stayed", "Two days running that are both higher, or both lower, than the two weeks before. A sensor that drifted, or a setpoint somebody changed."],
+];
+const LEVELS: [QualityLevel, string][] = [
+  ["low", "only when it is far off"],
+  ["normal", "normally"],
+  ["high", "easily"],
+];
+
+function LearnForm({ start, groups, building, onDone, onCancel }: { start: QualityCheck | null; groups: QualityRuleGroup[]; building: string; onDone: () => void; onCancel: () => void }) {
+  const [name, setName] = useState(start?.name ?? "");
+  const [group, setGroup] = useState(start?.group ?? "");
+  const [unit, setUnit] = useState(start?.unit ?? "");
+  const [method, setMethod] = useState<QualityLearn>(start?.method ?? "unusual");
+  const [level, setLevel] = useState<QualityLevel>(start?.level ?? "normal");
+  const [hours, setHours] = useState(start ? String(start.minutes / 60) : "2");
+  const [dry, setDry] = useState<QualityCheckSet | null>(null);
+  const [seen, setSeen] = useState<QualityLook | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const onePoint = group.startsWith("point:");
+  const kinds = groups.filter((x) => x.target === "class"); // it reads each point's history: a kind of point, not every number
+  const units = onePoint ? [] : (kinds.find((x) => x.group === group)?.units ?? []);
+  const h = Number(hours);
+  const mins = method === "shift" ? undefined : Number.isFinite(h) && hours.trim() !== "" ? Math.round(h) * 60 : 120;
+  const body = useMemo(
+    () => ({ name: name.trim() || "New rule", group, method, level, minutes: mins, unit: onePoint ? undefined : unit || undefined }),
+    [name, group, method, level, mins, unit, onePoint],
+  );
+  useEffect(() => {
+    setDry(null);
+    setSeen(null);
+    setErr(null);
+    if (!group) return;
+    const t = window.setTimeout(() => {
+      qualityApi
+        .setCheck({ ...body, commit: false })
+        .then((res) => (res.problems.length ? setErr(cap(res.problems[0])) : setDry(res)))
+        .catch((e) => setErr((e as Error).message));
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [body, group]);
+  async function tryIt() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await qualityApi.lookCheck({ building, group, method, level, minutes: mins, unit: body.unit, days: LOOK_DAYS });
+      if (res.problems.length) setErr(cap(res.problems[0]));
+      else setSeen(res);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  }
+  async function save() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await qualityApi.setCheck({ ...body, name: name.trim(), commit: true });
+      if (res.problems.length) setErr(cap(res.problems[0]));
+      else onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  }
+  const points = new Set(seen?.found.map((x) => x.point_id)).size;
+  return (
+    <div className="q-ruleform">
+      <b>{start ? `Change "${start.name}"` : "New rule that learns what is usual"}</b>
+      <div className="muted">You do not say what is wrong. Plenum takes what is usual from each point's own history, and flags what is far from it. A point is left alone until it has enough history, and nothing is cleaned by this rule: it only adds to the list.</div>
+      <div className="q-sentence">
+        <label htmlFor="q-l-name">Call it</label>
+        <input id="q-l-name" className="q-f-name" value={name} maxLength={80} disabled={!!start} placeholder="Odd room temperatures" onChange={(e) => setName(e.target.value)} />
+        <label htmlFor="q-l-group">and check</label>
+        <select id="q-l-group" value={group} onChange={(e) => (setGroup(e.target.value), setUnit(""))}>
+          <option value="">choose the points…</option>
+          {start && !kinds.some((x) => x.group === start.group) ? <option value={start.group}>{start.group_words}</option> : null}
+          {kinds.map((x) => (
+            <option key={x.group} value={x.group}>
+              every {x.words} ({x.points.toLocaleString()})
+            </option>
+          ))}
+        </select>
+        {units.length > 1 ? (
+          <>
+            <label htmlFor="q-l-unit">in</label>
+            <select id="q-l-unit" value={unit} onChange={(e) => setUnit(e.target.value)}>
+              <option value="">any unit</option>
+              {units.map((x) => (
+                <option key={x} value={x}>
+                  {x}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : null}
+      </div>
+      <div className="q-sentence">
+        <label htmlFor="q-l-method">Flag</label>
+        <select id="q-l-method" value={method} onChange={(e) => setMethod(e.target.value as QualityLearn)}>
+          {LEARNS.map(([m, w]) => (
+            <option key={m} value={m}>
+              {w}
+            </option>
+          ))}
+        </select>
+        <label htmlFor="q-l-level" data-tip="how far from usual a reading must be. Try it below, and pick the one that flags what you would want to look at">
+          and flag
+        </label>
+        <select id="q-l-level" value={level} onChange={(e) => setLevel(e.target.value as QualityLevel)}>
+          {LEVELS.map(([l, w]) => (
+            <option key={l} value={l}>
+              {w}
+            </option>
+          ))}
+        </select>
+        {method === "shift" ? null : (
+          <>
+            <label htmlFor="q-l-hours">when it lasts at least</label>
+            <input id="q-l-hours" type="number" min="1" max="168" step="1" value={hours} onChange={(e) => setHours(e.target.value)} />
+            <span>hours</span>
+          </>
+        )}
+      </div>
+      <div className="muted">{LEARNS.find(([m]) => m === method)?.[2]}</div>
+      <div className="q-covers">
+        {err ? (
+          <span className="err">{err}</span>
+        ) : dry?.check ? (
+          <>
+            It would watch <b>{dry.check.checked.toLocaleString()}</b> point{dry.check.checked === 1 ? "" : "s"}, in every building.
+            {dry.before ? ` It replaces what "${dry.check.name}" looks for now.` : ""}
+          </>
+        ) : (
+          <span className="muted">Choose which points the rule is for.</span>
+        )}
+      </div>
+      {seen ? (
+        <div className="q-tried">
+          <b>
+            {seen.total
+              ? `In the last ${LOOK_DAYS} days this would have flagged ${seen.total.toLocaleString()} time${seen.total === 1 ? "" : "s"} on ${points.toLocaleString()}${seen.truncated ? " or more" : ""} of this building's ${seen.checked.toLocaleString()} point${seen.checked === 1 ? "" : "s"}.`
+              : `In the last ${LOOK_DAYS} days this would have flagged nothing on this building's ${seen.checked.toLocaleString()} point${seen.checked === 1 ? "" : "s"}. A point with little history is not flagged yet.`}
+          </b>
+          {seen.found.slice(0, 8).map((x, i) => (
+            <div key={i}>
+              <Link to={trendsLink(x.point_id, { start: x.started_at, end: x.ended_at })} data-tip="see it on the graph">
+                {x.owner ? x.owner + " · " : ""}
+                {x.point}
+              </Link>
+              <span className="muted">
+                {" "}
+                {span(x)}, read {x.low === null ? "" : num(x.low)}
+                {x.high !== null && x.high !== x.low ? ` to ${num(x.high)}` : ""}
+                {x.unit ? ` ${x.unit}` : ""}
+                {x.usual_low !== null && x.usual_high !== null ? ` where ${num(x.usual_low)} to ${num(x.usual_high)} is usual` : ""}
+              </span>
+            </div>
+          ))}
+          {seen.total > 8 ? <div className="muted">and {(seen.total - 8).toLocaleString()} more</div> : null}
+        </div>
+      ) : null}
+      <div className="row">
+        <button disabled={busy || !dry?.check || !building} onClick={() => void tryIt()} data-tip={building ? "run it over this building's last 31 days: nothing is saved and nothing is flagged" : "choose a building at the top of the page first"}>
+          Try it on the last 31 days
+        </button>
+        <button className="primary" disabled={busy || !dry?.check || !name.trim()} onClick={() => void save()}>
+          Save rule
+        </button>
+        <button disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
 function Rules({ operator, start, building, onStarted, onAuto }: { operator: boolean; start: RuleStart | null; building: string; onStarted: () => void; onAuto: () => void }) {
   const [got, setGot] = useState<QualityRules | null>(null);
   const [checks, setChecks] = useState<QualityCheck[] | null>(null);
   const [groups, setGroups] = useState<QualityRuleGroup[]>([]);
   const [form, setForm] = useState<RuleStart | null>(null);
   const [formula, setFormula] = useState<QualityCheck | "new" | null>(null);
+  const [learn, setLearn] = useState<QualityCheck | "new" | null>(null);
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -1744,7 +1929,7 @@ function Rules({ operator, start, building, onStarted, onAuto }: { operator: boo
             Plenum comes with rules for each kind of point. Add your own, or change one for a kind of point or for a single point; the most specific rule wins. Rules are for every building.
           </div>
         </div>
-        {operator && !form && !formula ? (
+        {operator && !form && !formula && !learn ? (
           <div className="row">
             <button className="primary" onClick={() => setForm({})}>
               Add a rule
@@ -1752,10 +1937,26 @@ function Rules({ operator, start, building, onStarted, onAuto }: { operator: boo
             <button onClick={() => setFormula("new")} data-tip="for what Add a rule cannot say: two points at once, a time of day, an average">
               Write a formula
             </button>
+            <button onClick={() => setLearn("new")} data-tip="for what nobody can put a number on: Plenum takes what is usual from each point's own history and flags what is far from it">
+              Learn what is usual
+            </button>
           </div>
         ) : null}
       </div>
       {err ? <div className="err">{err}</div> : null}
+      {learn ? (
+        <LearnForm
+          key={learn === "new" ? "new" : learn.id}
+          start={learn === "new" ? null : learn}
+          groups={groups}
+          building={building}
+          onCancel={() => setLearn(null)}
+          onDone={() => {
+            setLearn(null);
+            load();
+          }}
+        />
+      ) : null}
       {formula ? (
         <FormulaForm
           key={formula === "new" ? "new" : formula.id}
@@ -1835,7 +2036,7 @@ function Rules({ operator, start, building, onStarted, onAuto }: { operator: boo
             ))}
             {checks.map((c) => (
               <tr key={c.id}>
-                <td data-tip="a check of your own: a condition that is true of bad data, for a group of points">{c.name}</td>
+                <td data-tip={c.method ? "a rule that learns what is usual for each point, and flags what is far from it" : "a check of your own: a condition that is true of bad data, for a group of points"}>{c.name}</td>
                 <td>{cap(c.group_words)}</td>
                 <td>
                   {c.problem ? (
@@ -1844,7 +2045,7 @@ function Rules({ operator, start, building, onStarted, onAuto }: { operator: boo
                     </span>
                   ) : (
                     <>
-                      <code>{c.words}</code>
+                      {c.method ? cap(c.words) : <code>{c.words}</code>}
                       {c.off ? <span className="pill advisory"> off</span> : null}
                     </>
                   )}
@@ -1857,7 +2058,7 @@ function Rules({ operator, start, building, onStarted, onAuto }: { operator: boo
                 <td className="q-act">
                   {operator ? (
                     <>
-                      <button className="small" disabled={busy} onClick={() => (setForm(null), setFormula(c))}>
+                      <button className="small" disabled={busy} onClick={() => (setForm(null), c.method ? (setFormula(null), setLearn(c)) : (setLearn(null), setFormula(c)))}>
                         Change
                       </button>
                       <button className="small" disabled={busy} onClick={() => void act(() => qualityApi.removeCheck(c.name))} data-tip="what it found stays listed; it finds nothing more">
@@ -1907,7 +2108,7 @@ function Rules({ operator, start, building, onStarted, onAuto }: { operator: boo
         </table>
       )}
       <div className="muted q-lead">
-        A rule that needs more than one number, such as "flow reads zero while the fan runs" or "too warm during working hours", is written as a formula: press Write a formula, or ask the assistant for it in words.
+        A rule that needs more than one number, such as "flow reads zero while the fan runs" or "too warm during working hours", is written as a formula: press Write a formula, or ask the assistant for it in words. For what nobody can put a number on, such as "this room is not reading what it usually does", press Learn what is usual.
       </div>
     </div>
     <CriticalPanel operator={operator} rev={0} />
