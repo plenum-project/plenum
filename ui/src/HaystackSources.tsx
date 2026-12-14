@@ -199,8 +199,8 @@ function SourceForm({
           )}
           {row(
             "Group by",
-            "the tag that says what a point belongs to: each of its values is one group on Data integration. siteRef on most servers. A point with neither this nor an equipment is placed by where the server keeps it",
-            <input className="mono" value={f.group_tag} onChange={(e) => set({ group_tag: e.target.value })} style={{ width: 200 }} />,
+            "where a point is. Leave it: Plenum uses the site, building and floor a point is tagged with, or the folders the server keeps it in. For a server that names its places with other tags, give the tags, outermost first, separated by commas",
+            <input className="mono" value={f.group_tag} onChange={(e) => set({ group_tag: e.target.value })} style={{ width: 320 }} />,
           )}
           {row(
             "Pace",

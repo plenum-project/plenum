@@ -3355,7 +3355,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         x.add_argument("--ca-file", help="for a server with a private certificate: its CA file")
         x.add_argument("--filter", help="which records Learn lists (default 'point and his')")
-        x.add_argument("--group-tag", help="the tag that groups its points (default siteRef)")
+        x.add_argument(
+            "--group-tag",
+            help="the tags that say where a point is, outermost first, separated by commas "
+            "(default siteRef: site, building and floor, as far as the server tags them)",
+        )
         x.add_argument("--every", type=int, help="seconds between rounds (default 900)")
         x.add_argument("--pause", type=int, help="milliseconds between requests (default 250)")
         x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")

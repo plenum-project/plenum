@@ -4355,3 +4355,24 @@ got there.
     person asked.
   - **Counts say what happened before how many points it touched.** The
     automatic cleaning count names outages and events first.
+
+- **2026-12-14, 0.34.2: a Haystack source keeps the server's structure,
+  and finds it without being told.** Tried on a server with 18,000 points
+  the day 0.34.0 was installed: grouped by site alone, it opened as one
+  list of every room in a hospital.
+  - **Automatic first.** The place tags a record carries (site, building,
+    floor) are used in that order with nothing set. A setting a person
+    must know to change is not structure kept; it is structure offered.
+  - **Real folders, not long names.** The levels are stored as a list
+    beside the group and the page nests them. A name with the levels
+    joined in it is still one line among hundreds.
+  - **The group stays the unit.** A group is still one row on Data
+    sources and one thing to switch off; a folder is only what groups
+    share, built on the page. Nothing else that reads groups changed.
+  - **Said by the list, not by the kind of source.** `group_path` is a
+    field of a sync source's point list, so a sender can say it too. The
+    separator of a name is never parsed: a building called
+    "Adult/Children's" would be cut in two.
+  - **No migration, and one cost.** A server with building or floor tags
+    gets differently named groups at its next Learn, so points bound from
+    it under 0.34.0 are bound again. The release was hours old.
