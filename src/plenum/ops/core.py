@@ -36,6 +36,12 @@ class MigrateResult(Result):
 def migrate(conn: psycopg.Connection) -> MigrateResult:
     """Apply pending migrations (always commits; a migration is not a model fact)."""
     applied = _migrate(conn)
+    # ASHRAE 223 (0.36.0) needs no step of its own: where no 223 release is
+    # loaded yet, the copy inside Plenum is
+    from plenum.s223.load import ensure_loaded
+
+    if ensure_loaded(conn):
+        conn.commit()
     return MigrateResult(applied=applied, current=sorted(applied_migrations(conn)))
 
 
@@ -334,10 +340,22 @@ class ExportResult(Result):
 
 
 def export_brick(
-    conn: psycopg.Connection, out: str | Path | None = None, base: str = "urn:plenum:"
+    conn: psycopg.Connection,
+    out: str | Path | None = None,
+    base: str = "urn:plenum:",
+    s223: bool = False,
 ) -> ExportResult:
-    """Serialize the model as Brick Turtle; to a file if `out` is given."""
+    """Serialize the model as Brick Turtle; to a file if `out` is given.
+    `s223`: say it in ASHRAE 223 as well, on the same things (each has its
+    Brick class and its 223 class, Brick's relations and 223's): one file
+    for a reader of either standard."""
     graph = export_graph(conn, base)
+    if s223:
+        from plenum.s223.export import add_223
+        from plenum.s223.load import ensure_loaded
+
+        ensure_loaded(conn)
+        add_223(graph, conn, base)
     conn.rollback()  # read-only
     result = ExportResult(triples=len(graph), base=base)
     if out is not None:

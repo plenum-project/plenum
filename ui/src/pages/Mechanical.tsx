@@ -21,6 +21,7 @@ import {
 import { can, useMe } from "../auth";
 import ClassPicker from "../ClassPicker";
 import HistorianId from "../HistorianId";
+import MediumSelect from "../MediumSelect";
 import Aliases from "../Aliases";
 import EquipmentFacts from "../EquipmentFacts";
 import { ClassIcon } from "../icons";
@@ -1107,7 +1108,14 @@ export default function Mechanical() {
   }
 
   // a heading and its links; nothing at all when there are none
-  function linkList(title: string, refs: MechRef[], unlink: ((r: MechRef) => void) | null) {
+  // `flows`: for a list of feeds links, which way the link runs for one of
+  // its rows, so the row can say what flows along it (0.36.0)
+  function linkList(
+    title: string,
+    refs: MechRef[],
+    unlink: ((r: MechRef) => void) | null,
+    flows?: (r: MechRef) => { subject: string; object: string },
+  ) {
     if (refs.length === 0) return null;
     return (
       <>
@@ -1131,6 +1139,21 @@ export default function Mechanical() {
                   </span>
                 )}{" "}
                 <span className="muted">{r.label}</span>
+                {flows ? (
+                  <>
+                    {" "}
+                    <MediumSelect
+                      medium={r.medium}
+                      label={r.medium_label}
+                      canEdit={canEdit}
+                      busy={busy}
+                      onPick={(m) => {
+                        const { subject, object } = flows(r);
+                        void run(() => api.setMedium(subject, object, m));
+                      }}
+                    />
+                  </>
+                ) : null}
                 {canEdit && unlink ? (
                   <button className="x" disabled={busy} data-tip="remove this link (neither end is removed)" onClick={() => unlink(r)}>
                     <X size={12} strokeWidth={2} aria-label="remove link" />
@@ -1791,7 +1814,12 @@ export default function Mechanical() {
                   {zone.label}
                   {zone.located_in ? ` · ${zone.located_in.name}` : ""}
                 </div>
-                {linkList("Supplied by", zone.supply, (r) => void run(() => api.link(r.id, zone.id, "feeds", true)))}
+                {linkList(
+                  "Supplied by",
+                  zone.supply,
+                  (r) => void run(() => api.link(r.id, zone.id, "feeds", true)),
+                  (r) => ({ subject: r.id, object: zone.id }),
+                )}
                 {canEdit ? (
                   picking === "zsupply" ? (
                     <EquipmentPicker
@@ -1809,7 +1837,12 @@ export default function Mechanical() {
                     </button>
                   )
                 ) : null}
-                {linkList("Exhausted by", zone.exhaust, (r) => void run(() => api.link(zone.id, r.id, "feeds", true)))}
+                {linkList(
+                  "Exhausted by",
+                  zone.exhaust,
+                  (r) => void run(() => api.link(zone.id, r.id, "feeds", true)),
+                  (r) => ({ subject: zone.id, object: r.id }),
+                )}
                 {canEdit ? (
                   picking === "zexhaust" ? (
                     <EquipmentPicker
@@ -1967,6 +2000,7 @@ export default function Mechanical() {
                   "Fed by",
                   eq.fed_by,
                   (r) => void run(() => api.link(r.id, eq.id, "feeds", true)),
+                  (r) => ({ subject: r.id, object: eq.id }),
                 )}
                 {canEdit ? (
                   picking === "source" ? (
@@ -1990,6 +2024,7 @@ export default function Mechanical() {
                   "Feeds",
                   eq.feeds,
                   (r) => void run(() => api.link(eq.id, r.id, "feeds", true)),
+                  (r) => ({ subject: eq.id, object: r.id }),
                 )}
                 {canEdit ? (
                   picking === "feeds" ? (

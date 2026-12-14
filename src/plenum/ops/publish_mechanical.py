@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import Any
 
 import psycopg
@@ -25,6 +26,7 @@ from plenum.ops import publish as core
 from plenum.ops.mechanical import HISTORIAN, INCLUDES, PART
 
 NODE, EDGE = "_serves_node", "_serves_edge"  # kept in Postgres; not store tables
+PASSES = "*"  # an edge's medium when the edge is not a link of its own
 
 
 @dataclass
@@ -182,21 +184,27 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
 
     known = set(equipment) | set(loops) | set(places)
     cur.execute(
-        "select r.predicate, r.subject_id::text, r.object_id::text from relationship r "
+        "select r.predicate, r.subject_id::text, r.object_id::text, lower(m.label) "
+        "from relationship r left join s223_class m on m.iri = r.medium "
         "where r.predicate = any(%s) order by 1, 2, 3",
         (["feeds", PART, INCLUDES],),
     )
     feeds: list[tuple[str, str]] = []
+    # what a person recorded as flowing along a feeds link (0.36.0), in the
+    # words of ASHRAE 223's medium: "air", "chilled water"
+    recorded: dict[tuple[str, str], str] = {}
     part_of: dict[str, str] = {}  # equipment -> the equipment it is a part of
     system_of: dict[str, str] = {}  # loop -> its system
     members: dict[str, list[str]] = {}  # loop or system -> equipment
     on_loops: dict[str, list[str]] = {}  # equipment -> loops
     zone_rooms: dict[str, list[str]] = {}
-    for pred, s, o in cur.fetchall():
+    for pred, s, o, medium in cur.fetchall():
         if s not in known or o not in known:
             continue  # an end that is removed, a meter, or metered only
         if pred == "feeds":
             feeds.append((s, o))
+            if medium:
+                recorded[(s, o)] = medium
         elif s in zones:
             if o in places:
                 zone_rooms.setdefault(s, []).append(o)
@@ -221,6 +229,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
     #   S  onto the supply side of a space: equipment to a space, a zone to its room
     #   X  off the exhaust side: a space to equipment, a room to its zone
     edges: list[tuple[str, str, str]] = []
+    made: set[tuple[str, str]] = set()  # a zone and its room: not a link anyone recorded
     for s, o in feeds:
         if s in equipment and o in equipment:
             edges.append((s, o, "E"))
@@ -232,8 +241,10 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
         for room in rooms:
             if z in fed_zones:
                 edges.append((z, room, "S"))
+                made.add((z, room))
             if z in feeding_zones:
                 edges.append((room, z, "X"))
+                made.add((room, z))
     linked = {n for s, o, _ in edges for n in (s, o)}
 
     def building_of(node: str) -> str | None:
@@ -313,7 +324,9 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                 "object_building_code": code(ob),
             }
 
-        def link(s: str, predicate: str, o: str, scope: core._Scope = scope) -> None:
+        def link(
+            s: str, predicate: str, o: str, scope: core._Scope = scope, medium: str | None = None
+        ) -> None:
             scope.add(
                 "relationship",
                 {
@@ -322,6 +335,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                     "predicate": predicate,
                     "object_id": o,
                     "object_name": name(o),
+                    "medium": medium,
                 }
                 | ends(s, o),
             )
@@ -453,7 +467,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
             )
         for s, o in feeds:  # as stored; owned by the building of the upstream end
             if building_of(s) == b:
-                link(s, "feeds", o)
+                link(s, "feeds", o, medium=recorded.get((s, o)))
 
         # what `serves` is worked out from when the store is loaded
         for node in sorted(n for n in linked if building_of(n) == b):
@@ -483,7 +497,10 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
             )
         for s, o, side in sorted(edges):
             if building_of(s) == b:
-                scope.add(EDGE, {"up": s, "down": o, "side": side})
+                # `medium`: what was recorded on the link; PASSES for a zone
+                # and its room, which carry whatever reached the zone
+                medium = PASSES if (s, o) in made else recorded.get((s, o))
+                scope.add(EDGE, {"up": s, "down": o, "side": side, "medium": medium})
     core._class_rows(cur, [model.scopes[b] for b in asked], used)
     return model
 
@@ -513,9 +530,11 @@ def serves(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> list[dic
     """
     by_id = {n["id"]: n for n in nodes}
     out_of: dict[str, list[tuple[str, str]]] = {}
+    along: dict[tuple[str, str], str | None] = {}  # what was recorded on each link
     for e in edges:
         if e["up"] in by_id and e["down"] in by_id:
             out_of.setdefault(e["up"], []).append((e["down"], e["side"]))
+            along[(e["up"], e["down"])] = e.get("medium")
     for links in out_of.values():
         links.sort(key=lambda x: (by_id[x[0]]["name"], x[0]))
     rows: list[dict[str, Any]] = []
@@ -557,7 +576,9 @@ def serves(nodes: list[dict[str, Any]], edges: list[dict[str, Any]]) -> list[dic
                     "downstream_kind": down["kind"],
                     "downstream_class_label": down["class_label"],
                     "downstream_building_code": down["building_code"],
-                    "medium": _medium([by_id[n] for n in path]),
+                    "medium": _medium(
+                        [by_id[n] for n in path], [along.get(h) for h in pairwise(path)]
+                    ),
                     "hops": len(path) - 1,
                     "routes": max(1, sum(n for (node, _), n in routes.items() if node == end)),
                     "path": " > ".join(by_id[n]["name"] for n in path),
@@ -620,9 +641,16 @@ def _routes(start: _State, into: dict[_State, list[_State]]) -> dict[_State, int
     return ways
 
 
-def _medium(path: list[dict[str, Any]]) -> str | None:
-    """What one loop carries along the whole chain: the medium of the loops
+def _medium(path: list[dict[str, Any]], links: list[str | None] | None = None) -> str | None:
+    """What flows along the whole chain.
+
+    Where a person recorded a medium on every link of the chain and they are
+    all the same one, that medium (0.36.0): it is what was said, link by
+    link. Otherwise what one loop carries along it: the medium of the loops
     every equipment on it shares, when they agree on exactly one."""
+    said = [m for m in links or () if m != PASSES]
+    if said and all(said) and len(set(said)) == 1:
+        return said[0]
     shared: set[tuple[str, str]] | None = None
     for n in path:
         if n["kind"] != "equipment":

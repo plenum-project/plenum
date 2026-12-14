@@ -559,6 +559,28 @@ class LinkIn(BaseModel):
     predicate: str = "feeds"
     remove: bool = False
     commit: bool = True
+    medium: str | None = None  # on a new feeds link: what flows along it (0.36.0)
+
+
+class MediumIn(BaseModel):
+    """What flows along `subject feeds object`; `medium` None takes it away."""
+
+    subject: str
+    object: str
+    medium: str | None = None
+    commit: bool = True
+
+
+class S223ClassIn(BaseModel):
+    brick_class: str
+    s223_class: str | None = None  # None: this class has no 223 class here
+    clear: bool = False  # back to what Plenum ships
+    note: str | None = None
+    commit: bool = True
+
+
+class S223CheckIn(BaseModel):
+    building: str
 
 
 class ZoneIn(BaseModel):
@@ -585,6 +607,7 @@ ADMIN_WRITE = (
     "/api/settings",
     "/api/nodes",
     "/api/brick/upgrade",
+    "/api/s223/release",
     "/api/sync-sources",
     "/api/mqtt-sources",
     "/api/mqtt-broker",
@@ -1949,9 +1972,24 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     @app.post("/api/mechanical/links")
     def mechanical_link(body: LinkIn, request: Request):
         fn = ops.unrelate if body.remove else ops.relate
+        more = {"medium": body.medium} if body.medium and not body.remove else {}
         return run(
             lambda c: fn(
-                c, body.subject, body.predicate, body.object, by=_who(request), commit=body.commit
+                c,
+                body.subject,
+                body.predicate,
+                body.object,
+                by=_who(request),
+                commit=body.commit,
+                **more,
+            ).to_dict()
+        )
+
+    @app.post("/api/mechanical/medium")
+    def mechanical_medium(body: MediumIn, request: Request):
+        return run(
+            lambda c: ops.set_medium(
+                c, body.subject, body.object, body.medium, by=_who(request), commit=body.commit
             ).to_dict()
         )
 
@@ -2044,6 +2082,58 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     @app.post("/api/brick/upgrade/discard")
     def brick_upgrade_discard():
         return run(lambda c: ops.brick_upgrade_discard(c).to_dict())
+
+    # ASHRAE 223 beside Brick (0.36.0). Reading is every signed-in user's;
+    # the check and an owner's Brick-to-223 answers are an operator's; loading
+    # a release is an admin's (ADMIN_WRITE). A release file comes in the
+    # request itself, as Brick's does.
+
+    @app.get("/api/s223")
+    def s223_state():
+        return run(lambda c: ops.s223_checks(c).to_dict())
+
+    @app.get("/api/s223/mediums")
+    def s223_mediums(q: str | None = None):
+        return run(lambda c: ops.s223_mediums(c, q).to_dict())
+
+    @app.get("/api/s223/crosswalk")
+    def s223_crosswalk(q: str | None = None):
+        return run(lambda c: ops.s223_crosswalk(c, q).to_dict())
+
+    @app.post("/api/s223/crosswalk")
+    def s223_crosswalk_set(body: S223ClassIn, request: Request):
+        return run(
+            lambda c: ops.set_s223_class(
+                c,
+                body.brick_class,
+                body.s223_class,
+                clear=body.clear,
+                by=_who(request),
+                note=body.note,
+                commit=body.commit,
+            ).to_dict()
+        )
+
+    @app.post("/api/s223/check")
+    def s223_check(body: S223CheckIn, request: Request):
+        return run(lambda c: ops.s223_check(c, body.building, by=_who(request)).to_dict())
+
+    @app.post("/api/s223/release")
+    async def s223_load(request: Request, file: UploadFile | None = None, commit: bool = False):
+        from starlette.concurrency import run_in_threadpool
+
+        from plenum.ops.s223 import MAX_RELEASE_BYTES
+
+        raw, name, who = None, None, _who(request)
+        if file is not None:
+            raw = await file.read(MAX_RELEASE_BYTES + 1)
+            if len(raw) > MAX_RELEASE_BYTES:
+                raise HTTPException(status_code=413, detail="a 223 release file is under 1 MB")
+            name = safe_name(file.filename, "223p.ttl")
+        return await run_in_threadpool(
+            run,
+            lambda c: ops.s223_load(c, raw=raw, source=name, by=who, commit=commit).to_dict(),
+        )
 
     # Approved deviations from Brick (0.12.1). Reading is every signed-in
     # user's; approving and revoking are an operator's (required_role: a

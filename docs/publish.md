@@ -229,7 +229,7 @@ walked. The closure of `feeds`, zone membership and room membership.
 | `downstream_kind` | `equipment`, `zone` or `room` |
 | `downstream_class_label` | |
 | `downstream_building_code` | |
-| `medium` | The medium of the loop every equipment on the chain is on, when there is exactly one |
+| `medium` | What flows along the chain, when known: the medium recorded on every link of it when they all carry the same one (0.36.0), else the medium of the loop every equipment on the chain is on, when there is exactly one |
 | `hops` | Links in the shortest chain; 1 for a direct link |
 | `routes` | How many different chains run from this upstream to the downstream (0.15.1). More than 1: it reaches the downstream more than one way. It does not say what else feeds the downstream: that is the rows where the thing is downstream (0.15.2) |
 | `path` | ONE chain as names, the shortest, for a person and for checking: `AHU-2A > SVV-246 > Zone 246 > D2305` |
@@ -260,6 +260,19 @@ What was settled in building it (0.14.1):
   the air handler sends the box no hot water. A row per shared medium, as
   first written here, would state that it does. Those pairs have one row
   and an empty `medium`; `loop_member` says what is on which loop.
+- **A recorded medium is said link by link, and wins (0.36.0).** A person
+  can now record what flows along a `feeds` link, as a medium of ASHRAE
+  223. `relationship.medium` carries it on that link, in the standard's
+  label in lower case (`air`, `chilled water`). A `serves` row takes it
+  when every link of its chain has one recorded and they are all the same;
+  a zone and its room are not links of their own and carry whatever reached
+  the zone. One link with nothing recorded, or two mediums along the chain,
+  and the row falls back to the loop rule above. Null still means "not
+  known", never "nothing flows".
+- **223 adds facts to the tables, not tables.** The 223 class of a type is
+  one column of `class`. Inlets, outlets and connections, when Plenum holds
+  them, will be walked at publish into these same `serves` rows: a reader
+  of the store never follows a pipe.
 - **`serves` is worked out when the store is loaded**, from the links each
   published building owns, not kept per building. A chain that crosses
   buildings is there whenever both are published, whichever was published
@@ -431,6 +444,7 @@ by. The first stop for turning what a person typed into the right thing.
 | `definition` | Plain English, from the release that defines it |
 | `parent_class_id` | The class it is a kind of |
 | `origin` | `brick`, `rec` or `owner` |
+| `s223_class_id` | The ASHRAE 223 class things of this type are written as (`s223:AirHandlingUnit`), from the nearest type above it that has one; null when none does (0.36.0) |
 
 ### The full record
 
@@ -441,7 +455,8 @@ everything, for the question they do not cover.
   `class_id`, `class_label`, `building_id`, `building_code`, `area`.
 - **`relationship`** — one row per link, as stored: `subject_id`,
   `subject_name`, `predicate` (Brick's name), `object_id`, `object_name`,
-  and the building of each end.
+  the building of each end, and on a `feeds` link `medium`: what flows
+  along it where a person recorded it (0.36.0), null otherwise.
 - **`attribute`** — one row per extra fact on a thing: `entity_id`,
   `entity_name`, `key`, `label`, `value_text`, `value_number`, `unit`.
 

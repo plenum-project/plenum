@@ -4419,6 +4419,54 @@ got there.
     gets differently named groups at its next Learn, so points bound from
     it under 0.34.0 are bound again. The release was hours old.
 
+- **2026-12-14, 0.36.0: ASHRAE 223 beside Brick, and a medium on a feeds
+  link.** 223 was published as 223-2026; the 2026-12-09 entry said watch
+  it and build nothing. This is the first of two releases that build it.
+  - **Beside Brick, not in place of it.** Brick stays the ontology the
+    model is built in and the pages offer. 223 is the same model said a
+    second way: Brick says what a thing is and what its points mean, 223
+    says how equipment is connected. One model, two standards on the same
+    things, in one export when asked.
+  - **Everything of 223 comes from its file.** Classes, mediums, roles
+    and domains are rows read from the standard's ontology, in tables of
+    their own (`s223_class`): not in `brick_class`, which feeds every
+    class picker. A copy ships inside Plenum and `plenum migrate` loads
+    it, so an upgrade has no extra step and a host with no route out
+    works. A later release is a file an admin checks and then loads; a
+    class it drops is kept and marked, because a link may name it.
+  - **The crosswalk is a table, and an owner can overrule it.** Which
+    223 class a Brick class is written as ships with Plenum and is
+    inherited down Brick's own class tree. No maintained Brick-to-223
+    table was found to take instead; this one is Plenum's and is short.
+  - **This reverses 2026-11-10 on one point: a link may carry a
+    medium.** Then: Brick's `feeds` has no medium and Plenum adds none.
+    Now a `feeds` link may carry one of 223's mediums, because 223 has
+    the vocabulary and a handover in 223 will say it. It is recorded by a
+    person and never derived, which was the objection then: which loop a
+    link runs through cannot be worked out, and still is not.
+  - **Nothing is made up to conform.** 223 requires inlets, outlets and
+    connections on every equipment. Plenum does not hold them, so the
+    export has none and the check says so. A finding is "against the
+    standard" or "not recorded yet", never added together: a model built
+    in Plenum has hundreds of the second kind and none is a fault.
+  - **A second validator, as an extra.** 223's rules took `pyshacl`
+    about a minute for a thousand statements and over four for 1,700;
+    `shifty` took one to two seconds for the same models. The check uses
+    `shifty` (the `s223` extra), per building, and keeps its last result.
+    QUDT, which 223's rules read, ships with Plenum (CC BY 4.0).
+  - **The store keeps its shape.** A medium is one column on
+    `relationship` and the existing one on `serves`; a 223 class is one
+    column on `class`. The reader of the store is an agent that reads
+    flat tables with every chain already walked, and that stays true
+    when connections arrive: they are walked at publish.
+  - **Left for the next 223 release:** reading a complete 223 file in as
+    a dry run, storing inlets, outlets, connections and junctions,
+    writing them back out, a quantity kind on each point, and a medium in
+    the 223 file (it belongs on an inlet or a connection, and there are
+    none yet). A findings-before-and-after comparison when a 223 release
+    is checked, as Brick's upgrade has, is also left: the check of a
+    release today says what it changes in classes.
+
 - **2026-12-14: a first look with `docker compose up`.** The first thing
   an outsider asked for, and public issue 12: seeing Plenum took Postgres,
   a Python environment and four commands.

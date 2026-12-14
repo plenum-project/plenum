@@ -35,7 +35,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=wheel /dist/ /tmp/dist/
-RUN pip install --no-cache-dir "$(ls /tmp/dist/plenum-*.whl)[brick,xlsx]" \
+RUN pip install --no-cache-dir "$(ls /tmp/dist/plenum-*.whl)[brick,s223,xlsx]" \
  && rm -rf /tmp/dist
 
 # Plenum runs as its own user and keeps what it writes (the master key, the

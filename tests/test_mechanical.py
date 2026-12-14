@@ -821,6 +821,7 @@ def test_the_help_names_only_controls_the_screen_has():
             "MechDiagram.tsx",
             "HistorianId.tsx",
             "EquipmentFacts.tsx",
+            "MediumSelect.tsx",
             "PointDetail.tsx",  # a point, to read: it is changed on Data integration
         )
     )
