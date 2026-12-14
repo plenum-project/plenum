@@ -124,9 +124,42 @@ in what order. An AI assistant reading the repository starts at
 
 ## Quick start
 
-**The five-minute look.** With the package installed with its `brick` extra and an empty database
-(`PLENUM_DATABASE_URL` set), four commands give you a made-up building to
-click through ([`docs/demo.md`](docs/demo.md)):
+**The five-minute look, with Docker.** One command starts Plenum, its
+database and a made-up building on your own computer. It needs
+[Docker](https://docs.docker.com/get-started/get-docker/) and nothing else
+([`docs/docker.md`](docs/docker.md)):
+
+```bash
+git clone https://github.com/plenum-project/plenum
+cd plenum
+docker compose up
+```
+
+It ends by printing an address, `http://localhost:8420`, and a sign-in:
+the username `admin` and a password made up on your computer and shown
+that once. No password ships with Plenum. This is a first look, on your
+computer only; a real install is under [Installing](#installing).
+
+**Then connect an assistant.** This is the step that shows what Plenum is
+for; clicking through the pages alone does not.
+
+- **The agent in the web app:** open Settings › Model connection, choose
+  the provider, name the model and paste your own key. No key ships with
+  Plenum. Then **Show agent**, at the top of any page.
+- **The assistant you already use:** one that starts a program needs two
+  things in its form for adding an MCP server, the command `docker` and
+  the arguments `exec -i plenum plenum serve`. One that connects to an
+  address uses `http://localhost:8420/mcp` and a token from Settings ›
+  Access tokens ([`docs/connect-an-assistant.md`](docs/connect-an-assistant.md)).
+
+Ask it "Using Plenum, what is in Demo Building, and what is missing?" To
+let your own assistant build and not only read and dry-run, turn on
+Settings › MCP › **Allow builds over MCP**, and keep its approval prompt
+on.
+
+**The same look without Docker.** With the package installed with its `brick` extra and an empty database
+(`PLENUM_DATABASE_URL` set), four commands give you the same building
+([`docs/demo.md`](docs/demo.md)):
 
 ```bash
 plenum migrate
@@ -138,10 +171,8 @@ plenum web                                     # http://127.0.0.1:8420
 It has spaces, an air handler and its boxes, a meter, devices and bound
 points, and no values: nothing is polled.
 
-**Then connect an assistant.** This is the step that shows what Plenum is
-for; clicking through the pages alone does not. Either open Settings ›
-Model connection and give the agent in the web app a model, or connect
-your own assistant
+Then connect an assistant, as above: Settings › Model connection for the
+agent in the web app, or your own assistant
 ([`docs/connect-an-assistant.md`](docs/connect-an-assistant.md)). On the
 machine Plenum runs on, an assistant that can start a program needs only
 three things in its form for adding an MCP server:

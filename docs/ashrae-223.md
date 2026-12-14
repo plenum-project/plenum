@@ -77,6 +77,9 @@ the Brick check uses, which needs about a minute for a thousand statements;
 the export and the published columns all work, and the page says the check
 cannot run.
 
+The library installs ready-built on Linux (x86-64 and ARM), Windows and
+Apple-silicon Macs. The container image (`docs/docker.md`) has it.
+
 The check is per building, and its last result is kept and shown until the
 next one. Measured on published example models, a model of 8,000 statements
 takes about 7 seconds and 700 MB of memory, and one of 35,000 statements

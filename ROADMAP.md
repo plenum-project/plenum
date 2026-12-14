@@ -32,8 +32,9 @@ brought is in [`CHANGELOG.md`](CHANGELOG.md); how the plan got here is in
   file in, with each equipment's inlets and outlets and the ducts and
   pipes between them, storing it and writing it back out.
   [`docs/ashrae-223.md`](docs/ashrae-223.md) says what is covered today.
-- **An easier first run.** One command that starts Plenum, Postgres and the
-  sample building in containers, and a package on PyPI.
+- **An easier first run.** `docker compose up` starts Plenum, Postgres and
+  the sample building in containers ([`docs/docker.md`](docs/docker.md)).
+  Next: a package on PyPI.
 - **More data sources.** Utility data that arrives as files or from a
   utility's own service, and further live sources as sites ask for them.
 - **A faster test suite**, so that a contributor's pull request is checked
