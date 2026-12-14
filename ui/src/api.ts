@@ -1931,8 +1931,8 @@ export type QualityDecided = {
   committed: boolean;
   problems: string[];
 };
-// A sensitivity rule (0.20.3): what a check takes for a finding, for a group
-// of points. Set by asking the agent; read in Settings.
+// A rule (0.20.3): what a check takes for a finding, for a group of points.
+// Read and set on the Data quality page's Rules tab (0.32.2), or by asking.
 export type QualityRule = {
   id: string;
   check: QualityKind;
@@ -1941,14 +1941,40 @@ export type QualityRule = {
   group_words: string;
   unit: string | null;
   off: boolean;
+  low: number | null;
+  high: number | null;
+  size: number | null;
+  hours: number | null;
+  zero_ok: boolean | null;
+  intervals: number | null;
   words: string;
   set_by: string | null;
   set_at: string | null;
   points: number; // points in the store its group has
   problem: string | null;
 };
+// what a rule can be for, of the points in the store: a kind of value or a
+// Brick class, with how many points it has and the units they are in
+export type QualityRuleGroup = { group: string; words: string; target: "kind" | "class"; points: number; units: string[] };
+export type QualityRuleIn = {
+  check: string;
+  group: string;
+  unit?: string;
+  remove?: boolean;
+  off?: boolean;
+  low?: number;
+  high?: number;
+  size?: number;
+  hours?: number;
+  zero_ok?: boolean;
+  intervals?: number;
+  commit: boolean;
+};
+// a rule set or taken away, or on a dry run what would be
+export type QualityRuleSet = { rule: QualityRule | null; before: string | null; note: string; committed: boolean; problems: string[] };
 // A saved custom check (0.20.6): a condition, true of a bad sample, for a
-// group of points. Set by asking the agent; read in Settings.
+// group of points. Set by asking the agent; read and removed on the Data
+// quality page's Rules tab.
 export type QualityCheck = {
   id: string;
   name: string;
@@ -1980,7 +2006,11 @@ export const qualityApi = {
   decide: (ids: string[], outcome: QualityOutcome | "open", note?: string, again = false) =>
     call<QualityDecided>("/api/quality/decide", { method: "POST", body: JSON.stringify({ ids, outcome, note, again, commit: true }) }),
   rules: () => call<QualityRules>("/api/quality/rules"),
+  ruleGroups: () => call<{ groups: QualityRuleGroup[] }>("/api/quality/rules/groups"),
+  setRule: (body: QualityRuleIn) => call<QualityRuleSet>("/api/quality/rules", { method: "POST", body: JSON.stringify(body) }),
   checks: () => call<{ checks: QualityCheck[] }>("/api/quality/checks"),
+  removeCheck: (name: string) =>
+    call<{ committed: boolean; problems: string[] }>("/api/quality/checks/remove", { method: "POST", body: JSON.stringify({ name, commit: true }) }),
   preview: (finding: string, value?: number) => call<QualityPreview>(`/api/quality/preview${q({ finding, value })}`),
   fill: (finding: string, method: string, value?: number, note?: string) =>
     call<QualityFixed>("/api/quality/fill", { method: "POST", body: JSON.stringify({ finding, method, value, note, commit: true }) }),

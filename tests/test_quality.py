@@ -480,9 +480,10 @@ def test_the_help_names_only_controls_the_page_has():
         assert name in page, f"the help names {name!r}, which the page does not have"
     assert {"Check an older range", "Check this range", "Building", "Missing"} <= named
     assert {"Utility", "Mechanical", "Outage"} <= named
-    assert {"Fix at the source", "Exclude", "Not a problem", "Take back"} <= named
-    assert "Do not raise it again" in named
-    assert {"Fill…", "Undo", "History", "Counter spread", "Straight line"} <= named
+    assert {"Needs repair", "Leave blank", "This reading is real", "Take back"} <= named
+    assert "and stop flagging it on this point" in named
+    assert {"Commit this fix", "Undo", "History", "Spread the total", "Straight line"} <= named
+    assert {"Clean", "Rules", "Add a rule", "Save rule"} <= named
 
 
 # --- 0.20.1: what the first building's real samples showed -----------------------
@@ -800,6 +801,74 @@ def test_a_rule_is_set_by_asking_and_used_from_the_next_run(real):
     assert gone.ok and gone.before == "a finding above 140 °F"
     assert quality_rules.quality_rules(db).rules == []
     assert not quality_rules.remove_quality_rule(db, "range", cls, unit="°F").ok
+
+
+@needs_store
+def test_a_rule_is_set_on_the_page_as_it_is_by_asking(real):
+    """0.32.2: the Rules tab of the Data quality page sets and removes a
+    rule through the web app; before, a rule could only be asked for."""
+    from plenum.ops import quality_checks
+
+    db = real["db"]
+    _series(db, real["zat"], _wiggle(1800))
+    _series(db, real["zsp"], [72.0] * 1800)
+    _go(real)
+    cls = "brick:Zone_Air_Temperature_Sensor"
+    rule = {"check": "range", "group": cls, "unit": "°F", "low": 40, "high": 110}
+    assert quality_checks.set_quality_check(
+        db, "Hot room", "Zone Air Temperature Sensor", "value > 95", by="sam", commit=True
+    ).ok
+    app = build_app(TEST_URL)
+    with signed_in(app, "viewer") as viewer:
+        # what a rule can be for is read by anyone; setting one is an operator's
+        groups = {g["group"]: g for g in viewer.get("/api/quality/rules/groups").json()["groups"]}
+        assert groups["kind:number"]["points"] == 2
+        assert (groups[cls]["words"], groups[cls]["points"], groups[cls]["units"]) == (
+            "Zone Air Temperature Sensor",
+            1,
+            ["°F"],
+        )
+        assert viewer.post("/api/quality/rules", json={**rule, "commit": True}).status_code == 403
+        gone = {"name": "Hot room", "commit": True}
+        assert viewer.post("/api/quality/checks/remove", json=gone).status_code == 403
+    with signed_in(build_app(TEST_URL), "operator") as operator:
+        # a dry run says how many points the rule covers and saves nothing
+        dry = operator.post("/api/quality/rules", json=rule).json()
+        assert not dry["committed"] and dry["problems"] == []
+        assert (dry["rule"]["points"], dry["rule"]["words"]) == (
+            1,
+            "a finding below 40 °F or above 110 °F",
+        )
+        assert operator.get("/api/quality/rules").json()["rules"] == []
+        # what cannot be a rule is refused in words, as it is when asked for
+        bad = operator.post("/api/quality/rules", json={**rule, "low": 200}).json()
+        assert bad["problems"] == ["low is below high"]
+        assert operator.post("/api/quality/rules", json={**rule, "commit": True}).json()[
+            "committed"
+        ]
+        (one,) = operator.get("/api/quality/rules").json()["rules"]
+        assert (one["group"], one["unit"], one["low"], one["high"]) == (cls, "°F", 40, 110)
+        assert one["set_by"] == "test-operator"
+        # set again it is changed, and the answer says what it was
+        again = operator.post("/api/quality/rules", json={**rule, "high": 120, "commit": True})
+        assert again.json()["before"] == "a finding below 40 °F or above 110 °F"
+        assert len(operator.get("/api/quality/rules").json()["rules"]) == 1
+        # taken away: its points go back to what Plenum comes with
+        off = {"check": "range", "group": cls, "unit": "°F", "remove": True, "commit": True}
+        assert operator.post("/api/quality/rules", json=off).json()["committed"]
+        assert operator.get("/api/quality/rules").json()["rules"] == []
+        assert operator.post("/api/quality/rules", json=off).json()["problems"]
+        # a check of one's own is listed and taken away there too
+        assert [c["name"] for c in operator.get("/api/quality/checks").json()["checks"]] == [
+            "Hot room"
+        ]
+        assert operator.post("/api/quality/checks/remove", json=gone).json()["committed"]
+        assert operator.get("/api/quality/checks").json()["checks"] == []
+        # the list of what was cleaned is asked for by one word
+        got = operator.get(
+            "/api/quality", params={"building": real["building"], "outcome": "cleaned"}
+        )
+        assert got.json()["problems"] == [] and got.json()["total"] == 0
 
 
 @needs_store

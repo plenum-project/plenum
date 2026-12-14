@@ -21,11 +21,11 @@ its kind of value, then the defaults. What a rule does not say stays as the
 less specific had it, so "above 600" keeps the default "below".
 
 The shape is the sampling rules' (`ops.sampling`), so there is one thing to
-learn. Rules are set by asking (the agent, MCP, or `plenum quality rule` in
-a shell), with a dry run that says how many points the group has, and are
-listed in Settings. A rule is used from the next run of the checks, on new
-samples. A finding going on that the rule no longer makes one ends there;
-what was found before stays as it was found.
+learn. Rules are set on the Data quality page's Rules tab (0.32.2) or by
+asking (the agent, MCP, or `plenum quality rule` in a shell), with a dry run
+that says how many points the group has. They are listed on that tab. A
+rule is used from the next run of the checks, on new samples. A finding going on that the
+rule no longer makes one ends there; what was found before stays as it was found.
 """
 
 from __future__ import annotations
@@ -224,6 +224,63 @@ def quality_rules(conn: psycopg.Connection) -> RulesResult:
         _covered(cur, rules)
     conn.rollback()
     return RulesResult(rules=rules, defaults=quality.default_words())
+
+
+@dataclass
+class GroupsResult(Result):
+    # what a rule can be for, of the points in the store: {group, words, target,
+    # points, units}
+    groups: list[dict[str, Any]] = field(default_factory=list)
+
+
+def rule_groups(conn: psycopg.Connection) -> GroupsResult:
+    """What a rule can be for, of the points the store holds now: each kind
+    of value, and each Brick class a point has, with how many points and the
+    units they are in. A rule for a class covers the classes under it too;
+    this lists the classes points are given, the most points first."""
+    result = GroupsResult()
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select coalesce(ps.row ->> 'kind', 'number'), count(*),
+                   array_remove(array_agg(distinct ps.row ->> 'unit'), null)
+            from point_stream ps where ps.removed_at is null
+            group by 1 order by 2 desc
+            """
+        )
+        for kind, n, units in cur.fetchall():
+            if kind in sampling._KIND_WORDS:
+                result.groups.append(
+                    {
+                        "group": f"kind:{kind}",
+                        "words": sampling._KIND_WORDS[kind],
+                        "target": "kind",
+                        "points": n,
+                        "units": sorted(units),
+                    }
+                )
+        cur.execute(
+            """
+            select b.curie, coalesce(b.label, replace(b.local_name, '_', ' ')), count(*),
+                   array_remove(array_agg(distinct ps.row ->> 'unit'), null)
+            from point_stream ps
+            join brick_class b on b.curie = ps.row ->> 'class_id'
+            where ps.removed_at is null
+            group by 1, 2 order by 3 desc, 2
+            """
+        )
+        for curie, label, n, units in cur.fetchall():
+            result.groups.append(
+                {
+                    "group": curie,
+                    "words": label,
+                    "target": "class",
+                    "points": n,
+                    "units": sorted(units),
+                }
+            )
+    conn.rollback()
+    return result
 
 
 @dataclass

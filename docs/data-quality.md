@@ -151,7 +151,8 @@ one thing to learn:
 - A difference is a **rule** on a group: a kind of value, a Brick class
   with its subclasses, or one point. The most specific decides.
 - A rule is a sentence said to the agent ("flag supply air temperature
-  flatlines after 30 minutes") and is listed, read-only, in Settings.
+  flatlines after 30 minutes"), or the same sentence filled in on the
+  page's Rules tab (0.32.2). Rules are listed on that tab.
 - A check has one or two settings (how long, how big), not a form of them.
 
 As built in 0.20.3 (`ops/quality_rules.py`, table `quality_rule`):
@@ -169,7 +170,8 @@ As built in 0.20.3 (`ops/quality_rules.py`, table `quality_rule`):
   group's points running totals. Any check can be turned `off` for a group.
 - Set with `set_data_quality_rule` (the agent, MCP) or `plenum quality
   rule`; the dry run says how many points in the store the group has.
-  Listed with the defaults in Settings, read-only.
+  Since 0.32.2 also set, changed and removed on the page's Rules tab,
+  where they are listed with the defaults (before, read-only in Settings).
 - **A rule is used from the next run, on new samples.** A finding going on
   that the rule no longer makes one ends there. What was found before is
   not judged again: the record of what was found under the rules of the
@@ -231,8 +233,9 @@ As built in 0.20.6 (`plenum/formula.py`, `ops/quality_checks.py`; table
   condition is tried before it is saved.
 - **Set by asking the agent** (`set_data_quality_check`,
   `remove_data_quality_check`, `data_quality_checks`) or `plenum quality
-  custom` and `plenum quality checks`; listed in Settings, read-only, as
-  the rules are.
+  custom` and `plenum quality checks`; listed on the page's Rules tab with
+  the rules, where one can be removed (0.32.2; before, read-only in
+  Settings). Writing a condition on the page is not built yet.
 - **Not built**: the time of day or day of week in a condition (Plenum
   does not yet know a building's time zone); a point of other equipment
   (the fan upstream of a box); "do not raise it again" for one point of a
@@ -443,15 +446,50 @@ different people: a device can answer every poll and send nonsense.
 
 **Data quality**, its own page, one building at a time.
 
-- **Heading**: the building picker, as on Mechanical and Utilities, and the
-  number of open findings.
-- **Left, the findings**: grouped by device, then point. Filters for the
-  check, the state and the dates. Each device group is headed by its health.
-- **Right, the graph**: the chosen finding's point, the bad range shaded,
-  good data either side. Under it the four outcomes. Choosing Fill lists
-  the methods; each one ticked is drawn over the gap in its own colour.
-- **Commit** asks to confirm, as Publish does. A history lists every fix
-  with who and when, and each can be undone from it.
+As first built (0.20.0 to 0.20.6) the page followed Plenum's own
+bookkeeping: a list of findings behind five filters, four outcomes to
+choose from, and the ways to fill behind one of them. An owner new to it
+could not tell what to do. 0.32.2 lays it out the way a person cleans
+data. Nothing about what is stored changed; the same operations are
+behind it.
+
+- **Three tabs**: Clean, Rules, History. The building picker is beside
+  the page's name; Rules are for every building.
+- **Clean, left: the list.** Each line is a sentence: the equipment and
+  point, what happened, when. A search box, and three choices of what is
+  listed: Needs attention (the default: undecided, or waiting on a repair
+  and still going on), Cleaned (filled or left blank), All. The other
+  filters (kind of problem, utility or mechanical, going on or over, how
+  far back) and Check an older range are behind More filters. Utility
+  before Mechanical, grouped by device with its health, outages on top,
+  as before.
+- **Clean, right: three steps and one button.** 1. Measured: the point
+  with the stretch shaded. 2. Pick a way to clean it: the ways as
+  buttons, the one Plenum suggests already chosen. 3. After cleaning: the
+  same graph with that way applied, redrawn as each way is clicked.
+  Then Commit this fix, with a sentence beside it saying what will be
+  written. Leave blank (the exclusion) is one of the ways, because to the
+  person it is the same choice.
+- **The two outcomes that clean nothing** sit under the steps, smaller:
+  Needs repair (fix at the source) and This reading is real (not a
+  problem, with "and stop flagging it on this point").
+- **No confirm dialog.** What will be written is said beside the button
+  before it is pressed, and every fix has its Undo, on the finding and in
+  History.
+- **Rules tab**: "What counts as a problem". A person's rules and custom
+  checks, then the rules Plenum comes with. Add a rule is a sentence to
+  fill in (what to flag, on which points, the numbers), and says how many
+  points it covers as it is filled in. Change and Remove on each. A rule
+  for one point starts from the point, under its graph on Clean.
+- **History tab**: every fill and exclusion as a table, each with Undo.
+
+The words on the page are a person's (Needs repair, This reading is real,
+Leave blank, Cleaned). The operations, the tools and the shell keep
+theirs (`source`, `dismiss`, `exclude`, `fill`), and each tool's
+description says which is which.
+
+Not on the page yet: writing a custom check's condition (asked of the
+agent), and cleaning by itself. Both are planned as their own releases.
 
 Everything on the page is also an MCP tool, as everywhere in Plenum.
 
@@ -493,6 +531,9 @@ Each is a release an owner can install and use before the next starts.
 6. **0.20.6, custom checks (built)** and the formula language, with
    the one-time look.
 7. **0.21.0, generated points**, with the Data integration page.
+8. **0.32.2, the page laid out for cleaning (built).** Clean, Rules and
+   History tabs; what was measured above what it would be after; rules
+   set on the page and no longer listed in Settings.
 
 Typical day and From a file follow when asked for.
 

@@ -98,6 +98,8 @@ def test_a_gap_is_filled_by_a_method_seen_first_and_taken_back(gap):
     assert (got.correction, got.decided_by, got.note) == (r.correction, "sam", "short")
     assert len(all_) == 3
     assert "missing" not in {f.kind for f in _found(gap, since=START)[1]}
+    # "cleaned" lists what changed samples in the store: the filled and the excluded
+    assert [f.id for f in _found(gap, since=START, outcome="cleaned")[1]] == [miss.id]
     s = quality.series(db, zat, _at(170), _at(200), store=store)
     assert s.corrected == [[_at(180).isoformat(), _at(189).isoformat(), "estimated"]]
     # twice is refused

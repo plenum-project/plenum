@@ -678,6 +678,26 @@ class QualityUndoIn(BaseModel):
     commit: bool = False
 
 
+class QualityRuleIn(BaseModel):
+    check: str  # missing | flatline | range | spike | counter
+    group: str  # kind:number | a Brick class | point:<id>
+    unit: str | None = None
+    remove: bool = False  # take the group's rule for this check away
+    off: bool = False
+    low: float | None = None
+    high: float | None = None
+    size: float | None = None
+    hours: float | None = None
+    zero_ok: bool | None = None
+    intervals: int | None = None
+    commit: bool = False
+
+
+class QualityCheckRemoveIn(BaseModel):
+    name: str
+    commit: bool = False
+
+
 class QualityCheckIn(BaseModel):
     building: str
     start: str
@@ -2727,8 +2747,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             ).to_dict()
         )
 
-    # 0.20.3: what happens to a finding is an operator's to say. The
-    # sensitivity rules are read here and set by asking the agent.
+    # 0.20.3: what happens to a finding is an operator's to say.
     @app.post("/api/quality/decide")
     def quality_decide_post(body: QualityDecideIn, request: Request):
         return run(
@@ -2780,14 +2799,55 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
         return run(lambda c: quality_fix_ops.corrections(c, building).to_dict())
 
     # 0.20.6: the saved custom checks are read here and set by asking the
-    # agent, as the sensitivity rules are.
+    # agent. 0.32.2: one is taken away on the Data quality page's Rules tab.
     @app.get("/api/quality/checks")
     def quality_checks_get():
         return run(lambda c: quality_checks_ops.quality_checks(c).to_dict())
 
+    @app.post("/api/quality/checks/remove")
+    def quality_checks_remove_post(body: QualityCheckRemoveIn, request: Request):
+        return run(
+            lambda c: quality_checks_ops.remove_quality_check(
+                c, body.name, by=_who(request), commit=body.commit
+            ).to_dict()
+        )
+
     @app.get("/api/quality/rules")
     def quality_rules_get():
         return run(lambda c: quality_rules_ops.quality_rules(c).to_dict())
+
+    # 0.32.2: the rules are set on the Data quality page's Rules tab too, not
+    # only by asking. Setting one is an operator's (required_role: a write);
+    # a dry run says how many points the group has before anything is saved.
+    @app.get("/api/quality/rules/groups")
+    def quality_rule_groups_get():
+        return run(lambda c: quality_rules_ops.rule_groups(c).to_dict())
+
+    @app.post("/api/quality/rules")
+    def quality_rules_post(body: QualityRuleIn, request: Request):
+        if body.remove:
+            return run(
+                lambda c: quality_rules_ops.remove_quality_rule(
+                    c, body.check, body.group, unit=body.unit, commit=body.commit
+                ).to_dict()
+            )
+        return run(
+            lambda c: quality_rules_ops.set_quality_rule(
+                c,
+                body.check,
+                body.group,
+                off=body.off,
+                low=body.low,
+                high=body.high,
+                size=body.size,
+                hours=body.hours,
+                zero_ok=body.zero_ok,
+                intervals=body.intervals,
+                unit=body.unit,
+                by=_who(request),
+                commit=body.commit,
+            ).to_dict()
+        )
 
     @app.get("/api/quality/health")
     def quality_health_get(building: str | None = None):

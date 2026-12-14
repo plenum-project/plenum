@@ -3183,7 +3183,8 @@ def main(argv: list[str] | None = None) -> int:
         "--outcome",
         choices=quality_ops._SHOWN,
         help="which findings: todo (the default: undecided, and to be fixed at the source "
-        "and still going on), open (undecided), source, exclude, dismiss, or all",
+        "and still going on), open (undecided), source, fill, exclude, dismiss, cleaned "
+        "(filled or excluded), or all",
     )
     x.add_argument("--ids", action="store_true", help="give each finding's id, for decide")
     x = qs.add_parser(

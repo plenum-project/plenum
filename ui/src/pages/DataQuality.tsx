@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { trendsLink } from "../trendsLink";
 import { SplitPanes } from "../Split";
 import { BuildingScope } from "../BuildingScope";
@@ -10,174 +10,94 @@ import {
   qualityApi,
   utc,
   type Health,
+  type QualityCheck,
   type QualityCorrection,
   type QualityDevice,
   type QualityFinding,
   type QualityFindings,
   type QualityGroup,
+  type QualityKind,
   type QualityOutcome,
   type QualityPreview,
+  type QualityRule,
+  type QualityRuleGroup,
+  type QualityRuleIn,
+  type QualityRuleSet,
+  type QualityRules,
   type QualitySeries,
 } from "../api";
 
 // Data quality (0.20.0, docs/data-quality.md): what Plenum's checks found in
-// a building's samples, by device, and the samples themselves on a graph.
-// 0.20.3: a person says what happens to a finding (fix at the source,
-// exclude, not a problem). 0.20.5: a finding that is over can be filled by a
-// way seen on the graph first, or excluded; both change samples in the
-// store, keep what was measured, and can be undone (History).
+// a building's samples, and the samples themselves on a graph. 0.32.2: the
+// page is laid out the way a person cleans data. Three tabs: Clean (a list
+// of what was found in plain words; for the one chosen, what was measured,
+// the ways to clean it, and what the data looks like after, then one
+// Commit), Rules (what counts as a problem, set here and no longer only by
+// asking), and History (every fix, with its undo).
 
 const SCOPE_KEY = "plenum.quality.building";
+type Tab = "clean" | "rules" | "history";
+const TABS: [Tab, string][] = [
+  ["clean", "Clean"],
+  ["rules", "Rules"],
+  ["history", "History"],
+];
 // utility first: a meter's data is what an owner is billed and judged on
 const AREAS: ["utility" | "mechanical", string][] = [
   ["utility", "Utility"],
   ["mechanical", "Mechanical"],
 ];
 const KINDS: [string, string][] = [
-  ["", "Every check"],
-  ["missing", "Missing"],
-  ["flatline", "Flatline"],
+  ["", "Every kind of problem"],
+  ["missing", "Missing data"],
+  ["flatline", "Stuck value"],
   ["range", "Out of range"],
   ["spike", "Spike"],
   ["counter", "Counter fault"],
   ["custom", "Custom check"],
 ];
+const KIND_WORDS: Record<string, string> = Object.fromEntries(KINDS.filter(([k]) => k));
 // which findings are listed; the first is what still wants a person
-const SHOWN: [string, string][] = [
-  ["", "To decide or being fixed"],
-  ["open", "To decide"],
-  ["source", "Fix at the source"],
-  ["fill", "Filled"],
-  ["exclude", "Excluded"],
-  ["dismiss", "Not a problem"],
-  ["all", "Every outcome"],
+const VIEWS: [string, string, string][] = [
+  ["", "Needs attention", "nobody has said what happens to it yet, or it is waiting on a repair and still going on"],
+  ["cleaned", "Cleaned", "filled or left blank: its samples in the store were changed, and each can be undone"],
+  ["all", "All", "everything found, whatever was decided"],
 ];
-const OUTCOMES: [QualityOutcome, string, string][] = [
-  ["source", "Fix at the source", "the sensor, the controller or the network is at fault. The finding stays listed while it goes on and closes when the data comes back good. Nothing in the store changes"],
-  ["exclude", "Exclude", "the data is wrong and is not to be estimated. Its samples in the store lose their value and are marked excluded; what was measured is kept, and it can be undone"],
-  ["dismiss", "Not a problem", "the reading is real. The finding leaves the list and no longer counts against the device's health"],
-];
-const outcomeWords = (o: string | null) =>
-  o === "mixed" ? "Decided in part" : o === "fill" ? "Filled" : o === "exclude" ? "Excluded" : (OUTCOMES.find((x) => x[0] === o)?.[1] ?? "");
-
-function OutcomePill({ outcome }: { outcome: string | null }) {
-  if (!outcome) return null;
-  return <span className={"pill q-outcome " + outcome}>{outcomeWords(outcome)}</span>;
-}
-
-// What happens to one finding, or to several decided together (a line of
-// many points, an outage). Always a person's: Plenum suggests nothing.
-function Decide({
-  ids,
-  kind,
-  outcome,
-  by,
-  at,
-  note,
-  going = false,
-  method,
-  onDone,
-}: {
-  ids: string[];
-  kind: string;
-  outcome: string | null;
-  going?: boolean; // still going on: it has no end to exclude to yet
-  method?: string | null;
-  by?: string | null;
-  at?: string | null;
-  note?: string | null;
-  onDone: () => void;
-}) {
-  const [why, setWhy] = useState("");
-  const [again, setAgain] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    setWhy("");
-    setAgain(false);
-    setMsg(null);
-    setErr(null);
-  }, [ids.join(",")]);
-  const stored = outcome === "fill" || outcome === "exclude"; // it changed samples in the store
-  async function say(o: QualityOutcome | "open") {
-    if (o === "exclude" && !window.confirm("Exclude this range? Its samples in the store lose their value and are marked excluded. What was measured is kept, and it can be undone.")) return;
-    setBusy(true);
-    setErr(null);
-    setMsg(null);
-    try {
-      const r = await qualityApi.decide(ids, o, why || undefined, o === "dismiss" && again);
-      if (r.problems.length) setErr(r.problems[0]);
-      else {
-        setMsg([...r.rules.map((x) => x + ", from the next run."), r.note].filter(Boolean).join(" ") || null);
-        onDone();
-      }
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-    setBusy(false);
-  }
-  const many = ids.length > 1 ? ` all ${ids.length}` : "";
-  return (
-    <div className="q-decide">
-      {outcome && outcome !== "mixed" ? (
-        <div className="row">
-          <OutcomePill outcome={outcome} />
-          <span className="muted">
-            {method ? `${method} · ` : ""}
-            {by ? `by ${by}` : ""}
-            {at ? ` · ${when(at)}` : ""}
-            {note ? ` · ${note}` : ""}
-          </span>
-          <button
-            className="small"
-            disabled={busy}
-            onClick={() => void say("open")}
-            data-tip={stored ? "put the measured samples back in the store, and the finding back with those nobody has decided" : "put it back with the findings nobody has decided"}
-          >
-            {stored ? "Undo" : "Take back"}
-          </button>
-        </div>
-      ) : (
-        <>
-          <div className="row">
-            <span className="muted">Decide{many}:</span>
-            {OUTCOMES.map(([o, label, tip]) => (
-              <button
-                key={o}
-                className="small"
-                disabled={busy || (o === "exclude" && (kind === "missing" || going))}
-                data-tip={
-                  o !== "exclude" ? tip : kind === "missing" ? "a missing finding has no samples to exclude" : going ? "still going on: it can be excluded when the data comes back good" : tip
-                }
-                onClick={() => void say(o)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="row">
-            <input className="small q-why" placeholder="Why (optional)" value={why} onChange={(e) => setWhy(e.target.value)} aria-label="why" />
-            <label className="muted" data-tip="with Not a problem: turn this check off for the point, as a sensitivity rule (Settings), so it is not raised again">
-              <input type="checkbox" checked={again} onChange={(e) => setAgain(e.target.checked)} /> Do not raise it again
-            </label>
-          </div>
-        </>
-      )}
-      {msg ? <div className="muted q-note">{msg}</div> : null}
-      {err ? <div className="err">{err}</div> : null}
-    </div>
-  );
-}
-
+const OUTCOME_WORDS: Record<string, string> = {
+  source: "Needs repair",
+  fill: "Cleaned",
+  exclude: "Left blank",
+  dismiss: "Reading is real",
+  mixed: "Decided in part",
+};
 const SPANS: [string, string][] = [
   ["7", "Last 7 days"],
   ["30", "Last 30 days"],
   ["all", "Everything found"],
 ];
 
+// The ways to clean, by the names a person would use. `blank` is not a fill:
+// it is the exclusion, offered beside them because it is the same choice.
+type Way = "line" | "hold" | "spread" | "manual" | "blank";
+const WAYS: Record<Way, [string, string]> = {
+  line: ["Straight line", "Draws a straight line from the last good reading to the next good one."],
+  hold: ["Hold last value", "Repeats the last good reading until good data returns."],
+  spread: ["Spread the total", "For a running total: the amount used across the stretch is exact, and is spread evenly over it."],
+  manual: ["Enter a value", "Writes the one value you type across the whole stretch."],
+  blank: ["Leave blank", "Invents nothing. The stretch is marked as bad and left empty."],
+};
+
+const ORDER: Way[] = ["line", "hold", "spread", "manual"]; // the commonest first; Leave blank comes last
+
 const when = (t: string) =>
   utc(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const cap = (w: string) => (w ? w[0].toUpperCase() + w.slice(1) : w);
+const num = (v: number) => (Math.abs(v) >= 1000 ? v.toFixed(0) : v.toPrecision(4).replace(/\.?0+$/, ""));
+
+function OutcomePill({ outcome }: { outcome: string | null }) {
+  if (!outcome) return null;
+  return <span className={"pill q-outcome " + outcome}>{OUTCOME_WORDS[outcome] ?? ""}</span>;
+}
 
 export function HealthMark({ h, short = false }: { h: Health; short?: boolean }) {
   const none = h.delivery === null;
@@ -203,33 +123,60 @@ export function HealthMark({ h, short = false }: { h: Health; short?: boolean })
 
 function span(g: { started_at: string; ended_at: string | null }) {
   if (!g.ended_at) return `since ${when(g.started_at)}`;
-  return g.ended_at === g.started_at ? when(g.started_at) : `${when(g.started_at)} to ${when(g.ended_at)}`;
+  if (g.ended_at === g.started_at) return when(g.started_at);
+  // the same day is said once: "Dec 13, 4:16 AM to 4:57 AM"
+  const a = utc(g.started_at),
+    b = utc(g.ended_at);
+  const end = a.toDateString() === b.toDateString() ? b.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : when(g.ended_at);
+  return `${when(g.started_at)} to ${end}`;
 }
 
 // The samples of one point around a finding. A plain SVG: a line, the bad
 // ranges shaded, the lowest and highest value and the two ends of the range.
-function Graph({ s, chosen, fill }: { s: QualitySeries; chosen: string; fill?: [string, number][] }) {
+// The page draws it twice, one above the other on the same axes: as
+// measured, and as it would be after cleaning (`after`: the measured
+// samples inside the chosen finding are left out, and what the chosen way
+// would write is drawn in their place).
+function Graph({
+  s,
+  chosen,
+  fill,
+  after = false,
+  label,
+}: {
+  s: QualitySeries;
+  chosen: QualityFinding;
+  fill?: [string, number][]; // what the chosen way would write: drawn when `after`
+  after?: boolean;
+  label: string;
+}) {
   const W = 720,
-    H = 260,
+    H = 190,
     L = 56,
     R = 12,
-    T = 12,
-    B = 26;
+    T = 10,
+    B = 24;
   const t0 = utc(s.start).getTime(),
     t1 = utc(s.end).getTime();
-  const pts = s.values.filter((v) => v[1] !== null) as [string, number, number | null, number | null][];
-  if (!pts.length) return <Empty>No samples of this point in the store for this range.</Empty>;
+  const all = s.values.filter((v) => v[1] !== null) as [string, number, number | null, number | null][];
+  if (!all.length && !fill?.length) return <Empty>No samples of this point in the store for this range.</Empty>;
+  const ca = utc(chosen.started_at).getTime();
+  const cb = chosen.ended_at ? utc(chosen.ended_at).getTime() : utc(s.end).getTime();
+  const pts = after ? all.filter(([ts]) => utc(ts).getTime() < ca || utc(ts).getTime() > cb) : all;
+  const drawn = after ? fill : undefined;
+  // each graph is scaled to what it draws: with a reading of 900 taken out,
+  // the graph after shows the room's own few degrees again
   let lo = Infinity,
     hi = -Infinity;
   for (const [, v, a, b] of pts) {
     lo = Math.min(lo, a ?? v);
     hi = Math.max(hi, b ?? v);
   }
-  // what a way to fill would put there is drawn too, so it must fit
-  for (const [, v] of fill ?? []) {
+  for (const [, v] of drawn ?? []) {
     lo = Math.min(lo, v);
     hi = Math.max(hi, v);
   }
+  if (lo > hi) [lo, hi] = [0, 1];
   if (lo === hi) {
     lo -= 1;
     hi += 1;
@@ -239,60 +186,68 @@ function Graph({ s, chosen, fill }: { s: QualitySeries; chosen: string; fill?: [
   hi += pad;
   const x = (t: number) => L + ((t - t0) / Math.max(t1 - t0, 1)) * (W - L - R);
   const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
-  // a gap in the samples is a gap in the line
-  const gap = (s.bucket_s || 0) * 1000 * 2.5 || Infinity;
+  // a gap in the samples is a gap in the line. With every sample drawn, how
+  // far apart they usually are is read from the samples themselves
+  const steps = all.slice(1).map(([ts], i) => utc(ts).getTime() - utc(all[i][0]).getTime()).sort((a, b) => a - b);
+  const usual = s.bucket_s ? s.bucket_s * 1000 : (steps[Math.floor(steps.length / 2)] ?? 0);
+  const gap = usual * 2.5 || Infinity;
   let d = "";
   let last = -Infinity;
   for (const [ts, v] of pts) {
     const t = utc(ts).getTime();
-    d += (t - last > gap ? "M" : "L") + x(t).toFixed(1) + " " + y(v).toFixed(1);
+    // after cleaning, the line never runs across the stretch that was cleaned
+    const across = after && last < ca && t > cb;
+    d += (t - last > gap || across ? "M" : "L") + x(t).toFixed(1) + " " + y(v).toFixed(1);
     last = t;
   }
-  d = "M" + d.slice(1);
+  d = d ? "M" + d.slice(1) : "";
   const band = s.bucket_s
     ? pts.map(([ts, v, a, b]) => {
         const px = x(utc(ts).getTime());
         return <line key={ts} className="q-band" x1={px} x2={px} y1={y(a ?? v)} y2={y(b ?? v)} />;
       })
     : null;
-  const num = (v: number) => (Math.abs(v) >= 1000 ? v.toFixed(0) : v.toPrecision(4).replace(/\.?0+$/, ""));
   return (
-    <svg className="q-graph" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${s.point?.name ?? "point"} samples`}>
+    <svg className="q-graph" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
       {s.findings.map((f) => {
         const a = Math.max(utc(f.started_at).getTime(), t0);
         const b = Math.min(f.ended_at ? utc(f.ended_at).getTime() : t1, t1);
         if (b < t0 || a > t1) return null;
+        const mine = f.id === chosen.id;
+        if (after && !mine) return null;
         return (
           <rect
             key={f.id}
-            className={"q-bad " + f.kind + (f.id === chosen ? " chosen" : "")}
+            className={after ? "q-cleaned" : "q-bad " + f.kind + (mine ? " chosen" : "")}
             x={x(a) - 1.5}
             width={Math.max(x(b) - x(a), 0) + 3}
             y={T}
             height={H - T - B}
           >
-            <title>{f.words}</title>
+            <title>{after ? "the stretch being cleaned" : f.words}</title>
           </rect>
         );
       })}
-      {(s.corrected ?? []).map(([a, b, what]) => {
-        const xa = x(Math.max(utc(a).getTime(), t0));
-        const xb = x(Math.min(utc(b).getTime(), t1));
-        return (
-          <rect key={a} className={"q-fixed " + what} x={xa - 1.5} width={Math.max(xb - xa, 0) + 3} y={H - B - 5} height={5}>
-            <title>{what === "estimated" ? "filled: these samples are estimated" : "excluded: these samples have no value"}</title>
-          </rect>
-        );
-      })}
+      {after
+        ? null
+        : (s.corrected ?? []).map(([a, b, what]) => {
+            const xa = x(Math.max(utc(a).getTime(), t0));
+            const xb = x(Math.min(utc(b).getTime(), t1));
+            return (
+              <rect key={a} className={"q-fixed " + what} x={xa - 1.5} width={Math.max(xb - xa, 0) + 3} y={H - B - 5} height={5}>
+                <title>{what === "estimated" ? "filled: these samples are estimated" : "left blank: these samples have no value"}</title>
+              </rect>
+            );
+          })}
       <line className="q-axis" x1={L} x2={W - R} y1={H - B} y2={H - B} />
       <line className="q-axis" x1={L} x2={L} y1={T} y2={H - B} />
       {band}
-      <path className="q-line" d={d} />
+      {d ? <path className="q-line" d={d} /> : null}
       {pts.length < 200 ? pts.map(([ts, v]) => <circle key={ts} className="q-dot" cx={x(utc(ts).getTime())} cy={y(v)} r={1.8} />) : null}
-      {fill?.length ? (
+      {drawn?.length ? (
         <>
-          <path className="q-fill" d={fill.map(([ts, v], i) => (i ? "L" : "M") + x(utc(ts).getTime()).toFixed(1) + " " + y(v).toFixed(1)).join("")} />
-          {fill.length < 200 ? fill.map(([ts, v]) => <circle key={ts} className="q-fill-dot" cx={x(utc(ts).getTime())} cy={y(v)} r={2.4} />) : null}
+          <path className="q-fill" d={drawn.map(([ts, v], i) => (i ? "L" : "M") + x(utc(ts).getTime()).toFixed(1) + " " + y(v).toFixed(1)).join("")} />
+          {drawn.length < 200 ? drawn.map(([ts, v]) => <circle key={ts} className="q-fill-dot" cx={x(utc(ts).getTime())} cy={y(v)} r={2.4} />) : null}
         </>
       ) : null}
       <text className="q-tick" x={L - 6} y={T + 10} textAnchor="end">
@@ -301,65 +256,145 @@ function Graph({ s, chosen, fill }: { s: QualitySeries; chosen: string; fill?: [
       <text className="q-tick" x={L - 6} y={H - B} textAnchor="end">
         {num(lo)}
       </text>
-      <text className="q-tick" x={L} y={H - 8}>
+      <text className="q-tick" x={L} y={H - 7}>
         {when(s.start)}
       </text>
-      <text className="q-tick" x={W - R} y={H - 8} textAnchor="end">
+      <text className="q-tick" x={W - R} y={H - 7} textAnchor="end">
         {when(s.end)}
       </text>
     </svg>
   );
 }
 
-// The ways to fill one finding, each drawn over the graph before one is
-// chosen. Plenum says which it would start with; the person chooses.
-function Fill({ f, onDraw, onDone }: { f: QualityFinding; onDraw: (v: [string, number][] | undefined) => void; onDone: () => void }) {
-  const [p, setP] = useState<QualityPreview | null>(null);
-  const [method, setMethod] = useState("");
-  const [value, setValue] = useState("");
-  const [why, setWhy] = useState("");
+// Several findings decided together (a line of many points, an outage):
+// there is no one graph to clean them on, so they get the two calls that
+// need none, and leaving them blank.
+function DecideMany({ ids, kind, outcome, going, onDone }: { ids: string[]; kind: string; outcome: string | null; going: boolean; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const manual = value.trim() === "" ? undefined : Number(value);
-  async function look(pick: boolean) {
+  async function say(o: QualityOutcome | "open") {
     setBusy(true);
     setErr(null);
     try {
-      const r = await qualityApi.preview(f.id, manual !== undefined && Number.isFinite(manual) ? manual : undefined);
-      if (r.problems.length) {
-        setErr(r.problems[0]);
-        setP(null);
-      } else {
-        setP(r);
-        if (pick) setMethod(r.suggested ?? "");
-      }
+      const r = await qualityApi.decide(ids, o);
+      if (r.problems.length) setErr(r.problems[0]);
+      else onDone();
     } catch (e) {
       setErr((e as Error).message);
     }
     setBusy(false);
   }
+  const blank = kind !== "missing" && !going;
+  return (
+    <div className="q-many">
+      {outcome && outcome !== "mixed" ? (
+        <div className="row">
+          <OutcomePill outcome={outcome} />
+          <button className="small" disabled={busy} onClick={() => void say("open")}>
+            {outcome === "exclude" || outcome === "fill" ? "Undo" : "Take back"}
+          </button>
+        </div>
+      ) : (
+        <div className="row">
+          <span className="muted">All {ids.length} together:</span>
+          <button className="small" disabled={busy} onClick={() => void say("source")} data-tip="the sensor, the controller or the network is at fault. They stay listed while it goes on and close when the data comes back good. Nothing in the store changes">
+            Needs repair
+          </button>
+          <button className="small" disabled={busy} onClick={() => void say("dismiss")} data-tip="the readings are real. They leave the list and no longer count against the device's health">
+            These readings are real
+          </button>
+          {blank ? (
+            <button className="small" disabled={busy} onClick={() => void say("exclude")} data-tip="the data is wrong and is not to be estimated: the samples are marked as bad and left empty. What was measured is kept, and it can be undone">
+              Leave blank
+            </button>
+          ) : null}
+        </div>
+      )}
+      {err ? <div className="err">{err}</div> : null}
+    </div>
+  );
+}
+
+// One finding, the way a person cleans it: what was measured, the ways to
+// clean it, what the data looks like after, and one button that does it.
+function Clean({ found: asListed, operator, onDone, onRule }: { found: QualityFinding; operator: boolean; onDone: () => void; onRule: (f: QualityFinding) => void }) {
+  const [s, setS] = useState<QualitySeries | null>(null);
+  const [rev, setRev] = useState(0); // moves when something was done to it: read it again
+  // the finding as it is now. The list may no longer hold it (once cleaned it
+  // leaves "Needs attention"); the graph's own read of the point does
+  const live = s?.findings.find((x) => x.id === asListed.id);
+  const f: QualityFinding = live
+    ? { ...asListed, ended_at: live.ended_at, outcome: live.outcome, outcome_words: live.outcome_words, decided_by: live.decided_by, decided_at: live.decided_at, note: live.note, correction: live.correction, method: live.method }
+    : asListed;
+  const [p, setP] = useState<QualityPreview | null>(null);
+  const [way, setWay] = useState<Way | "">("");
+  const [value, setValue] = useState("");
+  const [why, setWhy] = useState("");
+  const [again, setAgain] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const over = !!f.ended_at;
+  const stored = f.outcome === "fill" || f.outcome === "exclude"; // it changed samples in the store
+  const cleanable = operator && !f.outcome && over;
+  const manual = value.trim() === "" ? undefined : Number(value);
+
+  useEffect(() => setS(null), [asListed.id]);
+  useEffect(() => {
+    setErr(null);
+    // the finding, with as much again either side (an hour at least) to see it against
+    const a = utc(asListed.started_at).getTime();
+    const b = asListed.ended_at ? utc(asListed.ended_at).getTime() : Date.now();
+    const pad = Math.max(b - a, 3600_000);
+    qualityApi
+      .series(asListed.point_id, new Date(a - pad).toISOString(), new Date(Math.min(b + pad, Date.now())).toISOString())
+      .then((r) => (r.problems.length ? setErr(r.problems[0]) : setS(r)))
+      .catch((e) => setErr((e as Error).message));
+  }, [asListed.id, asListed.point_id, asListed.started_at, asListed.ended_at, rev]);
+
+  // what each way would write, asked for as soon as the finding is opened:
+  // the one Plenum would start with is already chosen
+  const look = useCallback(
+    async (pick: boolean, v?: number) => {
+      try {
+        const r = await qualityApi.preview(f.id, v !== undefined && Number.isFinite(v) ? v : undefined);
+        if (r.problems.length) {
+          setP(null);
+          setErr(r.problems[0]);
+        } else {
+          setP(r);
+          if (pick) setWay((r.suggested as Way | null) ?? "");
+        }
+      } catch (e) {
+        setErr((e as Error).message);
+      }
+    },
+    [f.id],
+  );
   useEffect(() => {
     setP(null);
-    setMethod("");
+    setWay("");
     setValue("");
     setWhy("");
-    setErr(null);
-    onDraw(undefined);
-  }, [f.id]);
-  const one = p?.methods.find((m) => m.method === method && m.usable);
-  useEffect(() => onDraw(one?.values), [one]);
-  async function commit() {
-    if (!p || !one) return;
-    const n = p.samples.toLocaleString();
-    const what = p.added ? `Add ${n} estimated samples to the gap` : `Put ${n} estimated samples over the measured ones`;
-    if (!window.confirm(`${what}, by ${one.words.toLowerCase()}? What was measured is kept, and it can be undone.`)) return;
+    setAgain(false);
+    setMsg(null);
+    if (cleanable) void look(true);
+  }, [f.id, cleanable, look]);
+
+  const one = way && way !== "blank" ? p?.methods.find((m) => m.method === way && m.usable) : undefined;
+  const fill = one?.values;
+  const ready = way === "blank" || !!one;
+
+  async function run(call: () => Promise<{ problems: string[]; note?: string; rules?: string[] }>) {
     setBusy(true);
     setErr(null);
+    setMsg(null);
     try {
-      const r = await qualityApi.fill(f.id, one.method, one.method === "manual" ? manual : undefined, why || undefined);
+      const r = await call();
       if (r.problems.length) setErr(r.problems[0]);
       else {
-        onDraw(undefined);
+        setMsg([...(r.rules ?? []).map((x) => x + ", from the next run."), r.note].filter(Boolean).join(" ") || null);
+        setRev((v) => v + 1);
         onDone();
       }
     } catch (e) {
@@ -367,62 +402,190 @@ function Fill({ f, onDraw, onDone }: { f: QualityFinding; onDraw: (v: [string, n
     }
     setBusy(false);
   }
-  const num = (v: number | null) => (v === null ? "" : Math.abs(v) >= 1000 ? v.toFixed(0) : v.toPrecision(4).replace(/\.?0+$/, ""));
-  if (!p)
-    return (
-      <div className="q-decide">
-        <div className="row">
-          <button className="small" disabled={busy} onClick={() => void look(true)} data-tip="see what each way to fill would put in this range, on the graph, before anything is written">
-            Fill…
-          </button>
-          {err ? <span className="err">{err}</span> : null}
+  const commit = () =>
+    run(() => (way === "blank" ? qualityApi.decide([f.id], "exclude", why || undefined) : qualityApi.fill(f.id, way, way === "manual" ? manual : undefined, why || undefined)));
+  const n = p ? p.samples.toLocaleString() + (p.samples === 1 ? " reading" : " readings") : "";
+  const will = !ready
+    ? "Pick a way to clean it above."
+    : way === "blank"
+      ? "The stretch will be marked as bad and left empty. What was measured is kept, and this can be undone."
+      : `${WAYS[way as Way][0]} will ${p?.added ? "add" : "write"} ${n}, marked as estimated. What was measured is kept, and this can be undone.`;
+  return (
+    <div className="q-clean">
+      <div className="q-head">
+        <h2>
+          {f.owner ? f.owner + " · " : ""}
+          {f.point}
+        </h2>
+        <div className="q-says">
+          <b>{KIND_WORDS[f.kind]}.</b> {cap(f.words)}, {span(f)}.{f.ended_at ? null : <span className="pill advisory">still going on</span>}
+          {f.area === "utility" ? (
+            <span className="pill q-utility" data-tip="this point is a meter's: its data is what an owner is billed and judged on">
+              Utility
+            </span>
+          ) : null}
         </div>
       </div>
-    );
-  return (
-    <div className="q-fillbox">
-      <div className="muted">Ways to fill. {p.note}</div>
-      {p.methods.map((m) => (
-        <label key={m.method} className={"q-method" + (m.usable || m.method === "manual" ? "" : " off")}>
-          <input type="radio" name="q-method" checked={method === m.method} disabled={!m.usable && m.method !== "manual"} onChange={() => setMethod(m.method)} />
-          <span>{m.words}</span>
-          {m.method === "manual" ? (
-            <input
-              className="small q-value"
-              type="number"
-              step="any"
-              placeholder="value"
-              aria-label="manual value"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              onBlur={() => void look(false)}
-              onKeyDown={(e) => e.key === "Enter" && void look(false)}
-            />
-          ) : null}
-          <span className="muted">
-            {m.usable ? (m.first === m.last ? num(m.first) : `${num(m.first)} to ${num(m.last)}`) + (p.unit ? " " + p.unit : "") : m.why_not}
-            {m.suggested ? " · Plenum would start here" : ""}
-          </span>
-        </label>
-      ))}
-      {p.suggested ? null : <div className="muted">Plenum suggests none of them: for a long gap an honest gap is often better than an invented shape.</div>}
-      <div className="row">
-        <input className="small q-why" placeholder="Why (optional)" value={why} onChange={(e) => setWhy(e.target.value)} aria-label="why fill" />
-        <button className="small primary" disabled={busy || !one} onClick={() => void commit()}>
-          Fill {p.samples.toLocaleString()} sample{p.samples === 1 ? "" : "s"}
-        </button>
-        <button
-          className="small"
-          disabled={busy}
-          onClick={() => {
-            setP(null);
-            onDraw(undefined);
-          }}
-        >
-          Cancel
-        </button>
-      </div>
       {err ? <div className="err">{err}</div> : null}
+
+      <div className="q-step">
+        <div className="q-step-head">
+          <h3>{cleanable ? "1. Measured" : stored ? "As it is now" : "Measured"}</h3>
+          <span className="muted">{stored ? "The bar along the bottom marks what was cleaned" : "The shaded stretch is what was found"}</span>
+        </div>
+        {s ? <Graph s={s} chosen={f} label={`${f.point} as measured`} /> : err ? null : <Loading />}
+        {s ? (
+          <div className="muted q-foot">
+            {s.samples.toLocaleString()} samples{s.unit ? `, ${s.unit}` : ""}
+            {s.bucket_s ? `; each value is ${Math.round(s.bucket_s / 60) || 1} min, drawn from its lowest to its highest` : ""}.{" "}
+            {s.corrected?.length ? "A bar along the bottom marks samples already filled (estimated) or left blank. " : ""}
+            {s.rolls_over_at ? `This counter rolls over at ${s.rolls_over_at.toLocaleString()}: a step back to zero there is not a fault. ` : ""}
+            <Link to={trendsLink(f.point_id, { start: f.started_at, end: f.ended_at })} data-tip="this point around the finding, with other points beside it if you tick them">
+              Open in Trends
+            </Link>
+            {operator ? (
+              <>
+                {" · "}
+                <button className="q-link" onClick={() => onRule(f)} data-tip="change what counts as a problem for this point, on the Rules tab">
+                  Change the rule for this point
+                </button>
+              </>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {cleanable ? (
+        <>
+          <div className="q-step">
+            <div className="q-step-head">
+              <h3>2. Pick a way to clean it</h3>
+            </div>
+            {!p ? (
+              err ? null : (
+                <Loading />
+              )
+            ) : (
+              <>
+                <div className="q-ways">
+                  {ORDER.map((k) => p.methods.find((m) => m.method === k)).map((m) => {
+                    // a way that is only for running totals is not offered on a sensor
+                    if (!m || (m.method === "spread" && !m.usable && (m.why_not ?? "").includes("not a running total"))) return null;
+                    const on = m.usable || m.method === "manual";
+                    return (
+                      <button
+                        key={m.method}
+                        className={"q-way" + (way === m.method ? " on" : "")}
+                        disabled={busy || !on}
+                        aria-pressed={way === m.method}
+                        data-tip={on ? WAYS[m.method][1] : (m.why_not ?? "")}
+                        onClick={() => setWay(m.method)}
+                      >
+                        <span>{WAYS[m.method][0]}</span>
+                        {m.suggested ? <small>Plenum suggests</small> : null}
+                      </button>
+                    );
+                  })}
+                  <button
+                    className={"q-way" + (way === "blank" ? " on" : "")}
+                    disabled={busy || f.kind === "missing"}
+                    aria-pressed={way === "blank"}
+                    data-tip={f.kind === "missing" ? "nothing arrived in this stretch, so there is nothing to mark as bad: it is already empty" : WAYS.blank[1]}
+                    onClick={() => setWay("blank")}
+                  >
+                    <span>{WAYS.blank[0]}</span>
+                  </button>
+                  {way === "manual" ? (
+                    <label className="q-manual">
+                      Value
+                      <input
+                        type="number"
+                        step="any"
+                        aria-label="value to write"
+                        value={value}
+                        autoFocus
+                        onChange={(e) => setValue(e.target.value)}
+                        onBlur={() => void look(false, manual)}
+                        onKeyDown={(e) => e.key === "Enter" && void look(false, manual)}
+                      />
+                      {p.unit ? <span className="muted">{p.unit}</span> : null}
+                    </label>
+                  ) : null}
+                </div>
+                <div className="muted q-foot">
+                  {way
+                    ? way === "manual" && !one
+                      ? "Type the value, then press Enter to see it on the graph below."
+                      : WAYS[way][1]
+                    : p.suggested
+                      ? ""
+                      : "Plenum suggests none of them here: for a long stretch an honest gap is often better than an invented shape. Pick one to see what it would do."}
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="q-step">
+            <div className="q-step-head">
+              <h3>3. After cleaning</h3>
+              <span className="muted">{way === "blank" ? "The stretch is left empty" : "Green is what Plenum would write, marked as estimated"}</span>
+            </div>
+            {s ? ready ? <Graph s={s} chosen={f} fill={fill} after label={`${f.point} after cleaning`} /> : <Empty>Pick a way to clean it, and what it would do is drawn here before anything is written.</Empty> : null}
+          </div>
+
+          <div className="q-commit">
+            <button className="primary" disabled={busy || !ready} onClick={() => void commit()}>
+              Commit this fix
+            </button>
+            <span className="q-will">{will}</span>
+            <input className="small q-why" placeholder="Why (optional)" value={why} onChange={(e) => setWhy(e.target.value)} aria-label="why" />
+          </div>
+        </>
+      ) : null}
+
+      {operator && !f.outcome && !over ? (
+        <div className="q-step muted">This is still going on, so there is nothing to clean yet. It can be cleaned once good data returns. Until then, say below whether it needs a repair or the reading is real.</div>
+      ) : null}
+
+      {operator && !f.outcome ? (
+        <div className="q-other">
+          <span className="muted">Or it is not something to clean:</span>
+          <button className="small" disabled={busy} onClick={() => void run(() => qualityApi.decide([f.id], "source", why || undefined))} data-tip="the sensor, the controller or the network is at fault. It stays listed while it goes on and closes when the data comes back good. Nothing in the store changes">
+            Needs repair
+          </button>
+          <button className="small" disabled={busy} onClick={() => void run(() => qualityApi.decide([f.id], "dismiss", why || undefined, again))} data-tip="the reading is real. It leaves the list and no longer counts against the device's health">
+            This reading is real
+          </button>
+          {f.kind === "custom" ? null : (
+            <label className="muted" data-tip="with This reading is real: turn this check off for this point, as a rule on the Rules tab, so it is not found again">
+              <input type="checkbox" checked={again} onChange={(e) => setAgain(e.target.checked)} /> and stop flagging it on this point
+            </label>
+          )}
+        </div>
+      ) : null}
+
+      {f.outcome ? (
+        <div className="q-commit done">
+          <OutcomePill outcome={f.outcome} />
+          <span className="q-will">
+            {f.method ? `${f.method} · ` : ""}
+            {f.decided_by ? `by ${f.decided_by}` : ""}
+            {f.decided_at ? ` · ${when(f.decided_at)}` : ""}
+            {f.note ? ` · ${f.note}` : ""}
+          </span>
+          {operator ? (
+            <button
+              className="small"
+              disabled={busy}
+              onClick={() => void run(() => qualityApi.decide([f.id], "open"))}
+              data-tip={stored ? "put the measured samples back in the store, and this back with what needs attention" : "put it back with what needs attention"}
+            >
+              {stored ? "Undo" : "Take back"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {msg ? <div className="muted q-foot">{msg}</div> : null}
     </div>
   );
 }
@@ -441,7 +604,6 @@ function History({ building, operator, onDone }: { building: string; operator: b
   }, [building]);
   useEffect(load, [load]);
   async function undo(c: QualityCorrection) {
-    if (!window.confirm(`Undo this ${c.outcome === "fill" ? "fill" : "exclusion"}? The measured samples go back in the store.`)) return;
     setBusy(true);
     setErr(null);
     try {
@@ -455,93 +617,445 @@ function History({ building, operator, onDone }: { building: string; operator: b
     setBusy(false);
   }
   return (
-    <div className="q-detail">
+    <div className="panel q-tab">
       <h2>History</h2>
-      <div className="muted q-history-note">Every fill and exclusion made in this building's samples. Undoing one puts the measured samples back; the record stays.</div>
+      <div className="muted q-lead">Every time this building's data was cleaned: what was done, to which point, and by whom. Undo puts the measured samples back; the record stays.</div>
       {err ? <div className="err">{err}</div> : null}
       {!rows ? (
         <Loading />
       ) : !rows.length ? (
-        <Empty>Nothing has been filled or excluded in this building.</Empty>
+        <Empty>Nothing has been cleaned in this building yet.</Empty>
       ) : (
-        rows.map((c) => (
-          <div key={c.id} className={"q-fix" + (c.state === "undone" ? " undone" : "")}>
-            <div className="q-text">
-              <span className="q-who">{c.point}</span>
-              <span className="q-what muted">
-                {c.words} · {c.samples.toLocaleString()} sample{c.samples === 1 ? "" : "s"} {c.outcome === "exclude" ? "excluded" : c.added ? "added" : "replaced"} · {span({ started_at: c.first_ts, ended_at: c.last_ts })}
-              </span>
-              <span className="q-what muted">
-                {c.made_by ? `by ${c.made_by}` : ""}
-                {c.made_at ? ` · ${when(c.made_at)}` : ""}
-                {c.state === "undone" ? ` · undone${c.undone_by ? " by " + c.undone_by : ""}${c.undone_at ? " · " + when(c.undone_at) : ""}` : ""}
-                {c.state === "writing" || c.state === "failed" ? ` · did not finish${c.error ? ": " + c.error : ""}` : ""}
-              </span>
-            </div>
-            {operator && c.state !== "undone" ? (
-              <button className="small" disabled={busy} onClick={() => void undo(c)}>
-                Undo
-              </button>
-            ) : null}
-          </div>
-        ))
+        <table className="checks q-table">
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Point</th>
+              <th>What was done</th>
+              <th>By</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((c) => (
+              <tr key={c.id} className={c.state === "undone" ? "undone" : ""}>
+                <td>{c.made_at ? when(c.made_at) : ""}</td>
+                <td>{c.point}</td>
+                <td>
+                  {c.outcome === "exclude" ? "Left blank" : c.words}: {c.samples.toLocaleString()} sample{c.samples === 1 ? "" : "s"} {c.outcome === "exclude" ? "marked as bad" : c.added ? "added" : "replaced"},{" "}
+                  {span({ started_at: c.first_ts, ended_at: c.last_ts })}
+                  {c.state === "undone" ? <span className="muted"> · undone{c.undone_by ? " by " + c.undone_by : ""}{c.undone_at ? " · " + when(c.undone_at) : ""}</span> : null}
+                  {c.state === "writing" || c.state === "failed" ? <span className="err"> · did not finish{c.error ? ": " + c.error : ""}</span> : null}
+                </td>
+                <td className="muted">{c.made_by ?? ""}</td>
+                <td className="q-act">
+                  {operator && c.state !== "undone" ? (
+                    <button className="small" disabled={busy} onClick={() => void undo(c)}>
+                      Undo
+                    </button>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </div>
   );
 }
 
-function Detail({ f, operator, onDone }: { f: QualityFinding; operator: boolean; onDone: () => void }) {
-  const [s, setS] = useState<QualitySeries | null>(null);
+// --- Rules: what counts as a problem ---------------------------------------------
+
+const RULE_KINDS: [Exclude<QualityKind, "custom">, string, string][] = [
+  ["range", "a value out of range", "Out of range"],
+  ["missing", "missing data", "Missing data"],
+  ["flatline", "a stuck value", "Stuck value"],
+  ["spike", "a sudden spike", "Spike"],
+  ["counter", "a counter fault", "Counter fault"],
+];
+const LOOKS: Record<string, string> = Object.fromEntries(RULE_KINDS.map(([k, , w]) => [k, w]));
+// "a finding below 40 °F" reads as "Below 40 °F" under the heading "Found when"
+const found = (words: string) => cap(words.replace(/^a finding (at |after )?/, ""));
+
+// what the form starts from: nothing, a rule being changed, a default being
+// changed, or one point (from a finding on the Clean tab)
+export type RuleStart = { check?: string; group?: string; group_words?: string; unit?: string | null; rule?: QualityRule };
+
+function RuleForm({ start, groups, onDone, onCancel }: { start: RuleStart; groups: QualityRuleGroup[]; onDone: () => void; onCancel: () => void }) {
+  const r = start.rule;
+  const [check, setCheck] = useState(start.check ?? "range");
+  const [group, setGroup] = useState(start.group ?? "");
+  const [unit, setUnit] = useState(start.unit ?? "");
+  const [off, setOff] = useState(r?.off ?? false);
+  const str = (v: number | null | undefined) => (v === null || v === undefined ? "" : String(v));
+  const [low, setLow] = useState(str(r?.low));
+  const [high, setHigh] = useState(str(r?.high));
+  const [size, setSize] = useState(str(r?.size));
+  const [hours, setHours] = useState(str(r?.hours));
+  const [zeroOk, setZeroOk] = useState(r?.zero_ok ?? true);
+  const [intervals, setIntervals] = useState(str(r?.intervals));
+  const [dry, setDry] = useState<QualityRuleSet | null>(null);
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [fill, setFill] = useState<[string, number][] | undefined>(undefined);
+
+  const onePoint = group.startsWith("point:");
+  const fixed = !!start.group; // the points were chosen before the form opened: a rule, a default, a finding's point
+  const g = groups.find((x) => x.group === group);
+  const units = onePoint ? [] : (g?.units ?? []);
+  const n = (v: string) => (v.trim() === "" || !Number.isFinite(Number(v)) ? undefined : Number(v));
+  const body = useMemo(
+    (): Omit<QualityRuleIn, "commit"> => ({
+      check,
+      group,
+      unit: onePoint ? undefined : unit || undefined,
+      off,
+      ...(off
+        ? {}
+        : check === "range"
+          ? { low: n(low), high: n(high) }
+          : check === "spike"
+            ? { size: n(size) }
+            : check === "flatline"
+              ? { hours: n(hours), zero_ok: zeroOk }
+              : check === "missing"
+                ? { intervals: n(intervals) }
+                : {}),
+    }),
+    [check, group, unit, onePoint, off, low, high, size, hours, zeroOk, intervals],
+  );
+  // enough is filled in to ask what it would cover
+  const said =
+    !!group &&
+    (off ||
+      check === "counter" ||
+      (check === "range" && (body.low !== undefined || body.high !== undefined)) ||
+      (check === "spike" && body.size !== undefined) ||
+      (check === "flatline" && body.hours !== undefined) ||
+      (check === "missing" && body.intervals !== undefined));
+  // a dry run as the form is filled in: how many points, and what it replaces
   useEffect(() => {
-    setS(null);
+    setDry(null);
     setErr(null);
-    // the finding, with as much again either side (an hour at least) to see it against
-    const a = utc(f.started_at).getTime();
-    const b = f.ended_at ? utc(f.ended_at).getTime() : Date.now();
-    const pad = Math.max(b - a, 3600_000);
-    qualityApi
-      .series(f.point_id, new Date(a - pad).toISOString(), new Date(Math.min(b + pad, Date.now())).toISOString())
-      .then((r) => (r.problems.length ? setErr(r.problems[0]) : setS(r)))
-      .catch((e) => setErr((e as Error).message));
-  }, [f.id, f.point_id, f.started_at, f.ended_at, f.correction]);
+    if (!said) return;
+    const t = window.setTimeout(() => {
+      qualityApi
+        .setRule({ ...body, commit: false })
+        .then((res) => (res.problems.length ? setErr(cap(res.problems[0])) : setDry(res)))
+        .catch((e) => setErr((e as Error).message));
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [body, said]);
+  async function save() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await qualityApi.setRule({ ...body, commit: true });
+      if (res.problems.length) setErr(cap(res.problems[0]));
+      else onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  }
+  const u = unit ? " " + unit : units.length === 1 ? " " + units[0] : "";
   return (
-    <div className="q-detail">
-      <h2>
-        {f.owner ? f.owner + " · " : ""}
-        {f.point}
-      </h2>
-      <div className="row">
-        <span className={"pill q-kind " + f.kind}>{KINDS.find((k) => k[0] === f.kind)?.[1]}</span>
-        <span>{f.words}</span>
-        <span className="muted">{span(f)}</span>
-        {f.ended_at ? null : <span className="pill advisory">still going on</span>}
+    <div className="q-ruleform">
+      <b>{r ? "Change this rule" : "New rule"}</b>
+      <div className="q-sentence">
+        <label htmlFor="q-r-check">Flag</label>
+        <select id="q-r-check" value={check} onChange={(e) => setCheck(e.target.value)} disabled={!!r}>
+          {RULE_KINDS.map(([k, w]) => (
+            <option key={k} value={k}>
+              {w}
+            </option>
+          ))}
+        </select>
+        <label htmlFor="q-r-group">on</label>
+        {fixed ? (
+          <b id="q-r-group">
+            {start.group_words ?? r?.group_words ?? "these points"}
+            {!r && !onePoint && start.unit ? ` in ${start.unit}` : ""}
+          </b>
+        ) : (
+          <select id="q-r-group" value={group} onChange={(e) => (setGroup(e.target.value), setUnit(""))}>
+            <option value="">choose the points…</option>
+            {groups.map((x) => (
+              <option key={x.group} value={x.group}>
+                every {x.words} ({x.points.toLocaleString()})
+              </option>
+            ))}
+          </select>
+        )}
+        {!fixed && units.length > 1 ? (
+          <>
+            <label htmlFor="q-r-unit">in</label>
+            <select id="q-r-unit" value={unit} onChange={(e) => setUnit(e.target.value)}>
+              <option value="">any unit</option>
+              {units.map((x) => (
+                <option key={x} value={x}>
+                  {x}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : null}
+        {off ? null : check === "range" ? (
+          <>
+            <label htmlFor="q-r-low">when it reads below</label>
+            <input id="q-r-low" type="number" step="any" value={low} onChange={(e) => setLow(e.target.value)} />
+            <label htmlFor="q-r-high">or above</label>
+            <input id="q-r-high" type="number" step="any" value={high} onChange={(e) => setHigh(e.target.value)} />
+            <span>{u}</span>
+          </>
+        ) : check === "spike" ? (
+          <>
+            <label htmlFor="q-r-size">when it jumps by more than</label>
+            <input id="q-r-size" type="number" step="any" value={size} onChange={(e) => setSize(e.target.value)} />
+            <span>{u} and comes straight back</span>
+          </>
+        ) : check === "flatline" ? (
+          <>
+            <label htmlFor="q-r-hours">when it has not changed for</label>
+            <input id="q-r-hours" type="number" step="any" value={hours} onChange={(e) => setHours(e.target.value)} />
+            <span>hours</span>
+          </>
+        ) : check === "missing" ? (
+          <>
+            <label htmlFor="q-r-int">when</label>
+            <input id="q-r-int" type="number" step="1" min="2" value={intervals} onChange={(e) => setIntervals(e.target.value)} />
+            <span>readings in a row do not arrive</span>
+          </>
+        ) : (
+          <span>when a running total runs backwards or leaps</span>
+        )}
       </div>
-      {operator ? (
-        <>
-          <Decide ids={[f.id]} kind={f.kind} outcome={f.outcome} by={f.decided_by} at={f.decided_at} note={f.note} going={!f.ended_at} method={f.method} onDone={onDone} />
-          {!f.outcome && f.ended_at ? <Fill f={f} onDraw={setFill} onDone={onDone} /> : null}
-        </>
-      ) : f.outcome ? (
-        <div className="row">
-          <OutcomePill outcome={f.outcome} />
-          <span className="muted">{f.method ? `${f.method} · ` : ""}{f.decided_by ? `by ${f.decided_by}` : ""}{f.note ? ` · ${f.note}` : ""}</span>
-        </div>
+      {!off && check === "flatline" ? (
+        <label className="muted">
+          <input type="checkbox" checked={zeroOk} onChange={(e) => setZeroOk(e.target.checked)} /> A flat zero is fine: the equipment is off
+        </label>
       ) : null}
-      {err ? <div className="err">{err}</div> : s ? <Graph s={s} chosen={f.id} fill={fill} /> : <Loading />}
-      {s ? (
-        <div className="muted q-note">
-          {s.samples.toLocaleString()} samples{s.unit ? `, ${s.unit}` : ""}
-          {s.bucket_s ? `; each value is ${Math.round(s.bucket_s / 60) || 1} min, drawn from its lowest to its highest` : ""}. The shaded range is the finding.{" "}
-          <Link to={trendsLink(f.point_id, { start: f.started_at, end: f.ended_at })} data-tip="this point around the finding, with other points beside it if you tick them">
-            Open in Trends
-          </Link>
-          {fill?.length ? " The dashed line is what this way to fill would put there." : ""}
-          {s.corrected?.length ? " A bar along the bottom marks samples a person filled (estimated) or excluded." : ""}
-          {s.rolls_over_at ? ` This counter rolls over at ${s.rolls_over_at.toLocaleString()}: a step back to zero there is not a fault.` : ""}
+      {!off && check === "range" ? <div className="muted">Leave one side empty to keep what Plenum already uses for it.</div> : null}
+      {!off && check === "counter" ? <div className="muted">Use this for points that count up, such as a meter's energy total, when Plenum has not taken them for one.</div> : null}
+      <label className="muted">
+        <input type="checkbox" checked={off} onChange={(e) => setOff(e.target.checked)} /> Do not look for this on these points at all
+      </label>
+      <div className="q-covers">
+        {err ? (
+          <span className="err">{err}</span>
+        ) : dry?.rule ? (
+          <>
+            This covers <b>{dry.rule.points.toLocaleString()}</b> point{dry.rule.points === 1 ? "" : "s"} with data in the store, in every building.
+            {dry.before ? ` It replaces the rule these points have now (${found(dry.before).toLowerCase()}).` : ""} It is used from the next check, on new data; what was found before stays as it was.
+          </>
+        ) : (
+          <span className="muted">{group ? "Fill in the rest of the sentence." : "Choose which points the rule is for."}</span>
+        )}
+      </div>
+      <div className="row">
+        <button className="primary" disabled={busy || !dry?.rule} onClick={() => void save()}>
+          Save rule
+        </button>
+        <button disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Rules({ operator, start, onStarted }: { operator: boolean; start: RuleStart | null; onStarted: () => void }) {
+  const [got, setGot] = useState<QualityRules | null>(null);
+  const [checks, setChecks] = useState<QualityCheck[] | null>(null);
+  const [groups, setGroups] = useState<QualityRuleGroup[]>([]);
+  const [form, setForm] = useState<RuleStart | null>(null);
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(() => {
+    qualityApi
+      .rules()
+      .then(setGot)
+      .catch((e) => setErr((e as Error).message));
+    qualityApi
+      .checks()
+      .then((r) => setChecks(r.checks))
+      .catch((e) => setErr((e as Error).message));
+    qualityApi
+      .ruleGroups()
+      .then((r) => setGroups(r.groups))
+      .catch(() => {});
+  }, []);
+  useEffect(load, [load]);
+  // arriving from a finding on the Clean tab: the form opens for its point
+  useEffect(() => {
+    if (start) {
+      setForm(start);
+      onStarted();
+    }
+  }, [start, onStarted]);
+  async function act(call: () => Promise<{ problems: string[] }>) {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await call();
+      if (r.problems.length) setErr(cap(r.problems[0]));
+      load();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  }
+  return (
+    <div className="panel q-tab">
+      <div className="q-tab-head">
+        <div>
+          <h2>What counts as a problem</h2>
+          <div className="muted q-lead">
+            Plenum comes with rules for each kind of point. Add your own, or change one for a kind of point or for a single point; the most specific rule wins. Rules are for every building.
+          </div>
         </div>
+        {operator && !form ? (
+          <button className="primary" onClick={() => setForm({})}>
+            Add a rule
+          </button>
+        ) : null}
+      </div>
+      {err ? <div className="err">{err}</div> : null}
+      {form ? (
+        <RuleForm
+          key={(form.rule?.id ?? "") + (form.group ?? "") + (form.check ?? "")}
+          start={form}
+          groups={groups}
+          onCancel={() => setForm(null)}
+          onDone={() => {
+            setForm(null);
+            load();
+          }}
+        />
       ) : null}
+      {!got || !checks ? (
+        <Loading />
+      ) : (
+        <table className="checks q-table">
+          <thead>
+            <tr>
+              <th>Looks for</th>
+              <th>On</th>
+              <th>Found when</th>
+              <th data-tip="points with data in the store that the rule covers now">Covers</th>
+              <th>Set by</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="q-sub">
+              <td colSpan={6}>Your rules</td>
+            </tr>
+            {got.rules.map((r) => (
+              <tr key={r.id}>
+                <td>{LOOKS[r.check]}</td>
+                <td>{cap(r.group_words)}</td>
+                <td>
+                  {r.problem ? (
+                    <span className="pill advisory" data-tip={r.problem}>
+                      not in use
+                    </span>
+                  ) : r.off ? (
+                    "Not looked for"
+                  ) : (
+                    found(r.words)
+                  )}
+                </td>
+                <td>{r.points.toLocaleString()}</td>
+                <td className="muted">
+                  {r.set_by ?? ""}
+                  {r.set_at ? ` · ${utc(r.set_at).toLocaleDateString()}` : ""}
+                </td>
+                <td className="q-act">
+                  {operator ? (
+                    <>
+                      <button className="small" disabled={busy} onClick={() => setForm({ check: r.check, group: r.group, unit: r.unit, rule: r })}>
+                        Change
+                      </button>
+                      <button className="small" disabled={busy} onClick={() => void act(() => qualityApi.setRule({ check: r.check, group: r.group, unit: r.unit ?? undefined, remove: true, commit: true }))} data-tip="these points go back to the next rule that covers them, or to the one Plenum comes with">
+                        Remove
+                      </button>
+                    </>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+            {checks.map((c) => (
+              <tr key={c.id}>
+                <td data-tip="a check of your own: a condition that is true of bad data, for a group of points">{c.name}</td>
+                <td>{cap(c.group_words)}</td>
+                <td>
+                  {c.problem ? (
+                    <span className="pill advisory" data-tip={c.problem}>
+                      not in use
+                    </span>
+                  ) : (
+                    <>
+                      <code>{c.words}</code>
+                      {c.off ? <span className="pill advisory"> off</span> : null}
+                    </>
+                  )}
+                </td>
+                <td data-tip="points the check runs on, of those in its group. A point is left out when its equipment has no point the condition names in [ ], or more than one">
+                  {c.checked.toLocaleString()}
+                  {c.checked < c.points ? <span className="muted"> of {c.points.toLocaleString()}</span> : null}
+                </td>
+                <td className="muted">{c.set_by ?? ""}</td>
+                <td className="q-act">
+                  {operator ? (
+                    <button className="small" disabled={busy} onClick={() => void act(() => qualityApi.removeCheck(c.name))} data-tip="what it found stays listed; it finds nothing more">
+                      Remove
+                    </button>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+            {got.rules.length || checks.length ? null : (
+              <tr>
+                <td colSpan={6} className="muted">
+                  None yet. The rules Plenum comes with decide for every point.
+                </td>
+              </tr>
+            )}
+            <tr className="q-sub">
+              <td colSpan={6}>
+                <button className="small" onClick={() => setAll(!all)} aria-expanded={all}>
+                  {all ? "Hide the rules Plenum comes with" : `Show the ${got.defaults.length} rules Plenum comes with`}
+                </button>
+              </td>
+            </tr>
+            {all
+              ? got.defaults.map((d, i) => (
+                  <tr key={i}>
+                    <td>{LOOKS[d.check]}</td>
+                    <td>
+                      {d.group_words}
+                      {d.unit ? <span className="muted"> in {d.unit}</span> : null}
+                    </td>
+                    <td>{found(d.words)}</td>
+                    <td />
+                    <td className="muted">Plenum</td>
+                    <td className="q-act">
+                      {operator ? (
+                        <button className="small" disabled={busy} onClick={() => setForm({ check: d.check, group: d.group, group_words: d.group_words, unit: d.unit })} data-tip="make a rule of your own for these points; Plenum's stays underneath, and comes back if yours is removed">
+                          Change
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))
+              : null}
+          </tbody>
+        </table>
+      )}
+      <div className="muted q-lead">
+        A rule that needs more than one number, such as "flow reads zero while the fan runs", is a check of your own. For now one is added by asking the agent; it is listed and removed here.
+      </div>
     </div>
   );
 }
@@ -627,19 +1141,33 @@ function CheckOlder({ building, onDone }: { building: string; onDone: () => void
 
 export default function DataQuality() {
   const me = useMe();
+  const operator = can(me, "operator");
+  const [params, setParams] = useSearchParams();
+  const tab: Tab = params.get("tab") === "rules" ? "rules" : params.get("tab") === "history" ? "history" : "clean";
+  const setTab = (t: Tab) =>
+    setParams(
+      (p) => {
+        if (t === "clean") p.delete("tab");
+        else p.set("tab", t);
+        return p;
+      },
+      { replace: true },
+    );
   const [scope, setScope] = useState(() => localStorage.getItem(SCOPE_KEY) ?? "");
   const [buildings, setBuildings] = useState<{ id: string; name: string; site: string }[]>([]);
   const [data, setData] = useState<QualityFindings | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [shown, setShown] = useState("");
+  const [more, setMore] = useState(false);
   const [kind, setKind] = useState("");
   const [state, setState] = useState("");
   const [area, setArea] = useState("");
-  const [shown, setShown] = useState("");
-  const [outage, setOutage] = useState<string | null>(null); // an outage, opened to its devices
   const [days, setDays] = useState("7");
+  const [outage, setOutage] = useState<string | null>(null); // an outage, opened to its devices
   const [open, setOpen] = useState<string | null>(null); // a group with several points, opened
   const [chosen, setChosen] = useState<QualityFinding | null>(null);
-  const [history, setHistory] = useState(false);
+  const [ruleStart, setRuleStart] = useState<RuleStart | null>(null);
 
   useEffect(() => localStorage.setItem(SCOPE_KEY, scope), [scope]);
   useEffect(() => {
@@ -663,9 +1191,9 @@ export default function DataQuality() {
       .then((r) => {
         setData(r.problems.length ? null : r);
         setErr(r.problems[0] ?? null);
-        // the chosen finding as it is now: decided, or gone from this list
+        // the chosen finding as it is now: cleaned, decided, or gone from this list
         const all = r.devices.flatMap((d) => d.groups.flatMap((g) => g.findings));
-        setChosen((c) => (c ? (all.find((f) => f.id === c.id) ?? null) : null));
+        setChosen((c) => (c ? (all.find((f) => f.id === c.id) ?? c) : null));
       })
       .catch((e) => setErr((e as Error).message));
   }, [scope, kind, state, area, shown, days]);
@@ -673,11 +1201,6 @@ export default function DataQuality() {
     setData(null);
     load();
   }, [load]);
-
-  const pick = (f: QualityFinding) => {
-    setHistory(false);
-    setChosen(f);
-  };
   const key = (d: QualityDevice, g: QualityGroup) => `${d.id}|${g.area}|${g.kind}|${g.started_at}|${g.ended_at}`;
   const summary = useMemo(() => {
     if (!data) return null;
@@ -685,6 +1208,22 @@ export default function DataQuality() {
     if (!data.checked_through) return "Not checked yet: the checks run after the next send of this building's samples.";
     return null;
   }, [data]);
+  // the search box narrows what is listed, by equipment, point or device
+  const needle = q.trim().toLowerCase();
+  const has = (...words: (string | null | undefined)[]) => !needle || words.some((w) => (w ?? "").toLowerCase().includes(needle));
+  const devices = useMemo(() => {
+    if (!data) return [];
+    return data.devices
+      .map((d) => ({
+        ...d,
+        groups: d.groups
+          .map((g) => ({ ...g, findings: has(d.label) ? g.findings : g.findings.filter((f) => has(f.owner, f.point, `${f.owner} ${f.point}`)) }))
+          .filter((g) => g.findings.length),
+      }))
+      .filter((d) => d.groups.length);
+  }, [data, needle]);
+  const outages = (data?.outages ?? []).filter((o) => has(o.node, ...o.labels));
+  const filtered = !!(kind || state || area || days !== "7");
 
   return (
     <div className="page-fill">
@@ -698,165 +1237,185 @@ export default function DataQuality() {
           setOpen(null);
         }}
       >
-        {data ? (
-          <span className="q-count" data-tip="findings that match the filters below; 'now' are still going on">
-            <b>{data.now.toLocaleString()}</b> now · <b>{data.total.toLocaleString()}</b> found · <b>{data.undecided.toLocaleString()}</b> to decide
+        {tab === "clean" && data ? (
+          <span className="q-count" data-tip="what is listed below; 'still going on' have not ended yet">
+            <b>{data.total.toLocaleString()}</b> listed · <b>{data.now.toLocaleString()}</b> still going on
             {data.checked_through ? <span className="muted"> · checked through {when(data.checked_through)}</span> : null}
           </span>
         ) : null}
-        {scope ? (
-          <button className={"small" + (history ? " primary" : "")} onClick={() => setHistory((h) => !h)} data-tip="every fill and exclusion made in this building's samples, each with its undo">
-            History
-          </button>
-        ) : null}
-      </BuildingScope>
-      {err ? <div className="err">{err}</div> : null}
-      {data?.last_error ? <div className="err">The last run of the checks failed: {data.last_error}</div> : null}
-      {!scope ? (
-        <div className="panel">
-          <Empty>Choose a building. Data quality is worked one building at a time.</Empty>
+        <div className="seg q-tabs" role="tablist" aria-label="Data quality">
+          {TABS.map(([t, w]) => (
+            <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
+              {w}
+            </button>
+          ))}
         </div>
+      </BuildingScope>
+      {tab !== "rules" && err ? <div className="err">{err}</div> : null}
+      {tab === "clean" && data?.last_error ? <div className="err">The last run of the checks failed: {data.last_error}</div> : null}
+      {tab === "rules" ? (
+        <Rules operator={operator} start={ruleStart} onStarted={() => setRuleStart(null)} />
+      ) : !scope ? (
+        <div className="panel">
+          <Empty>Choose a building. Data is cleaned one building at a time.</Empty>
+        </div>
+      ) : tab === "history" ? (
+        <History building={scope} operator={operator} onDone={load} />
       ) : (
-        <SplitPanes id="quality" className="tree-layout" sizes={[1, 1.3]}>
+        <SplitPanes id="quality" className="tree-layout" sizes={[1, 1.6]}>
           <div className="panel q-list">
-            <div className="row q-filters">
-              <select className="small" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="check">
-                {KINDS.map(([k, w]) => (
-                  <option key={k} value={k}>
+            <div className="q-filters">
+              <input type="search" className="q-find" placeholder="Find equipment or a point…" aria-label="find equipment or a point" value={q} onChange={(e) => setQ(e.target.value)} />
+              <div className="row">
+                {VIEWS.map(([k, w, tip]) => (
+                  <button key={k} className={"q-chip" + (shown === k ? " on" : "")} aria-pressed={shown === k} data-tip={tip} onClick={() => setShown(k)}>
                     {w}
-                  </option>
+                  </button>
                 ))}
-              </select>
-              <select className="small" value={area} onChange={(e) => setArea(e.target.value)} aria-label="area">
-                <option value="">Utility and mechanical</option>
-                <option value="utility">Utility</option>
-                <option value="mechanical">Mechanical</option>
-              </select>
-              <select className="small" value={state} onChange={(e) => setState(e.target.value)} aria-label="state">
-                <option value="">Going on and over</option>
-                <option value="now">Going on now</option>
-                <option value="over">Over</option>
-              </select>
-              <select className="small" value={shown} onChange={(e) => setShown(e.target.value)} aria-label="outcome">
-                {SHOWN.map(([k, w]) => (
-                  <option key={k} value={k}>
-                    {w}
-                  </option>
-                ))}
-              </select>
-              <select className="small" value={days} onChange={(e) => setDays(e.target.value)} aria-label="when">
-                {SPANS.map(([k, w]) => (
-                  <option key={k} value={k}>
-                    {w}
-                  </option>
-                ))}
-              </select>
-              {can(me, "operator") ? <CheckOlder building={scope} onDone={load} /> : null}
+                <button className={"q-chip" + (more || filtered ? " on" : "")} aria-expanded={more} onClick={() => setMore(!more)} data-tip="narrow the list by kind of problem, utility or mechanical, still going on or over, and how far back">
+                  More filters{filtered ? " ·" : ""}
+                </button>
+              </div>
+              {more ? (
+                <div className="row">
+                  <select className="small" value={kind} onChange={(e) => setKind(e.target.value)} aria-label="kind of problem">
+                    {KINDS.map(([k, w]) => (
+                      <option key={k} value={k}>
+                        {w}
+                      </option>
+                    ))}
+                  </select>
+                  <select className="small" value={area} onChange={(e) => setArea(e.target.value)} aria-label="utility or mechanical">
+                    <option value="">Utility and mechanical</option>
+                    <option value="utility">Utility</option>
+                    <option value="mechanical">Mechanical</option>
+                  </select>
+                  <select className="small" value={state} onChange={(e) => setState(e.target.value)} aria-label="still going on or over">
+                    <option value="">Going on and over</option>
+                    <option value="now">Still going on</option>
+                    <option value="over">Over</option>
+                  </select>
+                  <select className="small" value={days} onChange={(e) => setDays(e.target.value)} aria-label="how far back">
+                    {SPANS.map(([k, w]) => (
+                      <option key={k} value={k}>
+                        {w}
+                      </option>
+                    ))}
+                  </select>
+                  {operator ? <CheckOlder building={scope} onDone={load} /> : null}
+                </div>
+              ) : null}
             </div>
             {!data ? (
-              <Loading />
+              err ? null : (
+                <Loading />
+              )
             ) : summary ? (
               <Empty>{summary}</Empty>
-            ) : !data.devices.length && !data.outages.length ? (
+            ) : !devices.length && !outages.length ? (
               <Empty>
-                {kind || state || area || shown
+                {needle || filtered || shown
                   ? "Nothing found that matches."
-                  : "Nothing to decide. Every sample that was due arrived and none failed a check, or what was found has been decided."}
+                  : "Nothing needs attention. Every sample that was due arrived and none failed a check, or what was found has been dealt with."}
               </Empty>
             ) : (
               <div className="q-devices">
                 {data.truncated ? (
                   <div className="muted q-note">
-                    {data.listed.toLocaleString()} of {data.total.toLocaleString()} are listed, those going on now first: narrow it with the filters.
+                    {data.listed.toLocaleString()} of {data.total.toLocaleString()} are listed, those still going on first: narrow it with the search or More filters.
                   </div>
                 ) : null}
-                {data.outages.map((o) => {
+                {outages.map((o) => {
                   const k = `${o.node}|${o.started_at}`;
                   return (
                     <div className="q-device q-outage" key={k}>
                       <button className="q-row" aria-expanded={outage === k} onClick={() => setOutage(outage === k ? null : k)}>
-                        <span className="pill q-kind missing">Outage</span>
                         <span className="q-text">
                           <span className="q-who">
-                            {o.node} · {o.points.toLocaleString()} points
+                            Outage · {o.node} · {o.points.toLocaleString()} points
                           </span>
-                          <span className="q-what muted">
-                            <OutcomePill outcome={o.outcome} /> {o.words}
+                          <span className="q-what">
+                            {cap(o.words)}, {span(o)} <OutcomePill outcome={o.outcome} />
                           </span>
                         </span>
-                        <span className="muted q-when">{span(o)}</span>
                       </button>
                       {outage === k ? <div className="muted q-note">{o.labels.join(", ")}</div> : null}
-                      {outage === k && can(me, "operator") ? <Decide ids={o.ids} kind="missing" outcome={o.outcome} onDone={load} /> : null}
+                      {outage === k && operator ? <DecideMany ids={o.ids} kind="missing" outcome={o.outcome} going={!o.ended_at} onDone={load} /> : null}
                     </div>
                   );
                 })}
-                {AREAS.filter(([a]) => data[a] > 0).map(([a, title]) => (
+                {AREAS.filter(([a]) => devices.some((d) => d.groups.some((g) => g.area === a))).map(([a, title]) => (
                   <div className="q-area" key={a}>
                     <div className="q-area-head">
                       <b>{title}</b>
                       <span className="muted">{data[a].toLocaleString()} found</span>
                     </div>
-                {data.devices.filter((d) => d.groups.some((g) => g.area === a)).map((d) => (
-                  <div className="q-device" key={d.id ?? "none"}>
-                    <div className="q-device-head">
-                      <b>{d.label}</b>
-                      <HealthMark h={d.health} />
-                    </div>
-                    {d.groups.filter((g) => g.area === a).map((g) => {
-                      const k = key(d, g);
-                      const one = g.findings.length === 1 ? g.findings[0] : null;
-                      return (
-                        <div key={k}>
-                          <button
-                            className={"q-row" + (one && chosen?.id === one.id ? " sel" : "")}
-                            aria-expanded={one ? undefined : open === k}
-                            onClick={() => (one ? pick(one) : setOpen(open === k ? null : k))}
-                          >
-                            <span className={"pill q-kind " + g.kind}>{g.kind_words}</span>
-                            <span className="q-text">
-                              <span className="q-who">
-                                {one ? `${one.owner ? one.owner + " · " : ""}${one.point}` : `${g.points} points`}
-                              </span>
-                              <span className="q-what muted">
-                                <OutcomePill outcome={g.outcome} /> {g.words}
-                              </span>
-                            </span>
-                            <span className="muted q-when">{span(g)}</span>
-                          </button>
-                          {!one && open === k && can(me, "operator") ? (
-                            <Decide ids={g.findings.map((f) => f.id)} kind={g.kind} outcome={g.outcome} onDone={load} />
-                          ) : null}
-                          {!one && open === k
-                            ? g.findings.map((f) => (
-                                <button key={f.id} className={"q-row sub" + (chosen?.id === f.id ? " sel" : "")} onClick={() => pick(f)}>
-                                  <span className="q-text">
-                                    <span className="q-who">
-                                      {f.owner ? f.owner + " · " : ""}
-                                      {f.point}
+                    {devices
+                      .filter((d) => d.groups.some((g) => g.area === a))
+                      .map((d) => (
+                        <div className="q-device" key={d.id ?? "none"}>
+                          <div className="q-device-head">
+                            <span className="muted">{d.label}</span>
+                            <HealthMark h={d.health} short />
+                          </div>
+                          {d.groups
+                            .filter((g) => g.area === a)
+                            .map((g) => {
+                              const k = key(d, g);
+                              const one = g.findings.length === 1 ? g.findings[0] : null;
+                              return (
+                                <div key={k}>
+                                  <button
+                                    className={"q-row" + (one && chosen?.id === one.id ? " sel" : "")}
+                                    aria-expanded={one ? undefined : open === k}
+                                    onClick={() => (one ? setChosen(one) : setOpen(open === k ? null : k))}
+                                  >
+                                    <span className="q-text">
+                                      <span className="q-who">{one ? `${one.owner ? one.owner + " · " : ""}${one.point}` : `${g.findings.length} points together`}</span>
+                                      <span className="q-what">
+                                        {KIND_WORDS[g.kind] ?? g.kind_words}: {g.words}, {span(g)} <OutcomePill outcome={g.outcome} />
+                                      </span>
                                     </span>
-                                    <span className="q-what muted">{f.words}</span>
-                                  </span>
-                                </button>
-                              ))
-                            : null}
+                                  </button>
+                                  {!one && open === k && operator ? (
+                                    <DecideMany ids={g.findings.map((f) => f.id)} kind={g.kind} outcome={g.outcome} going={!g.ended_at} onDone={load} />
+                                  ) : null}
+                                  {!one && open === k
+                                    ? g.findings.map((f) => (
+                                        <button key={f.id} className={"q-row sub" + (chosen?.id === f.id ? " sel" : "")} onClick={() => setChosen(f)}>
+                                          <span className="q-text">
+                                            <span className="q-who">
+                                              {f.owner ? f.owner + " · " : ""}
+                                              {f.point}
+                                            </span>
+                                            <span className="q-what">{cap(f.words)}</span>
+                                          </span>
+                                        </button>
+                                      ))
+                                    : null}
+                                </div>
+                              );
+                            })}
                         </div>
-                      );
-                    })}
-                  </div>
-                ))}
+                      ))}
                   </div>
                 ))}
               </div>
             )}
           </div>
           <div className="panel q-side">
-            {history ? (
-              <History building={scope} operator={can(me, "operator")} onDone={load} />
-            ) : chosen ? (
-              <Detail f={chosen} operator={can(me, "operator")} onDone={load} />
+            {chosen ? (
+              <Clean
+                found={chosen}
+                operator={operator}
+                onDone={load}
+                onRule={(f) => {
+                  setRuleStart({ check: f.kind === "custom" ? "range" : f.kind, group: `point:${f.point_id}`, group_words: `${f.owner ? f.owner + " · " : ""}${f.point}` });
+                  setTab("rules");
+                }}
+              />
             ) : (
-              <Empty>Choose a finding to see its samples.</Empty>
+              <Empty>Choose something from the list to see it on a graph and clean it.</Empty>
             )}
           </div>
         </SplitPanes>
