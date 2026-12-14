@@ -387,6 +387,10 @@ def test_an_outage_is_filled_in_one_go_and_taken_back_in_one(together, monkeypat
     assert quality_auto.set_critical(db, point=zsp, critical=True, by="sam", commit=True).ok
     dry = quality_fix.fill_suggested(db, ids=ids, store=store)
     assert (dry.findings, dry.left) == (1, {"a critical point": 1})
+    # unless the person, having seen that, says to fill it too
+    dry = quality_fix.fill_suggested(db, ids=ids, include_critical=True, store=store)
+    assert (dry.findings, dry.critical, dry.left) == (2, 1, {})
+    assert "1 of them is on a critical point" in dry.note
     assert quality_auto.set_critical(db, point=zsp, remove=True, commit=True).removed
     # said without ids: the building, and when they began
     when = {"building": b, "since": _at(495).isoformat(), "until": _at(510).isoformat()}
@@ -495,6 +499,8 @@ def test_the_page_the_tools_and_the_shell_fill_an_outage_the_same(together, caps
     with signed_in(build_app(TEST_URL), "operator") as operator:
         dry = operator.post("/api/quality/fill-suggested", json={"ids": ids}).json()
         assert (dry["points"], dry["committed"], dry["batch"]) == (2, False, None)
+        both = {"ids": ids, "include_critical": True}
+        assert operator.post("/api/quality/fill-suggested", json=both).json()["critical"] == 0
         r = operator.post("/api/quality/fill-suggested", json={"ids": ids, "commit": True}).json()
         assert r["committed"] and r["points"] == 2
         h = operator.get("/api/quality/corrections", params={"building": b}).json()
@@ -510,6 +516,7 @@ def test_the_page_the_tools_and_the_shell_fill_an_outage_the_same(together, caps
             tool = listed["fill_data_quality_suggested"]
             assert tool.annotations.read_only_hint is False
             assert "commit" in tool.input_schema["properties"]
+            assert "include_critical" in tool.input_schema["properties"]
             assert "batch" in listed["undo_data_quality_correction"].input_schema["properties"]
             r = await c.call_tool("fill_data_quality_suggested", when)
             assert not r.structured_content["committed"] and r.structured_content["points"] == 2
@@ -524,6 +531,8 @@ def test_the_page_the_tools_and_the_shell_fill_an_outage_the_same(together, caps
     anyio.run(tools)
     monkeypatch.setenv("PLENUM_DATABASE_URL", TEST_URL)
     said = ["--since", when["since"], "--until", when["until"]]
+    assert cli.main(["quality", "fill-all", b, *said, "--include-critical"]) == 0
+    assert "2 points would be filled" in capsys.readouterr().out
     assert cli.main(["quality", "fill-all", b, *said, "--kind", "missing"]) == 0
     out = capsys.readouterr().out
     assert "2 points would be filled with Plenum's suggestion" in out and "dry run" in out

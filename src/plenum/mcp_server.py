@@ -1037,7 +1037,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "`kind` = `missing`. Only undecided findings that are over are filled. Left for "
             "the operator, and counted under `left` with the reason: findings on a critical "
             "point, ones Plenum has no suggestion for (a long gap in a sensor), ones still "
-            "going on. Always show the dry run first: how many points would be filled, by "
+            "going on. Critical points (meters, plant points) are left out unless "
+            "include_critical=true: pass it only when the operator, having seen how many "
+            "are critical, says in their own words to fill those too; never decide that "
+            "yourself. Always show the dry run first: how many points would be filled, by "
             "which ways, and what is left. With commit=true the fills are written as "
             "fill_data_quality writes them (estimated samples, what was measured kept), "
             "they share one `batch`, History lists them as one line, and "
@@ -1052,6 +1055,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         until: str | None = None,
         kind: str | None = None,
         note: str | None = None,
+        include_critical: bool = False,
         commit: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
@@ -1065,6 +1069,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 note=note,
                 by="agent",
                 commit=commit,
+                include_critical=include_critical,
             ).to_dict()
 
     @server.tool(

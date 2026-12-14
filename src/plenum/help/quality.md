@@ -80,7 +80,8 @@ An outage is often thousands of points that each lost the same few minutes. Open
 
 1. Plenum first counts, and writes nothing: how many points would get estimated data and by which ways, and how many samples that is.
 2. It says what it would leave for you, and why: points that are critical, points it has no suggestion for (a long gap in a sensor), anything still going on, anything already dealt with.
-3. Press the button that says how many points, and it is done. **Cancel** leaves everything as it was.
+3. Critical points are left out to begin with. An outage of plant equipment and meters can be almost all critical points, so the count has a tick, **Include the critical points**. Tick it and the count is worked out again with them in. This is your call each time: Plenum on its own never cleans a critical point, whatever is ticked here.
+4. Press the button that says how many points, and it is done. **Cancel** leaves everything as it was.
 
 A line of several points that is not missing data (spikes, values out of range) has **Clean them the way Plenum suggests** in its place, which works the same way.
 

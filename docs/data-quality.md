@@ -354,7 +354,14 @@ with Plenum's suggestion"):
 - **The count comes first**: how many points, by which ways, how many
   samples, and what is left and why. Nothing is written until the second
   press.
-- **Left for a person**: a critical point's finding (always), one Plenum
+- **Critical points are left out unless the person says to include
+  them** (0.34.2; `include_critical`, a tick beside the count, off each
+  time). The first real outage tried was plant equipment and meters: 142
+  of its 143 points were critical, and a button that fills one point is
+  no help. Critical means Plenum does not act alone; a person who has
+  seen the count and ticks the box is the review. Automatic cleaning is
+  unchanged: it never cleans a critical point.
+- **Left for a person**: a critical point's finding (unless included), one Plenum
   has no suggestion for, one still going on, one already decided, one
   whose range another correction holds.
 - **One batch.** The corrections made together carry the same
