@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { can, useMe } from "../auth";
 import {
   api,
@@ -13,9 +14,6 @@ import {
   notifyChanged,
   settingsApi,
   publishApi,
-  qualityApi,
-  type QualityCheck,
-  type QualityRules,
   type PublishStore,
   type AcqNode,
   type AgentConfig,
@@ -277,171 +275,15 @@ function SamplingPanel() {
   );
 }
 
-// Data quality sensitivity rules (0.20.3): what a check takes for a finding,
-// for a group of points. Read here; set by asking the agent.
-const CHECK_WORDS: Record<string, string> = {
-  missing: "Missing",
-  flatline: "Flatline",
-  range: "Out of range",
-  spike: "Spike",
-  counter: "Counter fault",
-};
-// Custom checks (0.20.6): an owner's own conditions, run with the five.
-// Read here; set by asking the agent.
-function QualityChecksPanel() {
-  const [got, setGot] = useState<QualityCheck[] | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    qualityApi
-      .checks()
-      .then((r) => setGot(r.checks))
-      .catch((e) => setErr(e.message));
-  }, []);
+// The data quality rules and custom checks were listed here until 0.32.2.
+// They are on the Data quality page now (its Rules tab), where they are
+// also set; this is the pointer for someone who looks for them here.
+function QualityRulesMoved() {
   return (
     <div className="panel step" style={{ maxWidth: 720 }}>
-      <h2 data-tip="checks of your own, beside the five Plenum ships with: a condition that is true of a bad sample, for a group of points. What one finds is listed on the Data quality page like any other finding">
-        Custom data quality checks
-      </h2>
-      {err ? <div className="err">{err}</div> : null}
-      {got ? (
-        <table className="checks" style={{ marginTop: 8 }}>
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Points</th>
-              <th>A finding when</th>
-              <th data-tip="points in the store the check runs on, of those in its group. A point is left out when its equipment has no point the condition names in [ ], or more than one">Checks</th>
-              <th>Set by</th>
-            </tr>
-          </thead>
-          <tbody>
-            {got.map((c) => (
-              <tr key={c.id}>
-                <td>{c.name}</td>
-                <td>{c.group_words}</td>
-                <td>
-                  {c.problem ? (
-                    <span className="pill advisory" data-tip={c.problem}>
-                      not in use
-                    </span>
-                  ) : (
-                    <>
-                      <code>{c.words}</code>
-                      {c.off ? <span className="pill advisory"> off</span> : null}
-                    </>
-                  )}
-                </td>
-                <td>
-                  {c.checked.toLocaleString()}
-                  {c.checked < c.points ? <span className="muted"> of {c.points.toLocaleString()}</span> : null}
-                </td>
-                <td className="muted">{c.set_by ?? ""}</td>
-              </tr>
-            ))}
-            {got.length ? null : (
-              <tr>
-                <td colSpan={5} className="muted small">
-                  None. Plenum runs its five checks.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      ) : null}
+      <h2>Data quality rules</h2>
       <div className="muted small" style={{ marginTop: 8 }}>
-        Set by asking the agent, for example "flag any flow sensor that reads zero while its fan runs", or "look for zone temperatures more than 4 degrees above setpoint for an hour last week" to look once without saving. A check is used from the next
-        run of the checks.
-      </div>
-    </div>
-  );
-}
-
-function QualityRulesPanel() {
-  const [got, setGot] = useState<QualityRules | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [all, setAll] = useState(false);
-  useEffect(() => {
-    qualityApi
-      .rules()
-      .then(setGot)
-      .catch((e) => setErr(e.message));
-  }, []);
-  return (
-    <div className="panel step" style={{ maxWidth: 720 }}>
-      <h2 data-tip="what each data quality check takes for a finding. Plenum ships with defaults by Brick class and unit; a rule changes one check for a group of points, and the most specific rule decides">
-        Data quality rules
-      </h2>
-      {err ? <div className="err">{err}</div> : null}
-      {got ? (
-        <table className="checks" style={{ marginTop: 8 }}>
-          <thead>
-            <tr>
-              <th>Check</th>
-              <th>Points</th>
-              <th>What it takes</th>
-              <th data-tip="points in the store this rule's group has now">Covers</th>
-              <th>Set by</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td colSpan={5} className="muted small">
-                Rules
-              </td>
-            </tr>
-            {got.rules.map((r) => (
-              <tr key={r.id}>
-                <td>{CHECK_WORDS[r.check]}</td>
-                <td>{r.group_words}</td>
-                <td>
-                  {r.problem ? (
-                    <span className="pill advisory" data-tip={r.problem}>
-                      not in use
-                    </span>
-                  ) : (
-                    r.words
-                  )}
-                </td>
-                <td>{r.points.toLocaleString()}</td>
-                <td className="muted">
-                  {r.set_by ?? ""}
-                  {r.set_at ? ` · ${new Date(r.set_at).toLocaleDateString()}` : ""}
-                </td>
-              </tr>
-            ))}
-            {got.rules.length ? null : (
-              <tr>
-                <td colSpan={5} className="muted small">
-                  None. The defaults decide for every point.
-                </td>
-              </tr>
-            )}
-            <tr>
-              <td colSpan={5} className="muted small">
-                <button className="small" onClick={() => setAll(!all)} aria-expanded={all}>
-                  {all ? "Hide the defaults" : `Show the ${got.defaults.length} defaults`}
-                </button>
-              </td>
-            </tr>
-            {all
-              ? got.defaults.map((d, i) => (
-                  <tr key={i}>
-                    <td>{CHECK_WORDS[d.check]}</td>
-                    <td>
-                      {d.group_words}
-                      {d.unit ? <span className="muted"> in {d.unit}</span> : null}
-                    </td>
-                    <td>{d.words}</td>
-                    <td />
-                    <td className="muted">Plenum</td>
-                  </tr>
-                ))
-              : null}
-          </tbody>
-        </table>
-      ) : null}
-      <div className="muted small" style={{ marginTop: 8 }}>
-        Set by asking the agent, for example "flag supply air temperature flatlines after 30 minutes". A rule is used from the next run of the checks.
+        The rules that say what counts as a problem, and your own checks, are on the <Link to="/quality?tab=rules">Data quality page, under Rules</Link>, where they can also be added and changed.
       </div>
     </div>
   );
@@ -1135,8 +977,7 @@ function AdminSettings() {
       <McpPanel />
       <PublishStorePanel />
       <SamplingPanel />
-      <QualityRulesPanel />
-      <QualityChecksPanel />
+      <QualityRulesMoved />
       <div className="panel step" style={{ maxWidth: 720 }}>
         <h2>Model connection</h2>
         <div className="settings">

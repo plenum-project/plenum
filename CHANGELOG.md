@@ -5,6 +5,38 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.32.2
+
+### The Data quality page is laid out for cleaning
+
+The page used to follow Plenum's own bookkeeping. It now follows what a
+person does: see the problem, try a fix, look at the result, keep it.
+
+- **Clean.** What was found is a list of plain sentences, the ones that
+  need attention first. Pick one and the page shows the measured trend
+  with the flagged stretch marked, the ways to clean it with Plenum's
+  suggestion already chosen, and under them the same trend as it would
+  be after cleaning. Try another way and the lower trend redraws. One
+  button, **Commit this fix**, keeps it, and **Undo** takes it back.
+- **Not something to clean.** **Needs repair** and **This reading is
+  real** sit beside the cleaning choices, with a tick box to stop
+  flagging the same thing on that point.
+- **Rules.** What counts as a problem is on its own tab of the page, no
+  longer in Settings. A rule is added or changed by filling in a
+  sentence, and the page says how many points it covers before it is
+  saved. The rules Plenum comes with are listed too. Custom checks are
+  listed here; writing one is still done by asking or on the command
+  line.
+- **History.** Every correction, who made it and when, each with its
+  Undo.
+- **One more filter.** `cleaned` lists what was filled or left blank, on
+  the page, the command line (`--outcome cleaned`) and the tools an AI
+  client uses.
+
+Nothing stored changes, and findings decided before this release read
+the same. Settings keeps a pointer to the new Rules tab. The page is
+described in `docs/data-quality.md` (The page) and in Help.
+
 ## 0.32.1
 
 ### An MQTT source reads a list of records

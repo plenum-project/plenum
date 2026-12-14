@@ -4201,3 +4201,38 @@ got there.
     off catches up. No second path for past data is made for it.
   - **A unit in a record is still not read.** As for every MQTT value,
     the unit is set on the point.
+- **2026-12-13, 0.32.2: the Data quality page is laid out the way a
+  person cleans data.** The owner, coming to the page as a new user would,
+  could not tell what to do on it: it was built around Plenum's record
+  keeping (findings, outcomes, filters), not around the job.
+  - **Before and after, one above the other.** The stretch as measured,
+    the ways to clean it, and the same graph with the chosen way applied.
+    Seeing both on one time axis makes the choice without explaining it.
+  - **Plenum's suggestion is already chosen.** Most of the time the
+    person only presses Commit. Plenum still writes nothing by itself.
+  - **Leave blank is one of the ways.** To the store it is an exclusion,
+    a different operation from a fill. To the person it is one more way
+    to clean the stretch, so it sits with the others.
+  - **Needs repair and This reading is real are the exceptions**, and are
+    shown as such, under the steps.
+  - **A person's words on the page, the operations' words underneath.**
+    The outcome names in the store, the tools and the shell did not
+    change (`source`, `dismiss`, `exclude`, `fill`); the tools'
+    descriptions say what the page calls each.
+  - **No confirm dialog on a fix.** The sentence beside Commit says what
+    will be written, and Undo is always there. A dialog that is always
+    answered yes protects nothing.
+  - **Rules are where they are used.** They were listed in Settings and
+    set only by asking, so a person looking at the page did not know they
+    existed. They are a tab of the page now, with a sentence to fill in.
+    Settings keeps a line that points there.
+  - **A rule's group is chosen from the kinds of point that have data**,
+    with how many each has, not typed. A rule for a class above them is
+    made with Change on one of Plenum's rules; a rule for one point from
+    that point's graph.
+  - **Custom checks are listed and removed on the tab, not yet written
+    there.** A condition is a formula; a form for one is its own piece of
+    work and comes next.
+  - **Each graph is scaled to what it draws.** With a reading of 900 °F
+    taken out, the graph after shows the room's few degrees again; on one
+    shared scale it would be a flat line.

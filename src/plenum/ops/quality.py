@@ -83,7 +83,7 @@ OUTCOME_WORDS = {
 }
 # which findings a list holds: `todo` is what still wants a person (nobody
 # has said, or it is to be fixed at the source and still going on)
-_SHOWN = ("todo", "open", *OUTCOMES, "all")
+_SHOWN = ("todo", "open", *OUTCOMES, "cleaned", "all")
 OUTAGE_DEVICES = 3  # this many of a node's devices quiet together is one outage
 _AGAIN = dt.timedelta(minutes=30)  # bad again within this: the same finding
 _TOGETHER = dt.timedelta(minutes=5)  # "together": begun, and ended, within this
@@ -160,7 +160,7 @@ def _overlap(points: list[_Point], conn: psycopg.Connection | None = None) -> dt
 
 
 def default_words() -> list[dict[str, Any]]:
-    """What Plenum ships with, a line a class, unit and check: for Settings."""
+    """What Plenum ships with, a line a class, unit and check: for the Rules tab."""
     out = []
 
     def add(d: Default, check: str, words: str) -> None:
@@ -1529,7 +1529,9 @@ def findings(
     `outcome` says which findings: `todo` (the default) is what still wants
     a person, the ones nobody has decided and the ones to be fixed at the
     source that are still going on; `open` is the undecided alone; `source`,
-    `exclude` or `dismiss` is the ones decided so; `all` is everything."""
+    `fill`, `exclude` or `dismiss` is the ones decided so; `cleaned` is the
+    filled and the excluded together (what changed samples in the store);
+    `all` is everything."""
     result = FindingsResult()
     now = _naive(now or dt.datetime.now(dt.UTC))
     if kind and kind not in KINDS:
@@ -1594,6 +1596,7 @@ def findings(
               and case %(shown)s
                     when 'all' then true
                     when 'open' then f.outcome is null
+                    when 'cleaned' then f.outcome in ('fill', 'exclude')
                     when 'todo' then f.outcome is null
                                      or (f.outcome = 'source' and f.ended_at is null)
                     else f.outcome = %(shown)s

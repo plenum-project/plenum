@@ -892,8 +892,13 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "rolls over (999.9, then 0, on a device that counts to 1,000) is not a finding. "
             "`outcome` says which findings: `todo` (the default) is what still wants a "
             "person, the ones nobody has decided and the ones to be fixed at the source "
-            "that are still going on; `open` the undecided alone; `source`, `exclude` or "
-            "`dismiss` the ones decided so; `all` everything. Each finding carries its "
+            "that are still going on; `open` the undecided alone; `source`, `fill`, "
+            "`exclude` or `dismiss` the ones decided so; `cleaned` the filled and the "
+            "excluded together; `all` everything. On the Data quality page the operator "
+            "sees these as Needs attention (`todo`), Cleaned (`cleaned`) and All, and the "
+            "outcomes as Needs repair (`source`), This reading is real (`dismiss`), Leave "
+            "blank (`exclude`) and a fill: use the page's words with them. Each finding "
+            "carries its "
             "`outcome` (null: nobody has said), who decided and when; `undecided` counts "
             "the ones still to decide. Plenum changes nothing in the store and decides "
             "nothing about a finding: say what was found and let the operator judge, then "
@@ -939,7 +944,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "problem: the reading is real), or `open` to take a decision back, which also "
             "undoes a fill or an exclusion in the store. To fill a range with estimated "
             "values use preview_data_quality_fill, then fill_data_quality. `note` is the "
-            "operator's reason. "
+            "operator's reason. On the Data quality page's Clean tab the same calls are "
+            "the buttons Needs repair (`source`), This reading is real (`dismiss`) and "
+            "Leave blank (`exclude`), and Undo or Take back (`open`). "
             "With `dismiss`, again=true also turns that check off for each finding's point "
             "(a sensitivity rule, listed by data_quality_rules), so it is not raised again: "
             "only when the operator asks for that. A dismissed finding no longer counts "
@@ -1089,7 +1096,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         description=(
             "The saved custom data quality checks: each one's name, its group of points, "
             "its condition, how long it must hold, whether it is off, and how many points "
-            "in the store it checks."
+            "in the store it checks. The operator sees them on the Data quality page's "
+            "Rules tab, with the rules, and can remove one there; a check is added or "
+            "changed by asking (set_data_quality_check)."
         ),
     )
     @guard
@@ -1170,7 +1179,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "the nearest class above it, then its kind of value, then the default; what a "
             "rule does not say stays as the less specific had it. Each rule says its "
             "check, its group, what it says (`words`), who set it and `points`: how many "
-            "points in the store its group has."
+            "points in the store its group has. The operator reads, adds, changes and "
+            "removes the same rules on the Data quality page's Rules tab ('What counts as "
+            "a problem'); they are no longer listed in Settings."
         ),
     )
     @guard
@@ -1200,7 +1211,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "the new one. The dry run says how many points in the store the group has: "
             "tell the operator before committing. A rule is used from the next run of the "
             "checks, on new samples: a finding going on that it no longer makes one ends "
-            "there, and what was found before stays as found. Dry run unless commit=true."
+            "there, and what was found before stays as found. An operator can set the "
+            "same rule themselves on the Data quality page: Rules tab, Add a rule, or "
+            "Change on a rule; say so when they ask where rules are. Dry run unless "
+            "commit=true."
         ),
     )
     @guard
