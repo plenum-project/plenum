@@ -111,8 +111,11 @@ are in `publish.md`.
 ## The model
 
 Brick is the ontology. Plenum's model is a graph of classed things and
-typed relationships, not a set of tags. Plenum can read Haystack data and
-adapt it to Brick: a system that speaks Haystack is a data source, its
+typed relationships, not a set of tags. The goal is that Plenum reads many
+data sources and the vocabularies they come in, and translates them into
+that one model. Haystack is the first such vocabulary: Plenum can read
+Haystack data and adapt it to Brick. A system that speaks Haystack is a
+data source, its
 points and history are read and placed in the Brick model, and its tags
 are not kept as the model. An attribute
 records the Haystack name it corresponds to, where there is one. ASHRAE
