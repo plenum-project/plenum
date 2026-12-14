@@ -105,21 +105,15 @@ class _Finding:
     rolls: float | None = None
 
 
-def _finding(cur: psycopg.Cursor, finding_id: str) -> _Finding | None:
-    try:
-        fid = str(uuid.UUID(str(finding_id)))
-    except ValueError:
-        return None
-    cur.execute(
-        "select f.id::text, f.building_id::text, f.point_id::text, f.kind, f.started_at, "
-        "f.ended_at, f.outcome, ps.row, q.rolls_over_at "
-        "from quality_finding f left join point_stream ps on ps.point_id = f.point_id "
-        "left join quality_point q on q.point_id = f.point_id where f.id = %s",
-        (fid,),
-    )
-    row = cur.fetchone()
-    if row is None:
-        return None
+_FINDING = (
+    "select f.id::text, f.building_id::text, f.point_id::text, f.kind, f.started_at, "
+    "f.ended_at, f.outcome, ps.row, q.rolls_over_at "
+    "from quality_finding f left join point_stream ps on ps.point_id = f.point_id "
+    "left join quality_point q on q.point_id = f.point_id "
+)
+
+
+def _made(row: tuple) -> _Finding:
     f = _Finding(*row[:7], rolls=row[8])
     pub = row[7]
     if pub:
@@ -127,9 +121,40 @@ def _finding(cur: psycopg.Cursor, finding_id: str) -> _Finding | None:
         f.name, f.owner = pub.get("point_name") or "", pub.get("owner_name") or ""
         f.value_kind, f.unit = pub.get("kind") or "number", pub.get("unit")
         f.expect_s = int(pub.get("sample_interval_s") or pub.get("heartbeat_s") or 0)
+    return f
+
+
+def _finding(cur: psycopg.Cursor, finding_id: str) -> _Finding | None:
+    try:
+        fid = str(uuid.UUID(str(finding_id)))
+    except ValueError:
+        return None
+    cur.execute(_FINDING + "where f.id = %s", (fid,))
+    row = cur.fetchone()
+    if row is None:
+        return None
+    f = _made(row)
+    if f.there:
         for p in quality._points(cur, f.building, only=f.point):
             f.counter, f.sensor = p.counter, p.flat_s > 0
     return f
+
+
+def _findings(cur: psycopg.Cursor, ids: list[str]) -> list[_Finding]:
+    """Many findings at once, the oldest first: what `_finding` gives for
+    each, with a building's points read once and not once a finding."""
+    cur.execute(_FINDING + "where f.id = any(%s::uuid[]) order by f.started_at, f.id", (ids,))
+    out = [_made(r) for r in cur.fetchall()]
+    known: dict[str, dict[str, Any]] = {}
+    for f in out:
+        if not f.there:
+            continue
+        if f.building not in known:
+            known[f.building] = {p.id: p for p in quality._points(cur, f.building)}
+        p = known[f.building].get(f.point)
+        if p is not None:
+            f.counter, f.sensor = p.counter, p.flat_s > 0
+    return out
 
 
 def _refusal(f: _Finding | None, filling: bool) -> str | None:
@@ -194,9 +219,13 @@ def _anchor(store: Store, f: _Finding, at: dt.datetime, before: bool, with_at: b
     return (quality._naive(got[0][0]), float(got[0][1])) if got else None
 
 
-def _target(store: Store, f: _Finding) -> _Target:
+def _target(
+    store: Store, f: _Finding, near: list[tuple[dt.datetime, float]] | None = None
+) -> _Target:
     """The samples a correction of this finding covers, and the good sample
-    either side of them."""
+    either side of them. `near` is the point's good samples around a gap,
+    in order, when they were read ahead for many findings at once (`_near`):
+    the sample either side is taken from them when it is there."""
     t = _Target()
     if f.kind == "missing":
         # the gap is between two samples that arrived: neither is touched
@@ -206,8 +235,15 @@ def _target(store: Store, f: _Finding) -> _Target:
         while at < f.end - step / 2 and len(t.times) <= MAX_SAMPLES:
             t.times.append(at)
             at += step
-        t.before = _anchor(store, f, f.start, before=True, with_at=True)
-        t.after = _anchor(store, f, f.end, before=False, with_at=True)
+        for at, v in near or ():
+            if at <= f.start:
+                t.before = (at, v)
+            elif at >= f.end and t.after is None:
+                t.after = (at, v)
+        if t.before is None:
+            t.before = _anchor(store, f, f.start, before=True, with_at=True)
+        if t.after is None:
+            t.after = _anchor(store, f, f.end, before=False, with_at=True)
         return t
     # a counter fault is the step to its last sample; the sample before is good
     first = ">" if f.kind == "counter" else ">="
@@ -523,8 +559,10 @@ def _correct(
     note: str | None,
     commit: bool,
     result: FixResult,
+    batch: str | None = None,
 ) -> None:
-    """Fill (`method`) or exclude (None) one finding. Problems go on `result`."""
+    """Fill (`method`) or exclude (None) one finding. Problems go on `result`.
+    `batch` marks it as one of several made together."""
     try:
         t = _target(store, f)
     except StoreError as exc:
@@ -556,8 +594,8 @@ def _correct(
         cid = str(uuid.uuid4())
         cur.execute(
             "insert into quality_correction (id, finding_id, building_id, point_id, outcome, "
-            "method, value, first_ts, last_ts, samples, added, made_by) "
-            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            "method, value, first_ts, last_ts, samples, added, made_by, batch) "
+            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 cid,
                 f.id,
@@ -571,6 +609,7 @@ def _correct(
                 len(t.times),
                 t.added,
                 by,
+                batch,
             ),
         )
     conn.commit()  # the record is there before the store is touched
@@ -696,6 +735,410 @@ def exclude(
     return result
 
 
+# --- many findings at once, each by Plenum's suggestion ---------------------------
+
+_IDS = 400  # findings in one question to the store, or one write (a point is in it once)
+_ROWS = 50_000  # samples in one write
+_NEAR = dt.timedelta(hours=1)  # findings read together lie within this of each other
+_CRITICAL = "a critical point"
+_NO_SUGGESTION = "Plenum has no suggestion for it"
+_REFUSED = "the store refused it"
+
+
+@dataclass
+class ManyResult(Result):
+    action: str = "fill_data_quality_suggested"
+    asked: int = 0  # findings it was asked of
+    findings: int = 0  # of them, filled (or that would be)
+    points: int = 0  # on this many points
+    samples: int = 0  # estimated samples written (or that would be)
+    by_method: dict[str, int] = field(default_factory=dict)  # the way, in words -> findings
+    left: dict[str, int] = field(default_factory=dict)  # why not, in words -> findings
+    left_points: int = 0  # points with a finding that was left
+    batch: str | None = None  # what was filled together: undo it all by this
+    note: str = ""
+    committed: bool = False
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+
+@dataclass
+class _Planned:
+    f: _Finding
+    t: _Target
+    method: str
+    values: list[float]
+
+
+def _sets(found: list[_Finding]) -> list[list[_Finding]]:
+    """Findings in sets a few hundred strong that lie within an hour of
+    each other, a point in a set once: one question to the store, and one
+    write, a set."""
+    out: list[list[_Finding]] = []
+    lo = hi = None
+    points: set[str] = set()
+    for f in sorted(found, key=lambda f: (f.start, f.id)):
+        end = f.end or f.start
+        fits = (
+            out
+            and len(out[-1]) < _IDS
+            and f.point not in points
+            and max(hi, end) - min(lo, f.start) <= _NEAR
+        )
+        if not fits:
+            out.append([])
+            lo, hi, points = f.start, end, set()
+        out[-1].append(f)
+        points.add(f.point)
+        lo, hi = min(lo, f.start), max(hi, end)
+    return out
+
+
+def _near(store: Store, found: list[_Finding]) -> dict[str, list[tuple[dt.datetime, float]]]:
+    """The good samples of each point of a set of gaps, from the first gap's
+    start to the last one's end: the samples either side of every gap, in
+    one read."""
+    got = store.query(
+        f"SELECT toString(point_id), ts, {_NUM} FROM {{db}}.point_data "  # noqa: S608
+        f"WHERE point_id IN {{ids:Array(UUID)}} AND ts >= {_T6 % 'a'} AND ts <= {_T6 % 't'} "
+        "AND quality IS NULL AND val_num IS NOT NULL AND isFinite(val_num) "
+        "ORDER BY point_id, ts",
+        {
+            "ids": [f.point for f in found],
+            "a": _t6(min(f.start for f in found)),
+            "t": _t6(max(f.end for f in found)),
+        },
+    )
+    out: dict[str, list[tuple[dt.datetime, float]]] = {}
+    for pid, at, v in got:
+        out.setdefault(pid, []).append((quality._naive(at), float(v)))
+    return out
+
+
+def _why_short(f: _Finding) -> str | None:
+    """Why a finding is not filled with the others, in a few words."""
+    if not f.there:
+        return "its samples are no longer in the store"
+    if f.outcome is not None:
+        return "already decided"
+    if f.end is None:
+        return "still going on"
+    if f.value_kind != "number":
+        return "not a number point"
+    if f.kind == "missing" and not f.expect_s:
+        return "nothing says how often its samples are due"
+    return None
+
+
+def _write_set(
+    conn: psycopg.Connection,
+    store: Store,
+    plans: list[_Planned],
+    batch: str,
+    by: str | None,
+    note: str | None,
+) -> str | None:
+    """Fill a set of gaps in one write. Returns why the store refused, or
+    None: then every one of them is done."""
+    made = [(str(uuid.uuid4()), p) for p in plans]
+    with conn.cursor() as cur:
+        cur.executemany(
+            "insert into quality_correction (id, finding_id, building_id, point_id, outcome, "
+            "method, first_ts, last_ts, samples, added, made_by, batch) "
+            "values (%s, %s, %s, %s, 'fill', %s, %s, %s, %s, true, %s, %s)",
+            [
+                (
+                    cid,
+                    p.f.id,
+                    p.f.building,
+                    p.f.point,
+                    p.method,
+                    p.t.times[0],
+                    p.t.times[-1],
+                    len(p.t.times),
+                    by,
+                    batch,
+                )
+                for cid, p in made
+            ],
+        )
+    conn.commit()  # the records are there before the store is touched
+    ids = [cid for cid, _ in made]
+    rows = [r for p in plans for r in _new_rows(p.f, p.t, p.values)]
+    want: dict[str, int] = {}
+    for p in plans:
+        want[p.f.point] = want.get(p.f.point, 0) + len(p.t.times)
+    try:
+        store.append_rows(design.POINT_DATA, rows, dedupe=False)
+        got = dict(
+            store.query(
+                "SELECT toString(point_id), count() FROM {db}.point_data "  # noqa: S608
+                f"WHERE point_id IN {{ids:Array(UUID)}} AND ts >= {_T6 % 'a'} "
+                f"AND ts <= {_T6 % 't'} AND quality IS NOT NULL GROUP BY point_id",
+                {
+                    "ids": sorted(want),
+                    "a": _t6(min(p.t.times[0] for p in plans)),
+                    "t": _t6(max(p.t.times[-1] for p in plans)),
+                },
+            )
+        )
+        short = sum(int(got.get(pid, 0)) < n for pid, n in want.items())
+        if short:
+            raise StoreError(f"the store does not hold the estimated samples of {short} points")
+    except StoreError as exc:
+        error, state = str(exc), "undone"
+        for _, p in made:
+            try:
+                _unwrite(store, p.f.point, p.t.times[0], p.t.times[-1], True)
+            except StoreError:
+                state = "failed"
+        if state == "failed":
+            error += "; some estimated samples could not be taken out: undo these corrections"
+        with conn.cursor() as cur:
+            cur.execute(
+                "update quality_correction set state = %s, error = %s where id = any(%s::uuid[])",
+                (state, error, ids),
+            )
+        conn.commit()
+        return error
+    with conn.cursor() as cur:
+        cur.execute(
+            "update quality_correction set state = 'done' where id = any(%s::uuid[])", (ids,)
+        )
+        cur.execute(
+            "update quality_finding set outcome = 'fill', decided_by = %s, decided_at = now(), "
+            "note = %s where id = any(%s::uuid[])",
+            (by, (note or "").strip() or None, [p.f.id for p in plans]),
+        )
+        # a virtual point that reads one of these works the range out again
+        from plenum.ops import virtual_calc
+
+        for p in plans:
+            virtual_calc.mark(cur, p.f.point, p.t.times[0], p.t.times[-1])
+    conn.commit()
+    return None
+
+
+def _picked(
+    cur: psycopg.Cursor,
+    building: str,
+    since: dt.datetime | str | None,
+    until: dt.datetime | str | None,
+    kind: str | None,
+) -> list[str]:
+    """The findings of a building that began in a stretch of time and that
+    nobody has decided: what an outage is, said without its ids."""
+    from plenum.ops.edit import _resolve
+
+    bid, _, _ = _resolve(cur, building, kinds=("location",))
+    if not (since and until):
+        raise ValueError(
+            "say when: since and until, around when the findings began (an outage's "
+            "started_at, give or take a few minutes)"
+        )
+    a, t = quality._as_utc(since), quality._as_utc(until)
+    if kind and kind not in quality.KINDS:
+        raise ValueError(f"no check named {kind!r}: there is {', '.join(quality.KINDS)}")
+    cur.execute(
+        "select id::text from quality_finding where building_id = %s and outcome is null "
+        "and started_at >= %s and started_at <= %s and (%s::text is null or kind = %s)",
+        (bid, a, t, kind, kind),
+    )
+    return [r[0] for r in cur.fetchall()]
+
+
+def fill_suggested(
+    conn: psycopg.Connection,
+    ids: list[str] | None = None,
+    building: str | None = None,
+    since: dt.datetime | str | None = None,
+    until: dt.datetime | str | None = None,
+    kind: str | None = None,
+    note: str | None = None,
+    by: str | None = None,
+    commit: bool = False,
+    store: Store | None = None,
+) -> ManyResult:
+    """Fill many findings at once, each by the way Plenum suggests for it:
+    every point of an outage, or of a line of several points. Which
+    findings: their `ids` (an outage's, a line's), or every undecided
+    finding of `building` that began between `since` and `until` (of one
+    `kind`, when given).
+
+    A finding is left for a person, and counted under `left` with the
+    reason, when its point is critical, when Plenum has no suggestion for
+    it (a long gap in a sensor, a point with no good sample either side),
+    when it is still going on, or when it is already decided. The rest are
+    filled as `fill` would: estimated samples, what was measured kept, the
+    finding marked filled. They carry one `batch`, History lists them as one
+    line, and `undo(batch=...)` takes them all back. The dry run reads the
+    store and says how many; it changes nothing. Dry run unless `commit`."""
+    from plenum.ops import quality_auto
+    from plenum.ops.edit import Ambiguous
+
+    result = ManyResult()
+    with conn.cursor() as cur:
+        try:
+            if ids:
+                wanted = sorted({str(uuid.UUID(str(i))) for i in ids})
+            elif building:
+                wanted = _picked(cur, building, since, until, kind)
+            else:
+                raise ValueError("say which findings: their ids, or a building, since and until")
+        except Ambiguous as exc:
+            result.problems.append(str(exc))
+        except ValueError as exc:
+            said = str(exc)
+            result.problems.append(
+                "ids are findings' ids, as data_quality gives them"
+                if "UUID" in said or "hex" in said
+                else said
+            )
+        if result.problems:
+            conn.rollback()
+            return result
+        result.asked = len(wanted)
+        found = _findings(cur, wanted) if wanted else []
+        crit: dict[str, set[str]] = {}
+        for b in {f.building for f in found}:
+            crit[b] = quality_auto.critical_points(cur, b)
+    conn.rollback()
+    if not wanted:
+        result.note = "No undecided finding began in that stretch of time."
+        return result
+
+    left_points: set[str] = set()
+
+    def leave(f: _Finding | None, why: str) -> None:
+        result.left[why] = result.left.get(why, 0) + 1
+        if f is not None:
+            left_points.add(f.point)
+
+    for _ in range(len(wanted) - len(found)):
+        leave(None, "no longer there")
+    able: list[_Finding] = []
+    for f in found:
+        why = _why_short(f)
+        if why is None and f.point in crit[f.building]:
+            why = _CRITICAL
+        if why:
+            leave(f, why)
+        else:
+            able.append(f)
+    try:
+        store, opened = _open(conn, store)
+    except StoreError as exc:
+        result.problems.append(str(exc))
+        return result
+    batch = str(uuid.uuid4())
+    filled: set[str] = set()
+
+    def done(p: _Planned) -> None:
+        result.findings += 1
+        result.samples += len(p.t.times)
+        words = METHOD_WORDS[p.method]
+        result.by_method[words] = result.by_method.get(words, 0) + 1
+        filled.add(p.f.point)
+
+    try:
+        for group in _sets(able):
+            gaps = [f for f in group if f.kind == "missing"]
+            near = _near(store, gaps) if len(gaps) > 1 else {}
+            plans: list[_Planned] = []
+            for f in group:
+                t = _target(store, f, near.get(f.point))
+                if not t.times or len(t.times) > MAX_SAMPLES:
+                    leave(f, "nothing to fill" if not t.times else "too long for one correction")
+                    continue
+                usable = {}
+                for m in METHODS:
+                    if m != "manual":
+                        got, _ = _values(m, f, t, None)
+                        if got is not None:
+                            usable[m] = got
+                method = _suggest(f, t, set(usable))
+                if method is None:
+                    leave(f, _NO_SUGGESTION)
+                    continue
+                with conn.cursor() as cur:
+                    held = _active(cur, f, t.times[0], t.times[-1])
+                conn.rollback()
+                if held:
+                    leave(f, "another correction holds the range")
+                    continue
+                plans.append(_Planned(f, t, method, usable[method]))
+            if not commit:
+                for p in plans:
+                    done(p)
+                continue
+            # gaps are written a set at a time; a correction that goes over
+            # measured rows keeps them first, so it is made one at a time
+            added, rest = [p for p in plans if p.t.added], [p for p in plans if not p.t.added]
+            while added:
+                n, size = 0, 0
+                while n < len(added) and (n == 0 or size + len(added[n].t.times) <= _ROWS):
+                    size += len(added[n].t.times)
+                    n += 1
+                now, added = added[:n], added[n:]
+                error = _write_set(conn, store, now, batch, by, note)
+                for p in now:
+                    if error:
+                        leave(p.f, _REFUSED)
+                    else:
+                        done(p)
+                if error and error not in result.problems:
+                    result.problems.append(f"the store refused a fill: {error}")
+            for p in rest:
+                one = FixResult(method=p.method)
+                _correct(conn, store, p.f, p.method, None, by, note, True, one, batch=batch)
+                if one.committed:
+                    done(p)
+                else:
+                    leave(p.f, _REFUSED)
+                    result.problems.extend(x for x in one.problems if x not in result.problems)
+    except StoreError as exc:
+        result.problems.append(str(exc))
+    finally:
+        if opened is not None:
+            opened.close()
+    result.points, result.left_points = len(filled), len(left_points)
+    result.committed = commit and result.findings > 0
+    result.batch = batch if result.committed else None
+    result.note = _many_words(result, commit)
+    return result
+
+
+def _n(n: int, one: str, many: str | None = None) -> str:
+    return f"{n:,} {one if n == 1 else many or one + 's'}"
+
+
+def _many_words(r: ManyResult, commit: bool) -> str:
+    """What was filled and what was left, as a sentence or two."""
+    if r.findings:
+        ways = ", ".join(
+            f"{n:,} by {w[0].lower() + w[1:]}"
+            for w, n in sorted(r.by_method.items(), key=lambda x: -x[1])
+        )
+        said = (
+            f"{_n(r.points, 'point')} {'filled' if commit else 'would be filled'} with "
+            f"Plenum's suggestion ({ways}): {_n(r.samples, 'estimated sample')}"
+            f"{'' if commit else ' would be'} added."
+            + (" One undo takes it all back." if commit else " It can be undone in one go.")
+        )
+    else:
+        said = "Nothing " + ("was" if commit else "would be") + " filled."
+    if r.left:
+        said += (
+            " Left for you: "
+            + ", ".join(f"{n:,} ({why})" for why, n in sorted(r.left.items(), key=lambda x: -x[1]))
+            + "."
+        )
+    return said
+
+
 @dataclass
 class UndoResult(Result):
     action: str = "undo_data_quality_correction"
@@ -710,6 +1153,105 @@ class UndoResult(Result):
         return not self.problems
 
 
+def _foreign(cur: psycopg.Cursor, rows: list[tuple]) -> bool:
+    """Whether a correction that is not one of `rows` holds samples of
+    their points between the first and the last of them."""
+    cur.execute(
+        "select exists (select 1 from quality_correction where point_id = any(%s::uuid[]) "
+        "and state <> 'undone' and first_ts <= %s and last_ts >= %s "
+        "and not (id = any(%s::uuid[])))",
+        (
+            [r[2] for r in rows],
+            max(r[4] for r in rows),
+            min(r[3] for r in rows),
+            [r[0] for r in rows],
+        ),
+    )
+    return bool(cur.fetchone()[0])
+
+
+def _undo_sets(rows: list[tuple]) -> list[list[tuple]]:
+    """Fills of gaps in sets that one delete takes out: within an hour of
+    each other, a point in a set once. Anything else is a set of its own."""
+    out: list[list[tuple]] = []
+    lo = hi = None
+    points: set[str] = set()
+    for r in sorted(rows, key=lambda r: (not r[5], r[3], r[0])):
+        fits = (
+            out
+            and r[5]
+            and out[-1][0][5]
+            and len(out[-1]) < _IDS
+            and r[2] not in points
+            and max(hi, r[4]) - min(lo, r[3]) <= _NEAR
+        )
+        if not fits:
+            out.append([])
+            lo, hi, points = r[3], r[4], set()
+        out[-1].append(r)
+        points.add(r[2])
+        lo, hi = min(lo, r[3]), max(hi, r[4])
+    return out
+
+
+def _undo_rows(
+    conn: psycopg.Connection,
+    store: Store,
+    rows: list[tuple],
+    by: str | None,
+    result: UndoResult,
+) -> None:
+    """Take corrections back: `rows` are (id, finding, point, first, last,
+    added, samples). Fills of gaps made together go out of the store a set
+    at a time; the rest one by one."""
+    from plenum.ops import virtual_calc
+
+    for group in _undo_sets(rows):
+        undone: list[tuple] = []
+        try:
+            together = False
+            if len(group) > 1:
+                with conn.cursor() as cur:
+                    together = not _foreign(cur, group)
+                conn.rollback()
+            if together:
+                store.change(
+                    "DELETE FROM {db}.point_data WHERE point_id IN {ids:Array(UUID)} "  # noqa: S608
+                    f"AND ts >= {_T6 % 'a'} AND ts <= {_T6 % 't'} AND quality IS NOT NULL",
+                    {
+                        "ids": [r[2] for r in group],
+                        "a": _t6(min(r[3] for r in group)),
+                        "t": _t6(max(r[4] for r in group)),
+                    },
+                )
+                undone = group
+            else:
+                for r in group:
+                    _unwrite(store, r[2], r[3], r[4], r[5])
+                    undone.append(r)
+        except StoreError as exc:
+            result.problems.append(f"the store refused: {exc}")
+        if undone:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "update quality_correction set state = 'undone', undone_by = %s, "
+                    "undone_at = now() where id = any(%s::uuid[])",
+                    (by, [r[0] for r in undone]),
+                )
+                cur.execute(
+                    "update quality_finding set outcome = null, decided_by = null, "
+                    "decided_at = null, note = null "
+                    "where id = any(%s::uuid[]) and outcome in ('fill', 'exclude')",
+                    ([r[1] for r in undone],),
+                )
+                for r in undone:
+                    virtual_calc.mark(cur, r[2], r[3], r[4])
+            conn.commit()
+            result.committed = True
+        if result.problems:
+            return
+
+
 def undo(
     conn: psycopg.Connection,
     correction_id: str | None = None,
@@ -717,23 +1259,32 @@ def undo(
     by: str | None = None,
     commit: bool = False,
     store: Store | None = None,
+    batch: str | None = None,
+    finding_ids: list[str] | None = None,
 ) -> UndoResult:
-    """Undo a correction (by its id), or the corrections of a finding: the
-    measured rows go back into `point_data`, the rows a fill added are taken
-    out, and the finding is undecided again. The record of the correction
-    stays, marked undone. Dry run unless `commit`."""
+    """Undo a correction (by its id), the corrections of a finding (or of
+    several, `finding_ids`), or everything filled together (`batch`, as
+    `fill_suggested` and the history give it): the measured rows go back
+    into `point_data`, the rows a fill added are taken out, and the finding
+    is undecided again. The record of the correction stays, marked undone.
+    Dry run unless `commit`."""
     result = UndoResult()
     try:
-        ref = str(uuid.UUID(str(correction_id or finding_id)))
+        if finding_ids:
+            ref, col = sorted({str(uuid.UUID(str(i))) for i in finding_ids}), "finding_id"
+        else:
+            ref = [str(uuid.UUID(str(correction_id or finding_id or batch)))]
+            col = "id" if correction_id else "finding_id" if finding_id else "batch"
     except ValueError:
-        result.problems.append("give a correction's id, or a finding's")
+        result.problems.append("give a correction's id, a finding's, or a batch's")
         return result
     with conn.cursor() as cur:
         cur.execute(
-            "select id::text, finding_id::text, point_id::text, first_ts, last_ts, added, samples "
-            "from quality_correction where (id = %s or finding_id = %s) "
+            "select id::text, finding_id::text, point_id::text, "  # noqa: S608
+            "first_ts, last_ts, added, samples from quality_correction "
+            f"where {col} = any(%s::uuid[]) "
             "and state <> 'undone' order by made_at desc",
-            (ref if correction_id else None, None if correction_id else ref),
+            (ref,),
         )
         rows = cur.fetchall()
     conn.rollback()
@@ -749,34 +1300,18 @@ def undo(
         result.problems.append(str(exc))
         return result
     try:
-        for cid, fid, point, first, last, added, _n in rows:
-            try:
-                _unwrite(store, point, first, last, added)
-            except StoreError as exc:
-                result.problems.append(f"the store refused: {exc}")
-                break
-            with conn.cursor() as cur:
-                cur.execute(
-                    "update quality_correction set state = 'undone', undone_by = %s, "
-                    "undone_at = now() where id = %s",
-                    (by, cid),
-                )
-                cur.execute(
-                    "update quality_finding set outcome = null, decided_by = null, "
-                    "decided_at = null, note = null "
-                    "where id = %s and outcome in ('fill', 'exclude')",
-                    (fid,),
-                )
-                from plenum.ops import virtual_calc
-
-                virtual_calc.mark(cur, point, first, last)
-            conn.commit()
-            result.committed = True
+        _undo_rows(conn, store, rows, by, result)
     finally:
         if opened is not None:
             opened.close()
     if result.ok:
-        result.note = "The measured samples are back, and the finding is undecided again."
+        many = result.corrections > 1
+        result.note = (
+            f"The measured samples are back, and the {_n(result.corrections, 'finding')} "
+            f"{'are' if many else 'is'} undecided again."
+            if many
+            else "The measured samples are back, and the finding is undecided again."
+        )
     return result
 
 
@@ -806,8 +1341,31 @@ class Correction:
 
 
 @dataclass
+class Batch:
+    """Corrections made together (`fill_suggested`): one line of the
+    history, and one undo."""
+
+    id: str
+    findings: int
+    points: int
+    samples: int
+    methods: dict[str, int]  # the way, in words -> findings
+    first_ts: dt.datetime
+    last_ts: dt.datetime
+    live: int  # of them, still in the store (not undone)
+    unfinished: int  # of them, that did not finish: undo them
+    made_by: str | None = None
+    made_at: dt.datetime | None = None
+    undone_by: str | None = None
+    undone_at: dt.datetime | None = None
+    words: str = ""
+
+
+@dataclass
 class HistoryResult(Result):
+    # one at a time; those made together are under `batches`, not here
     corrections: list[Correction] = field(default_factory=list)
+    batches: list[Batch] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
 
     @property
@@ -835,12 +1393,46 @@ def corrections(conn: psycopg.Connection, building: str, limit: int = 200) -> Hi
             "c.samples, c.added, c.first_ts, c.last_ts, c.state, c.made_by, c.made_at, "
             "c.undone_by, c.undone_at, c.value, c.error, c.auto "
             "from quality_correction c left join point_stream ps on ps.point_id = c.point_id "
-            "where c.building_id = %s order by c.made_at desc limit %s",
+            "where c.building_id = %s and c.batch is null order by c.made_at desc limit %s",
             (bid, limit),
         )
         for r in cur.fetchall():
             words = METHOD_WORDS[r[5]] if r[4] == "fill" else "Excluded"
             result.corrections.append(Correction(*r[:5], words, *r[6:]))
+        cur.execute(
+            "select batch::text, method, count(*), count(distinct point_id), sum(samples), "
+            "min(first_ts), max(last_ts), count(*) filter (where state <> 'undone'), "
+            "count(*) filter (where state in ('writing', 'failed')), min(made_by), "
+            "min(made_at), max(undone_by), max(undone_at) from quality_correction "
+            "where building_id = %s and batch is not null group by batch, method "
+            "order by min(made_at) desc",
+            (bid,),
+        )
+        by_id: dict[str, Batch] = {}
+        for r in cur.fetchall():
+            b = by_id.get(r[0])
+            if b is None:
+                b = by_id[r[0]] = Batch(r[0], 0, 0, 0, {}, r[5], r[6], 0, 0, r[9], r[10])
+                result.batches.append(b)
+            b.findings += r[2]
+            b.points += r[3]  # a point is filled one way in a batch
+            b.samples += r[4]
+            b.methods[METHOD_WORDS[r[1]]] = r[2]
+            b.first_ts, b.last_ts = min(b.first_ts, r[5]), max(b.last_ts, r[6])
+            b.live += r[7]
+            b.unfinished += r[8]
+            if r[12] and (b.undone_at is None or r[12] > b.undone_at):
+                b.undone_by, b.undone_at = r[11], r[12]
+        for b in result.batches[:]:
+            ways = ", ".join(
+                f"{n:,} by {w[0].lower() + w[1:]}"
+                for w, n in sorted(b.methods.items(), key=lambda x: -x[1])
+            )
+            b.words = (
+                f"{_n(b.points, 'point')} filled together with Plenum's suggestion "
+                f"({ways}): {_n(b.samples, 'sample')} added"
+            )
+        result.batches = result.batches[:limit]
     conn.rollback()
     return result
 

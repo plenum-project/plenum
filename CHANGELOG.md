@@ -5,6 +5,40 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.34.1
+
+### Data quality: fill a whole outage in one go
+
+An outage is often thousands of points that each lost the same few
+minutes. Until now each had to be opened and filled by itself.
+
+- **Fill every point with Plenum's suggestion.** Open an outage, or a
+  line with several points, on the Data quality page and press it. Each
+  point is filled the way Plenum would suggest for it alone: a straight
+  line for a sensor, the last value held for a setpoint, the total spread
+  for a counter.
+- **The count first.** Plenum says how many points it would fill, by
+  which ways and with how many samples, before anything is written. A
+  second press does it.
+- **What is left for you**, with the reason: critical points (always),
+  points Plenum has no suggestion for, anything still going on.
+- **One undo for all of it.** A notice above the list has **Undo the
+  whole outage**, and History lists everything filled together as one
+  line with **Undo all**. One point can still be undone alone.
+- **Fast on a large building.** A few hundred points are read and
+  written at a time, so an outage of a few thousand points takes seconds.
+  Undoing several fills from the list is done the same way.
+- **The count under "What Plenum cleans without asking" speaks in outages
+  and events first, points second**, as the list does. What read as
+  "13,074 problems" reads as "4 outages", with the points after.
+- **Everywhere the same.** `plenum quality fill-all BUILDING --since
+  --until` and `plenum quality undo ID --batch` in a shell; for an AI
+  client the new tool `fill_data_quality_suggested`, and `batch` on
+  `undo_data_quality_correction`.
+
+Migration 0078 adds one column. The node packages are unchanged but for
+the version number.
+
 ## 0.34.0
 
 ### Haystack sources: Plenum reads a server's stored history

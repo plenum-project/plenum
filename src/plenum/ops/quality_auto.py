@@ -425,6 +425,16 @@ class Would:
     # why the others were left: reason -> how many findings
     left: dict[str, int] = field(default_factory=dict)
     more: bool = False  # the run stopped at its limit: the next goes on
+    # the same, as the list shows it: devices of a node that went quiet together
+    # are one outage, a line of one device is one event (`quality.events`)
+    outages: int = 0  # outages with a finding it would clean
+    events: int = 0  # other events with one
+    left_outages: int = 0  # outages with a finding left for a person
+    left_events: int = 0
+    left_points: int = 0
+    # why they were left: reason -> {findings, outages, events, points}
+    left_in: dict[str, dict[str, int]] = field(default_factory=dict)
+    words: str = ""  # all of it as a sentence: outages and events first, points second
 
 
 @dataclass
@@ -469,10 +479,17 @@ def _would(
             total.findings += one.findings
             total.points += one.points
             total.more = total.more or one.more
+            for k in ("outages", "events", "left_outages", "left_events", "left_points"):
+                setattr(total, k, getattr(total, k) + getattr(one, k))
             for k, n in one.by_kind.items():
                 total.by_kind[k] = total.by_kind.get(k, 0) + n
             for k, n in one.left.items():
                 total.left[k] = total.left.get(k, 0) + n
+            for k, d in one.left_in.items():
+                mine = total.left_in.setdefault(k, {})
+                for x, n in d.items():
+                    mine[x] = mine.get(x, 0) + n
+        total.words = would_words(total)
         result.would = total
     except StoreError as exc:
         result.note = f"What it would clean was not counted: {exc}"
@@ -583,6 +600,59 @@ def set_auto(
     return result
 
 
+def _n(n: int, one: str) -> str:
+    return f"{n:,} {one}{'' if n == 1 else 's'}"
+
+
+def _events(outages: int, events: int) -> str:
+    """ "4 outages and 5 smaller events", whichever there are."""
+    said = [_n(outages, "outage")] if outages else []
+    if events:
+        said.append(_n(events, "smaller event" if outages else "event"))
+    return " and ".join(said)
+
+
+# why a finding was left, as it reads after "4 outages ..."
+LEFT_WORDS = {
+    "the point is not established yet": "on points that are too new",
+    "a critical point": "on critical points",
+    "the point has no class": "on points Plenum cannot classify",
+    "longer than the limit": "longer than the limit",
+    "Plenum has no suggestion for it": "with no fix Plenum is sure of",
+    "a person undid Plenum's fix": "that someone undid before",
+    "the point reached its fixes for the day": "on points that keep failing",
+    "not a number point in the store": "on points that are not numbers",
+    "the fill was refused": "where the fill was refused",
+}
+
+
+def would_words(w: Would) -> str:
+    """What a run would clean and what it would leave, in outages and
+    events first and points second, the way the list shows them."""
+    if w.findings:
+        said = (
+            f"The next check would clean {_events(w.outages, w.events)}: "
+            f"{_n(w.findings, 'problem')} on {_n(w.points, 'point')}"
+            + (", and more after that." if w.more else ".")
+        )
+    else:
+        said = "The next check would clean nothing."
+    if w.left:
+        parts = []
+        for why, n in sorted(w.left.items(), key=lambda x: -x[1]):
+            d = w.left_in.get(why, {})
+            what = _events(d.get("outages", 0), d.get("events", 0)) or _n(n, "problem")
+            parts.append(
+                f"{what} {LEFT_WORDS.get(why, why)} "
+                f"({_n(n, 'problem')} on {_n(d.get('points', 0), 'point')})"
+            )
+        said += (
+            f" Left for you: {_events(w.left_outages, w.left_events)}, "
+            f"on {_n(w.left_points, 'point')}. That is " + "; ".join(parts) + "."
+        )
+    return said
+
+
 # --- the run ---------------------------------------------------------------------
 
 _T = "toDateTime64({%s:String}, 3, 'UTC')"
@@ -688,14 +758,19 @@ def run_building(
     else:
         conn.commit()
 
+    fate: dict[str, str | None] = {}  # finding -> why it was left (None: cleaned)
+    at: list[str] = []  # the finding the loop is at
+
     def leave(why: str) -> None:
         out.left[why] = out.left.get(why, 0) + 1
+        fate[at[-1]] = why
 
     cleaned: set[str] = set()
     if not dry:
         _acting(conn, BY)
     try:
         for fid, pid, kind, start, end, before in waiting:
+            at.append(fid)
             p = points.get(pid)
             if before:
                 leave("a person undid Plenum's fix")
@@ -745,8 +820,49 @@ def run_building(
                     out.findings += 1
                     out.by_kind[kind] = out.by_kind.get(kind, 0) + 1
                     cleaned.add(pid)
+                    fate[fid] = None
     finally:
         if not dry:
             _acting(conn, None)
     out.points = len(cleaned)
+    if dry and fate:
+        _count_events(conn, out, fate, {w[0]: w[1] for w in waiting})
     return out
+
+
+def _count_events(
+    conn: psycopg.Connection, out: Would, fate: dict[str, str | None], point: dict[str, str]
+) -> None:
+    """Say the count in outages and events too (`quality.events`)."""
+    with conn.cursor() as cur:
+        part = quality.events(cur, list(fate))
+    conn.rollback()
+    done: set[tuple[str, str]] = set()
+    left: set[tuple[str, str]] = set()
+    left_points: set[str] = set()
+    by: dict[str, tuple[set, set]] = {}
+    for fid, why in fate.items():
+        ev = part.get(fid)
+        if ev is None:
+            continue
+        if why is None:
+            done.add(ev)
+            continue
+        left.add(ev)
+        left_points.add(point[fid])
+        evs, pts = by.setdefault(why, (set(), set()))
+        evs.add(ev)
+        pts.add(point[fid])
+    out.outages = sum(k == "outage" for k, _ in done)
+    out.events = len(done) - out.outages
+    out.left_outages = sum(k == "outage" for k, _ in left)
+    out.left_events = len(left) - out.left_outages
+    out.left_points = len(left_points)
+    for why, (evs, pts) in by.items():
+        n = sum(k == "outage" for k, _ in evs)
+        out.left_in[why] = {
+            "findings": out.left.get(why, 0),
+            "outages": n,
+            "events": len(evs) - n,
+            "points": len(pts),
+        }

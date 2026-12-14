@@ -13,11 +13,13 @@ import {
   type QualityAuto,
   type QualityAutoIn,
   type QualityAutoKind,
+  type QualityBatch,
   type QualityCheck,
   type QualityCorrection,
   type QualityCriticalSet,
   type QualityCriticals,
   type QualityDevice,
+  type QualityFilledMany,
   type QualityFinding,
   type QualityFindings,
   type QualityGroup,
@@ -282,10 +284,28 @@ function Graph({
 
 // Several findings decided together (a line of many points, an outage):
 // there is no one graph to clean them on, so they get the two calls that
-// need none, and leaving them blank.
-function DecideMany({ ids, kind, outcome, going, onDone }: { ids: string[]; kind: string; outcome: string | null; going: boolean; onDone: () => void }) {
+// need none, leaving them blank, and (0.34.1) every point filled the way
+// Plenum suggests for it: counted first, then one button.
+function DecideMany({
+  ids,
+  kind,
+  outcome,
+  going,
+  what,
+  onDone,
+  onFilled,
+}: {
+  ids: string[];
+  kind: string;
+  outcome: string | null;
+  going: boolean;
+  what: string; // "outage", "group": what the Undo takes back
+  onDone: () => void;
+  onFilled: (r: QualityFilledMany, what: string) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [seen, setSeen] = useState<QualityFilledMany | null>(null); // the count, before anything is written
   async function say(o: QualityOutcome | "open") {
     setBusy(true);
     setErr(null);
@@ -298,36 +318,118 @@ function DecideMany({ ids, kind, outcome, going, onDone }: { ids: string[]; kind
     }
     setBusy(false);
   }
+  async function fill(commit: boolean) {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await qualityApi.fillSuggested(ids, commit);
+      if (r.problems.length) setErr(r.problems[0]);
+      if (!commit) setSeen(r.problems.length ? null : r);
+      else {
+        setSeen(null);
+        if (r.committed) onFilled(r, what);
+        onDone();
+      }
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  }
   const blank = kind !== "missing" && !going;
+  const ways = seen
+    ? Object.entries(seen.by_method)
+        .sort((a, b) => b[1] - a[1])
+        .map(([w, n]) => `${n.toLocaleString()} by ${w.toLowerCase()}`)
+        .join(", ")
+    : "";
   return (
     <div className="q-many">
       {outcome && outcome !== "mixed" ? (
         <div className="row">
           <OutcomePill outcome={outcome} />
-          <button className="small" disabled={busy} onClick={() => void say("open")}>
-            {outcome === "exclude" || outcome === "fill" ? "Undo" : "Take back"}
+          <button className="small" disabled={busy} onClick={() => void say("open")} data-tip={outcome === "fill" ? `put the measured samples back for the whole ${what}, and it back with what needs attention` : undefined}>
+            {outcome === "exclude" || outcome === "fill" ? (ids.length > 1 ? (what === "outage" ? "Undo the whole outage" : "Undo the whole group") : "Undo") : "Take back"}
           </button>
         </div>
       ) : (
-        <div className="row">
-          <span className="muted">All {ids.length} together:</span>
-          <button className="small" disabled={busy} onClick={() => void say("source")} data-tip="the sensor, the controller or the network is at fault. They stay listed while it goes on and close when the data comes back good. Nothing in the store changes">
-            Needs repair
-          </button>
-          <button className="small" disabled={busy} onClick={() => void say("dismiss")} data-tip="the readings are real. They leave the list and no longer count against the device's health">
-            These readings are real
-          </button>
-          {blank ? (
-            <button className="small" disabled={busy} onClick={() => void say("exclude")} data-tip="the data is wrong and is not to be estimated: the samples are marked as bad and left empty. What was measured is kept, and it can be undone">
-              Leave blank
+        <>
+          <div className="row">
+            <span className="muted">All {ids.length.toLocaleString()} together:</span>
+            {!going ? (
+              <button
+                className="small primary"
+                disabled={busy}
+                onClick={() => void fill(false)}
+                data-tip="each point is filled the way Plenum suggests for it. You see how many first; critical points and points Plenum has no suggestion for are left for you; one Undo takes it all back"
+              >
+                Fill every point with Plenum's suggestion
+              </button>
+            ) : null}
+            <button className="small" disabled={busy} onClick={() => void say("source")} data-tip="the sensor, the controller or the network is at fault. They stay listed while it goes on and close when the data comes back good. Nothing in the store changes">
+              Needs repair
             </button>
+            <button className="small" disabled={busy} onClick={() => void say("dismiss")} data-tip="the readings are real. They leave the list and no longer count against the device's health">
+              These readings are real
+            </button>
+            {blank ? (
+              <button className="small" disabled={busy} onClick={() => void say("exclude")} data-tip="the data is wrong and is not to be estimated: the samples are marked as bad and left empty. What was measured is kept, and it can be undone">
+                Leave blank
+              </button>
+            ) : null}
+          </div>
+          {busy && !seen ? <div className="muted q-foot">Working on {ids.length.toLocaleString()} points…</div> : null}
+          {seen ? (
+            <div className="q-fillall">
+              {seen.findings ? (
+                <div>
+                  <b>
+                    {seen.points.toLocaleString()} point{seen.points === 1 ? "" : "s"}
+                  </b>{" "}
+                  would be filled ({ways}): {seen.samples.toLocaleString()} estimated sample{seen.samples === 1 ? "" : "s"} added. What was measured is kept.
+                </div>
+              ) : (
+                <div>Plenum would fill none of these.</div>
+              )}
+              {Object.keys(seen.left).length ? (
+                <div className="muted">
+                  Left for you:{" "}
+                  {Object.entries(seen.left)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([why, n]) => `${n.toLocaleString()} ${LEFT_MANY[why] ?? `(${why})`}`)
+                    .join(", ")}
+                  .
+                </div>
+              ) : null}
+              <div className="row">
+                {seen.findings ? (
+                  <button className="small primary" disabled={busy} onClick={() => void fill(true)}>
+                    {busy ? "Filling…" : `Fill ${seen.points.toLocaleString()} point${seen.points === 1 ? "" : "s"}`}
+                  </button>
+                ) : null}
+                <button className="small" disabled={busy} onClick={() => setSeen(null)}>
+                  {seen.findings ? "Cancel" : "Close"}
+                </button>
+              </div>
+            </div>
           ) : null}
-        </div>
+        </>
       )}
       {err ? <div className="err">{err}</div> : null}
     </div>
   );
 }
+
+// why a finding was not filled with the rest, as it reads after a number
+const LEFT_MANY: Record<string, string> = {
+  "a critical point": "on a critical point",
+  "Plenum has no suggestion for it": "with no fix Plenum is sure of",
+  "still going on": "still going on",
+  "already decided": "already decided",
+  "not a number point": "not on a number point",
+  "no longer there": "no longer there",
+  "another correction holds the range": "already cleaned in part",
+  "the store refused it": "that the store refused",
+};
 
 // One finding, the way a person cleans it: what was measured, the ways to
 // clean it, what the data looks like after, and one button that does it.
@@ -617,21 +719,27 @@ function Clean({ found: asListed, operator, onDone, onRule }: { found: QualityFi
 // Every fill and exclusion made in the building, the newest first, each
 // with its undo.
 function History({ building, operator, onDone }: { building: string; operator: boolean; onDone: () => void }) {
-  const [rows, setRows] = useState<QualityCorrection[] | null>(null);
+  // a correction, or (0.34.1) several made together: one line either way
+  type Line = { at: string; one?: QualityCorrection; many?: QualityBatch };
+  const [rows, setRows] = useState<Line[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => {
     qualityApi
       .corrections(building)
-      .then((r) => (r.problems.length ? setErr(r.problems[0]) : setRows(r.corrections)))
+      .then((r) => {
+        if (r.problems.length) return setErr(r.problems[0]);
+        const lines: Line[] = [...r.corrections.map((c) => ({ at: c.made_at ?? "", one: c })), ...(r.batches ?? []).map((b) => ({ at: b.made_at ?? "", many: b }))];
+        setRows(lines.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)));
+      })
       .catch((e) => setErr((e as Error).message));
   }, [building]);
   useEffect(load, [load]);
-  async function undo(c: QualityCorrection) {
+  async function undo(c: QualityCorrection | QualityBatch) {
     setBusy(true);
     setErr(null);
     try {
-      const r = await qualityApi.undo(c.id);
+      const r = "live" in c ? await qualityApi.undoBatch(c.id) : await qualityApi.undo(c.id);
       if (r.problems.length) setErr(r.problems[0]);
       load();
       onDone();
@@ -661,28 +769,54 @@ function History({ building, operator, onDone }: { building: string; operator: b
             </tr>
           </thead>
           <tbody>
-            {rows.map((c) => (
-              <tr key={c.id} className={c.state === "undone" ? "undone" : ""}>
-                <td>{c.made_at ? when(c.made_at) : ""}</td>
-                <td>{c.point}</td>
-                <td>
-                  {c.outcome === "exclude" ? "Left blank" : c.words}: {c.samples.toLocaleString()} sample{c.samples === 1 ? "" : "s"} {c.outcome === "exclude" ? "marked as bad" : c.added ? "added" : "replaced"},{" "}
-                  {span({ started_at: c.first_ts, ended_at: c.last_ts })}
-                  {c.state === "undone" ? <span className="muted"> · undone{c.undone_by ? " by " + c.undone_by : ""}{c.undone_at ? " · " + when(c.undone_at) : ""}</span> : null}
-                  {c.state === "writing" || c.state === "failed" ? <span className="err"> · did not finish{c.error ? ": " + c.error : ""}</span> : null}
-                </td>
-                <td className="muted" data-tip={c.auto ? `the owner's rule allowed it: the point had ${Math.floor(c.auto.days)} days of steady data and the limit was ${c.auto.limit_minutes} min` : undefined}>
-                  {c.made_by ?? ""}
-                </td>
-                <td className="q-act">
-                  {operator && c.state !== "undone" ? (
-                    <button className="small" disabled={busy} onClick={() => void undo(c)}>
-                      Undo
-                    </button>
-                  ) : null}
-                </td>
-              </tr>
-            ))}
+            {rows.map(({ one: c, many: b }) =>
+              b ? (
+                <tr key={b.id} className={b.live ? "" : "undone"}>
+                  <td>{b.made_at ? when(b.made_at) : ""}</td>
+                  <td>
+                    {b.points.toLocaleString()} point{b.points === 1 ? "" : "s"} together
+                  </td>
+                  <td>
+                    {cap(b.words.replace(/^[\d,]+ points? /, ""))}, {span({ started_at: b.first_ts, ended_at: b.last_ts })}
+                    {!b.live ? (
+                      <span className="muted"> · undone{b.undone_by ? " by " + b.undone_by : ""}{b.undone_at ? " · " + when(b.undone_at) : ""}</span>
+                    ) : b.live < b.findings ? (
+                      <span className="muted"> · {(b.findings - b.live).toLocaleString()} of them undone since</span>
+                    ) : null}
+                    {b.unfinished ? <span className="err"> · {b.unfinished.toLocaleString()} did not finish: undo it</span> : null}
+                  </td>
+                  <td className="muted">{b.made_by ?? ""}</td>
+                  <td className="q-act">
+                    {operator && b.live ? (
+                      <button className="small" disabled={busy} onClick={() => void undo(b)} data-tip="put every one of these points back as it was measured">
+                        Undo all
+                      </button>
+                    ) : null}
+                  </td>
+                </tr>
+              ) : c ? (
+  <tr key={c.id} className={c.state === "undone" ? "undone" : ""}>
+                  <td>{c.made_at ? when(c.made_at) : ""}</td>
+                  <td>{c.point}</td>
+                  <td>
+                    {c.outcome === "exclude" ? "Left blank" : c.words}: {c.samples.toLocaleString()} sample{c.samples === 1 ? "" : "s"} {c.outcome === "exclude" ? "marked as bad" : c.added ? "added" : "replaced"},{" "}
+                    {span({ started_at: c.first_ts, ended_at: c.last_ts })}
+                    {c.state === "undone" ? <span className="muted"> · undone{c.undone_by ? " by " + c.undone_by : ""}{c.undone_at ? " · " + when(c.undone_at) : ""}</span> : null}
+                    {c.state === "writing" || c.state === "failed" ? <span className="err"> · did not finish{c.error ? ": " + c.error : ""}</span> : null}
+                  </td>
+                  <td className="muted" data-tip={c.auto ? `the owner's rule allowed it: the point had ${Math.floor(c.auto.days)} days of steady data and the limit was ${c.auto.limit_minutes} min` : undefined}>
+                    {c.made_by ?? ""}
+                  </td>
+                  <td className="q-act">
+                    {operator && c.state !== "undone" ? (
+                      <button className="small" disabled={busy} onClick={() => void undo(c)}>
+                        Undo
+                      </button>
+                    ) : null}
+                  </td>
+                </tr>
+              ) : null,
+            )}
           </tbody>
         </table>
       )}
@@ -1059,16 +1193,6 @@ const AUTO_KINDS: [QualityAutoKind, string, string][] = [
 ];
 const AUTO_NUMBERS = ["established_days", "long_days", "short_minutes", "long_minutes", "per_day"] as const;
 // why a finding was left for a person, as the page says it
-const LEFT: Record<string, string> = {
-  "a critical point": "on a critical point",
-  "the point has no class": "on a point Plenum cannot classify",
-  "the point is not established yet": "on a point that is too new",
-  "longer than the limit": "longer than the limit",
-  "the point reached its fixes for the day": "on a point that keeps failing",
-  "Plenum has no suggestion for it": "with no fix Plenum is sure of",
-  "a person undid Plenum's fix": "that someone undid before",
-  "not a number point in the store": "not on a number point",
-};
 
 function AutoPanel({ operator, onDone }: { operator: boolean; onDone: () => void }) {
   const [got, setGot] = useState<QualityAuto | null>(null);
@@ -1192,19 +1316,7 @@ function AutoPanel({ operator, onDone }: { operator: boolean; onDone: () => void
           <>Tick at least one kind of problem for Plenum to clean.</>
         ) : would ? (
           <>
-            {changed ? "With these settings, the next check would clean " : "The next check would clean "}
-            <b>{would.findings.toLocaleString()}</b> problem{would.findings === 1 ? "" : "s"} on {would.points.toLocaleString()} point{would.points === 1 ? "" : "s"}
-            {would.more ? " and more after that" : ""}.
-            {Object.keys(would.left).length ? (
-              <>
-                {" "}
-                Left for you:{" "}
-                {Object.entries(would.left)
-                  .map(([why, n]) => `${n.toLocaleString()} ${LEFT[why] ?? why}`)
-                  .join(", ")}
-                .
-              </>
-            ) : null}
+            {changed ? would.words.replace(/^The next check/, "With these settings, the next check") : would.words}
             {!changed && got.cleaned_7d ? ` Plenum cleaned ${got.cleaned_7d.toLocaleString()} in the last 7 days.` : ""}
           </>
         ) : (
@@ -1540,6 +1652,9 @@ export default function DataQuality() {
   const [open, setOpen] = useState<string | null>(null); // a group with several points, opened
   const [chosen, setChosen] = useState<QualityFinding | null>(null);
   const [ruleStart, setRuleStart] = useState<RuleStart | null>(null);
+  // what was just filled together: it leaves the list, so its Undo stays here
+  const [filled, setFilled] = useState<{ r: QualityFilledMany; what: string } | null>(null);
+  const [undoing, setUndoing] = useState(false);
 
   useEffect(() => localStorage.setItem(SCOPE_KEY, scope), [scope]);
   useEffect(() => {
@@ -1678,6 +1793,35 @@ export default function DataQuality() {
                 </div>
               ) : null}
             </div>
+            {filled ? (
+              <div className="q-filled" role="status">
+                <span>
+                  Filled {filled.r.points.toLocaleString()} point{filled.r.points === 1 ? "" : "s"} of the {filled.what} with Plenum's suggestion
+                  {Object.keys(filled.r.left).length ? `; ${Object.values(filled.r.left).reduce((a, b) => a + b, 0).toLocaleString()} left for you` : ""}. It is in History.
+                </span>
+                <button
+                  className="small"
+                  disabled={undoing}
+                  onClick={async () => {
+                    setUndoing(true);
+                    try {
+                      const r = await qualityApi.undoBatch(filled.r.batch ?? "");
+                      if (r.problems.length) setErr(r.problems[0]);
+                      else setFilled(null);
+                    } catch (e) {
+                      setErr((e as Error).message);
+                    }
+                    setUndoing(false);
+                    load();
+                  }}
+                >
+                  {undoing ? "Undoing…" : filled.what === "outage" ? "Undo the whole outage" : "Undo the whole group"}
+                </button>
+                <button className="small" disabled={undoing} onClick={() => setFilled(null)} aria-label="dismiss">
+                  ×
+                </button>
+              </div>
+            ) : null}
             {!data ? (
               err ? null : (
                 <Loading />
@@ -1705,6 +1849,7 @@ export default function DataQuality() {
                         <span className="q-text">
                           <span className="q-who">
                             Outage · {o.node} · {o.points.toLocaleString()} points
+                            {o.critical ? <span className="muted"> · {o.critical.toLocaleString()} critical</span> : null}
                           </span>
                           <span className="q-what">
                             {cap(o.words)}, {span(o)} <OutcomePill outcome={o.outcome} />
@@ -1712,7 +1857,7 @@ export default function DataQuality() {
                         </span>
                       </button>
                       {outage === k ? <div className="muted q-note">{o.labels.join(", ")}</div> : null}
-                      {outage === k && operator ? <DecideMany ids={o.ids} kind="missing" outcome={o.outcome} going={!o.ended_at} onDone={load} /> : null}
+                      {outage === k && operator ? <DecideMany ids={o.ids} kind="missing" outcome={o.outcome} going={!o.ended_at} what="outage" onDone={load} onFilled={(r, what) => setFilled({ r, what })} /> : null}
                     </div>
                   );
                 })}
@@ -1754,7 +1899,7 @@ export default function DataQuality() {
                                     </span>
                                   </button>
                                   {!one && open === k && operator ? (
-                                    <DecideMany ids={g.findings.map((f) => f.id)} kind={g.kind} outcome={g.outcome} going={!g.ended_at} onDone={load} />
+                                    <DecideMany ids={g.findings.map((f) => f.id)} kind={g.kind} outcome={g.outcome} going={!g.ended_at} what="group" onDone={load} onFilled={(r, what) => setFilled({ r, what })} />
                                   ) : null}
                                   {!one && open === k
                                     ? g.findings.map((f) => (

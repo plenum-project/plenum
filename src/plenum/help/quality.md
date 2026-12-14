@@ -70,7 +70,19 @@ Under the three steps are two more choices, for what should not be cleaned at al
 - **Needs repair**: the sensor, the controller or the network is at fault, and someone is going to put it right. It stays on the list, marked, while it goes on, and closes by itself when the data comes back good. Nothing in the store changes.
 - **This reading is real**: such as a meter that truly sat at zero through a shutdown. It leaves the list and no longer counts against the device's health. Tick **and stop flagging it on this point** first to also turn that check off for the point, so it is not found again.
 
-A line with several points, or an outage, is dealt with for all of its points at once: open it and **Needs repair**, **These readings are real** and **Leave blank** are under it. To fill one of its points, click that point.
+A line with several points, or an outage, is dealt with for all of its points at once: open it and **Needs repair**, **These readings are real** and **Leave blank** are under it. To fill one of its points your own way, click that point.
+
+## Filling a whole outage
+
+An outage is often thousands of points that each lost the same few minutes. Open the outage, or a line with several points, and press **Fill every point with Plenum's suggestion**.
+
+1. Plenum first counts, and writes nothing: how many points it would fill and by which ways (a straight line for a sensor, the last value held for a setpoint, the total spread for a meter's counter), and how many samples that adds.
+2. It says what it would leave for you, and why: points that are critical, points it has no suggestion for (a long gap in a sensor), anything still going on, anything already dealt with.
+3. Press the button that says how many points, and it is done. **Cancel** leaves everything as it was.
+
+Each point is filled exactly as if you had opened it and committed Plenum's suggestion. What was left stays under Needs attention.
+
+A notice above the list says what was filled, with **Undo the whole outage**: one press puts every point back as it was measured. The same undo is on the outage under **Cleaned**, and in **History**, where everything filled together is one line with **Undo all**. To undo one point alone, open it under Cleaned.
 
 Each choice is recorded with who made it and when.
 
@@ -80,7 +92,7 @@ Each choice is recorded with who made it and when.
 
 What was measured is never lost: before a sample is replaced or blanked, it is copied to a table of its own in the store. So every fix can be undone. Once something is cleaned, the right side shows the point as it is now, with **Undo**. Undo puts the measured samples back, takes out the samples a fill added, and returns it to what needs attention. **Take back** does the same for Needs repair and This reading is real, which changed no samples.
 
-The **History** tab lists every fill and every stretch left blank in the building: when, the point, what was done and to how many samples, and who did it. Each has its own **Undo**. One that was undone stays listed. A stretch that already has a fix cannot be given another until that one is undone.
+The **History** tab lists every fill and every stretch left blank in the building: when, the point, what was done and to how many samples, and who did it. Each has its own **Undo**. Points filled together (a whole outage) are one line, which says how many points, with **Undo all**. One that was undone stays listed. A stretch that already has a fix cannot be given another until that one is undone.
 
 ## Rules
 
@@ -124,11 +136,11 @@ Plenum then applies the fix it already suggests, and nothing else, when all of t
 
 The numbers are in the sentence under the ticks, and are yours to change: how many days of steady data before Plenum touches a point (30 as installed), how long a problem it cleans then (15 minutes), after how many days it cleans longer ones (90) and how long (one hour), and how many fixes on one point in a day before it stops and leaves the rest for you (3). A point starts over when its unit, adjustment or binding changes. Two hours is the most Plenum fills on its own.
 
-Before you **Save**, Plenum counts what the next check would clean with these settings, and what it would leave for you and why.
+Before you **Save**, Plenum counts what the next check would clean with these settings, and what it would leave for you and why. It counts the way the list does: outages and events first, points second. Four node outages that each touched three thousand points read as "4 outages", with the number of points after, because four is the number of things that happened.
 
 What Plenum cleaned does not come to Needs attention. It is listed under **Cleaned by Plenum**, and in **History** as done by "Plenum, by rule". Each has the same **Undo** as a fix of your own. If you undo one, Plenum does not clean it again. To keep Plenum off one point, mark it critical. Turning the switch **Off** stops further cleaning; what was cleaned stays until you undo it.
 
-An operator changes these; anyone can read them. You can also ask the agent: "what would automatic cleaning do if I turned it on?", "let Plenum clean missing data up to 30 minutes".
+An operator changes these; anyone can read them. You can also ask the agent: "what would automatic cleaning do if I turned it on?", "let Plenum clean missing data up to 30 minutes", "fill the outage of December 3 with your suggestions and show me the count first".
 
 ## Custom checks
 

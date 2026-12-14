@@ -1330,6 +1330,7 @@ class Finding:
     decided_at: dt.datetime | None = None
     note: str | None = None
     correction: str | None = None  # the correction in the store, to undo it by
+    batch: str | None = None  # it was filled together with others: undo them all by this
     method: str | None = None  # how it was filled, in words
     critical: bool = False  # a critical point's: never cleaned by Plenum itself, listed first
     by_rule: bool = False  # Plenum cleaned it itself, by the owner's rule
@@ -1357,6 +1358,7 @@ class Group:
     outcome: str | None = None  # the findings' when they agree; `mixed` when not
     critical: bool = False  # one of its points is critical
     by_rule: bool = False  # Plenum cleaned every one of them itself
+    batch: str | None = None  # they were all filled together: one undo, by this
 
 
 @dataclass
@@ -1373,6 +1375,8 @@ class Outage:
     labels: list[str] = field(default_factory=list)  # the devices, by name
     ids: list[str] = field(default_factory=list)  # the findings it stands for: decide them together
     outcome: str | None = None  # theirs when they agree; `mixed` when not
+    critical: int = 0  # of its points, critical ones: never filled with the rest
+    batch: str | None = None  # they were all filled together: one undo, by this
 
 
 @dataclass
@@ -1456,8 +1460,17 @@ def _words(kind: str, unit: str | None, samples: int, detail: dict, seconds: flo
     return f"leapt from {_g(detail.get('from'))} to {_g(detail.get('to'))}{u}"
 
 
+def _one_batch(batches: list[str | None]) -> str | None:
+    """The batch a line's findings were all filled in, or None."""
+    return batches[0] if batches and batches[0] and len(set(batches)) == 1 else None
+
+
 def _outages(
-    rows: list[tuple], health: dict, labels: dict[str, str], now: dt.datetime
+    rows: list[tuple],
+    health: dict,
+    labels: dict[str, str],
+    now: dt.datetime,
+    crit: set[str] | frozenset[str] = frozenset(),
 ) -> tuple[list[Outage], set[str]]:
     """Missing findings that are one event: devices of one node that went
     quiet, and came back, within minutes of each other. Returns them and the
@@ -1502,11 +1515,50 @@ def _outages(
                 labels=names,
                 ids=[r[0] for r in c],
                 outcome=_one_outcome([r[13] for r in c]),
+                critical=len({r[2] for r in c if r[2] in crit}),
+                batch=_one_batch([r[20] for r in c]) if len(c[0]) > 20 else None,
             )
         )
         folded.update(r[0] for r in c)
     out.sort(key=lambda o: (o.ended_at is not None, -o.started_at.timestamp()))
     return out, folded
+
+
+def events(cur: psycopg.Cursor, ids: list[str]) -> dict[str, tuple[str, str]]:
+    """Which event each of these findings is part of, as the list shows
+    them: (`outage`, a key) for devices of one node that went quiet
+    together, (`event`, a key) for one line of one device (the same check
+    over the same minutes). Thousands of findings are often a handful of
+    events, and a count that says so is the one a person can act on."""
+    cur.execute(
+        """
+        select f.id::text, f.kind, f.point_id::text, null, null, null, f.started_at,
+               f.ended_at, null, f.detail, coalesce(cp.connection_id, f.connection_id)::text,
+               null, n.label, f.outcome
+        from quality_finding f
+        left join point p on p.id = f.point_id
+        left join connection_point cp on cp.id = p.connection_point_id
+        left join connection k on k.id = coalesce(cp.connection_id, f.connection_id)
+        left join acquisition_node n on n.id = k.node_id
+        where f.id = any(%s::uuid[])
+        """,
+        (ids,),
+    )
+    rows = cur.fetchall()
+    out: dict[str, tuple[str, str]] = {}
+    outages, _ = _outages(rows, {}, {}, _naive(dt.datetime.now(dt.UTC)))
+    for o in outages:
+        for fid in o.ids:
+            out[fid] = ("outage", f"{o.node}|{o.started_at.isoformat()}")
+    for r in rows:
+        if r[0] not in out:
+            s, e = r[6], r[7]
+            key = (r[10], r[1], (r[9] or {}).get("check"), s.replace(second=0, microsecond=0))
+            out[r[0]] = (
+                "event",
+                "|".join(map(str, (*key, e and e.replace(second=0, microsecond=0)))),
+            )
+    return out
 
 
 def findings(
@@ -1587,9 +1639,9 @@ def findings(
                    f.samples, f.detail, coalesce(cp.connection_id, f.connection_id)::text,
                    ps.row ->> 'owner_kind', n.label,
                    f.outcome, f.decided_by, f.decided_at, f.note, c.id::text, c.method,
-                   coalesce(c.auto is not null, false)
+                   coalesce(c.auto is not null, false), c.batch::text
             from quality_finding f
-            left join lateral (select id, method, auto from quality_correction
+            left join lateral (select id, method, auto, batch from quality_correction
                                where finding_id = f.id and state = 'done'
                                order by made_at desc limit 1) c on true
             left join point_stream ps on ps.point_id = f.point_id
@@ -1642,7 +1694,7 @@ def findings(
     if device:
         rows = [r for r in rows if r[10] == device]
     else:
-        result.outages, folded = _outages(rows, health, labels, now)
+        result.outages, folded = _outages(rows, health, labels, now, crit)
         rows = [r for r in rows if r[0] not in folded]
         result.total = len(result.outages)
         result.now = sum(o.ended_at is None for o in result.outages)
@@ -1651,7 +1703,7 @@ def findings(
     groups: dict[tuple, Group] = {}
     for row in rows:
         fid, fkind, pid, pname, owner, unit, s, e, samples, detail, dev, okind, _node = row[:13]
-        said, said_by, said_at, note, fix, how, ruled = row[13:]
+        said, said_by, said_at, note, fix, how, ruled, batch = row[13:]
         farea = "utility" if okind == "meter" else "mechanical"
         result.total += 1
         result.now += e is None
@@ -1695,6 +1747,7 @@ def findings(
             decided_at=said_at,
             note=note,
             correction=fix,
+            batch=batch,
             method=_METHOD_WORDS.get(how),
             critical=pid in crit,
             by_rule=ruled,
@@ -1730,6 +1783,7 @@ def findings(
         g.outcome = _one_outcome([f.outcome for f in g.findings])
         g.critical = any(f.critical for f in g.findings)
         g.by_rule = all(f.by_rule for f in g.findings)
+        g.batch = _one_batch([f.batch for f in g.findings])
     for d in devices.values():
         d.groups.sort(key=lambda g: not g.critical)  # stable: critical first, then as found
     result.devices = sorted(
@@ -1863,10 +1917,9 @@ def decide(
                     )
                 return result
             if commit:
-                for fid in corrected:
-                    one = quality_fix.undo(conn, finding_id=fid, by=by, commit=True, store=store)
-                    result.problems.extend(one.problems)
-                    result.samples += one.samples
+                one = quality_fix.undo(conn, finding_ids=corrected, by=by, commit=True, store=store)
+                result.problems.extend(one.problems)
+                result.samples += one.samples
                 if result.problems:
                     return result
             result.note = (

@@ -1760,6 +1760,7 @@ export type QualityFinding = {
   decided_at: string | null;
   note: string | null;
   correction: string | null; // a fill or an exclusion in the store, to undo it by
+  batch?: string | null; // it was filled together with others
   method: string | null; // how it was filled, in words
   critical: boolean; // a critical point's: never cleaned by Plenum itself, listed first (0.33.0)
   by_rule: boolean; // Plenum cleaned it itself, by the owner's rule
@@ -1778,6 +1779,8 @@ export type QualityOutage = {
   labels: string[];
   ids: string[]; // the findings it stands for: decided together
   outcome: QualityOutcome | "fill" | "mixed" | null;
+  critical: number; // of its points, critical ones: never filled with the rest
+  batch: string | null; // they were all filled together: one undo, by this
 };
 export type QualityGroup = {
   kind: QualityKind;
@@ -1791,6 +1794,7 @@ export type QualityGroup = {
   outcome: QualityOutcome | "fill" | "mixed" | null; // the findings' when they agree
   critical: boolean; // one of its points is critical
   by_rule: boolean; // Plenum cleaned every one of them itself
+  batch: string | null; // they were all filled together: one undo, by this
 };
 export type QualityDevice = {
   id: string | null;
@@ -1903,6 +1907,38 @@ export type QualityPreview = {
   problems: string[];
 };
 export type QualityFixed = { correction: string | null; samples: number; note: string; committed: boolean; problems: string[] };
+// 0.34.1: many findings filled at once, each by Plenum's suggestion (an
+// outage, a line of several points). The dry run is the count shown first.
+export type QualityFilledMany = {
+  asked: number;
+  findings: number; // filled, or that would be
+  points: number;
+  samples: number;
+  by_method: Record<string, number>; // the way, in words -> findings
+  left: Record<string, number>; // why not, in words -> findings
+  left_points: number;
+  batch: string | null; // what was filled together: one undo, by this
+  note: string;
+  committed: boolean;
+  problems: string[];
+};
+// fills made together: one line of the history, one undo
+export type QualityBatch = {
+  id: string;
+  findings: number;
+  points: number;
+  samples: number;
+  methods: Record<string, number>;
+  first_ts: string;
+  last_ts: string;
+  live: number; // of them, still in the store
+  unfinished: number;
+  made_by: string | null;
+  made_at: string | null;
+  undone_by: string | null;
+  undone_at: string | null;
+  words: string;
+};
 export type QualityCorrection = {
   id: string;
   finding_id: string;
@@ -1966,7 +2002,21 @@ export type QualityAuto = {
   kinds: QualityAutoKind[];
   cleaning: boolean;
   // what the next run would clean; null: the store could not be read
-  would: { findings: number; points: number; by_kind: Record<string, number>; left: Record<string, number>; more: boolean } | null;
+  // `words` says it all in outages and events first, points second (0.34.1)
+  would: {
+    findings: number;
+    points: number;
+    by_kind: Record<string, number>;
+    left: Record<string, number>;
+    more: boolean;
+    outages: number;
+    events: number;
+    left_outages: number;
+    left_events: number;
+    left_points: number;
+    left_in: Record<string, { findings: number; outages: number; events: number; points: number }>;
+    words: string;
+  } | null;
   cleaned_7d: number;
   note: string;
   committed: boolean;
@@ -2082,7 +2132,16 @@ export const qualityApi = {
       method: "POST",
       body: JSON.stringify({ correction, commit: true }),
     }),
-  corrections: (building: string) => call<{ corrections: QualityCorrection[]; problems: string[] }>(`/api/quality/corrections${q({ building })}`),
+  // every one of these findings by Plenum's suggestion; `commit` false: only count
+  fillSuggested: (ids: string[], commit: boolean) =>
+    call<QualityFilledMany>("/api/quality/fill-suggested", { method: "POST", body: JSON.stringify({ ids, commit }) }),
+  undoBatch: (batch: string) =>
+    call<{ corrections: number; samples: number; note: string; committed: boolean; problems: string[] }>("/api/quality/undo", {
+      method: "POST",
+      body: JSON.stringify({ batch, commit: true }),
+    }),
+  corrections: (building: string) =>
+    call<{ corrections: QualityCorrection[]; batches: QualityBatch[]; problems: string[] }>(`/api/quality/corrections${q({ building })}`),
 };
 
 // History import (0.29.0; docs/publish.md): a building's past samples wait
