@@ -4372,7 +4372,7 @@ got there.
   - **Said by the list, not by the kind of source.** `group_path` is a
     field of a sync source's point list, so a sender can say it too. The
     separator of a name is never parsed: a building called
-    "Adult/Children's" would be cut in two.
+    "North/South Wing" would be cut in two.
   - **No migration, and one cost.** A server with building or floor tags
     gets differently named groups at its next Learn, so points bound from
     it under 0.34.0 are bound again. The release was hours old.
