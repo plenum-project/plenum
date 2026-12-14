@@ -42,6 +42,17 @@ first and nothing is written until you confirm, that critical points are
 left for you, and that one Undo reverses all of it. The count, the
 confirm button and the notice use the same words. Wording only.
 
+### Data quality: include critical points when you fill an outage
+
+An outage of plant equipment and meters can be almost all critical
+points, and the fill added in 0.34.1 always left those out. The count
+now has a tick, **Include the critical points**, off each time; tick it
+and the count is worked out again with them in. Plenum on its own still
+never cleans a critical point. Also `--include-critical` on
+`plenum quality fill-all` and `include_critical` on the
+`fill_data_quality_suggested` tool (reconnect an AI client to see the
+new argument).
+
 No migration. The design is in `docs/data-integration.md` (Haystack
 sources, Learn) and `docs/data-quality.md` (The page).
 
