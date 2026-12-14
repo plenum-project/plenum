@@ -45,6 +45,15 @@ By asking, or from the shell: `set_data_quality_check` and
 condition; `plenum quality custom` and `plenum quality look` take
 `--learn` and `--level`.
 
+### ASHRAE 223 export: links from a part inside a unit
+
+Found on the first real building. A feeds link from a part inside a unit
+(a fan in an air handler) to equipment outside it is now written on the
+unit, as 223 requires, so the 223 check no longer reports those links as
+against the standard. The Brick side of a combined file is unchanged. A
+finding that names several things now letters them X, Y and Z instead of
+"a thing". Run the 223 check again after upgrading.
+
 ### Upgrading
 
 Install the wheel, run `plenum migrate` (migration 0081 adds two columns
