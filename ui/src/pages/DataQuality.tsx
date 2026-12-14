@@ -10,8 +10,13 @@ import {
   qualityApi,
   utc,
   type Health,
+  type QualityAuto,
+  type QualityAutoIn,
+  type QualityAutoKind,
   type QualityCheck,
   type QualityCorrection,
+  type QualityCriticalSet,
+  type QualityCriticals,
   type QualityDevice,
   type QualityFinding,
   type QualityFindings,
@@ -33,7 +38,9 @@ import {
 // of what was found in plain words; for the one chosen, what was measured,
 // the ways to clean it, and what the data looks like after, then one
 // Commit), Rules (what counts as a problem, set here and no longer only by
-// asking), and History (every fix, with its undo).
+// asking), and History (every fix, with its undo). 0.33.0: the Rules tab also
+// says which points are critical and what Plenum cleans without asking; what
+// it cleaned is in the same list, marked, and is undone the same way.
 
 const SCOPE_KEY = "plenum.quality.building";
 type Tab = "clean" | "rules" | "history";
@@ -61,8 +68,15 @@ const KIND_WORDS: Record<string, string> = Object.fromEntries(KINDS.filter(([k])
 const VIEWS: [string, string, string][] = [
   ["", "Needs attention", "nobody has said what happens to it yet, or it is waiting on a repair and still going on"],
   ["cleaned", "Cleaned", "filled or left blank: its samples in the store were changed, and each can be undone"],
+  ["auto", "Cleaned by Plenum", "what Plenum cleaned on its own, by the rule on the Rules tab; each can be undone"],
   ["all", "All", "everything found, whatever was decided"],
 ];
+const BY_RULE = "Plenum, by rule"; // who decided, when Plenum cleaned it itself
+const CriticalPill = () => (
+  <span className="pill q-critical" data-tip="a critical point (Rules tab): listed first, and never cleaned by Plenum on its own">
+    Critical
+  </span>
+);
 const OUTCOME_WORDS: Record<string, string> = {
   source: "Needs repair",
   fill: "Cleaned",
@@ -424,6 +438,7 @@ function Clean({ found: asListed, operator, onDone, onRule }: { found: QualityFi
               Utility
             </span>
           ) : null}
+          {f.critical ? <CriticalPill /> : null}
         </div>
       </div>
       {err ? <div className="err">{err}</div> : null}
@@ -448,6 +463,15 @@ function Clean({ found: asListed, operator, onDone, onRule }: { found: QualityFi
                 {" · "}
                 <button className="q-link" onClick={() => onRule(f)} data-tip="change what counts as a problem for this point, on the Rules tab">
                   Change the rule for this point
+                </button>
+                {" · "}
+                <button
+                  className="q-link"
+                  disabled={busy}
+                  onClick={() => void run(() => qualityApi.setCritical({ point: f.point_id, critical: !f.critical, commit: true }))}
+                  data-tip={f.critical ? "take this one point off the critical points: Plenum may then clean it on its own, if that is switched on" : "Plenum will never clean this point on its own, and what is found on it is listed first"}
+                >
+                  {f.critical ? "This point is not critical" : "Mark this point critical"}
                 </button>
               </>
             ) : null}
@@ -569,7 +593,7 @@ function Clean({ found: asListed, operator, onDone, onRule }: { found: QualityFi
           <OutcomePill outcome={f.outcome} />
           <span className="q-will">
             {f.method ? `${f.method} · ` : ""}
-            {f.decided_by ? `by ${f.decided_by}` : ""}
+            {f.decided_by === BY_RULE ? "by Plenum on its own, by your rule" : f.decided_by ? `by ${f.decided_by}` : ""}
             {f.decided_at ? ` · ${when(f.decided_at)}` : ""}
             {f.note ? ` · ${f.note}` : ""}
           </span>
@@ -647,7 +671,9 @@ function History({ building, operator, onDone }: { building: string; operator: b
                   {c.state === "undone" ? <span className="muted"> · undone{c.undone_by ? " by " + c.undone_by : ""}{c.undone_at ? " · " + when(c.undone_at) : ""}</span> : null}
                   {c.state === "writing" || c.state === "failed" ? <span className="err"> · did not finish{c.error ? ": " + c.error : ""}</span> : null}
                 </td>
-                <td className="muted">{c.made_by ?? ""}</td>
+                <td className="muted" data-tip={c.auto ? `the owner's rule allowed it: the point had ${Math.floor(c.auto.days)} days of steady data and the limit was ${c.auto.limit_minutes} min` : undefined}>
+                  {c.made_by ?? ""}
+                </td>
                 <td className="q-act">
                   {operator && c.state !== "undone" ? (
                     <button className="small" disabled={busy} onClick={() => void undo(c)}>
@@ -863,7 +889,349 @@ function RuleForm({ start, groups, onDone, onCancel }: { start: RuleStart; group
   );
 }
 
-function Rules({ operator, start, onStarted }: { operator: boolean; start: RuleStart | null; onStarted: () => void }) {
+
+// --- Rules: critical points, and what Plenum cleans without asking (0.33.0) ------
+
+function CriticalPanel({ operator, rev }: { operator: boolean; rev: number }) {
+  const [got, setGot] = useState<QualityCriticals | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [group, setGroup] = useState("");
+  const [on, setOn] = useState("");
+  const [dry, setDry] = useState<QualityCriticalSet | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(() => {
+    qualityApi
+      .critical()
+      .then(setGot)
+      .catch((e) => setErr((e as Error).message));
+  }, []);
+  useEffect(load, [load, rev]);
+  // the line as it would be, with how many points it covers, before it is saved
+  useEffect(() => {
+    setDry(null);
+    setErr(null);
+    if (!adding || (!group && !on)) return;
+    let live = true;
+    qualityApi
+      .setCritical({ group: group || undefined, on: on || undefined })
+      .then((r) => live && (r.problems.length ? setErr(cap(r.problems[0])) : setDry(r)))
+      .catch((e) => live && setErr((e as Error).message));
+    return () => {
+      live = false;
+    };
+  }, [adding, group, on]);
+  async function act(body: Parameters<typeof qualityApi.setCritical>[0]) {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await qualityApi.setCritical({ ...body, commit: true });
+      if (r.problems.length) setErr(cap(r.problems[0]));
+      else {
+        setAdding(false);
+        setGroup("");
+        setOn("");
+      }
+      load();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  }
+  return (
+    <div className="panel q-tab">
+      <div className="q-tab-head">
+        <div>
+          <h2>Critical points</h2>
+          <div className="muted q-lead">
+            Points you cannot afford to have wrong, such as meters and the main plant and air handler readings. What is found on them is listed first, and Plenum never cleans them on its own.
+            {got ? ` ${got.points.toLocaleString()} point${got.points === 1 ? " is" : "s are"} critical now.` : ""}
+          </div>
+        </div>
+        {operator && !adding ? (
+          <button className="primary" onClick={() => setAdding(true)}>
+            Add critical points
+          </button>
+        ) : null}
+      </div>
+      {err ? <div className="err">{err}</div> : null}
+      {adding && got ? (
+        <div className="q-ruleform">
+          <div className="q-sentence">
+            <label htmlFor="q-c-group">Treat as critical</label>
+            <select id="q-c-group" value={group} onChange={(e) => setGroup(e.target.value)}>
+              <option value="">every point</option>
+              {got.groups.map((x) => (
+                <option key={x.group} value={x.group}>
+                  every {x.words} ({x.points.toLocaleString()})
+                </option>
+              ))}
+            </select>
+            <label htmlFor="q-c-on">on</label>
+            <select id="q-c-on" value={on} onChange={(e) => setOn(e.target.value)}>
+              <option value="">anything</option>
+              {got.on.map((x) => (
+                <option key={x.on} value={x.on}>
+                  any {x.words} ({x.points.toLocaleString()})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="q-covers">
+            {dry?.line ? (
+              <>
+                This covers <b>{dry.line.points.toLocaleString()}</b> point{dry.line.points === 1 ? "" : "s"} with data in the store, in every building.
+              </>
+            ) : (
+              <span className="muted">Choose a kind of point, what it is on, or both.</span>
+            )}
+          </div>
+          <div className="row">
+            <button className="primary" disabled={busy || !dry?.line} onClick={() => void act({ group: group || undefined, on: on || undefined })}>
+              Save
+            </button>
+            <button disabled={busy} onClick={() => setAdding(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {!got ? (
+        <Loading />
+      ) : (
+        <table className="checks q-table">
+          <thead>
+            <tr>
+              <th>Points</th>
+              <th>On</th>
+              <th data-tip="points with data in the store that the line covers now">Covers</th>
+              <th>Set by</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {got.lines.map((x) => (
+              <tr key={x.id}>
+                <td>
+                  {x.group_words}
+                  {x.point_id && !x.critical ? <span className="muted"> · not critical</span> : null}
+                  {x.problem ? (
+                    <span className="pill advisory" data-tip={x.problem}>
+                      {" "}
+                      not in use
+                    </span>
+                  ) : null}
+                </td>
+                <td>{x.point_id ? <span className="muted">this one point</span> : x.on ? `Any ${x.on_words}` : "Anything"}</td>
+                <td>{x.points.toLocaleString()}</td>
+                <td className="muted">
+                  {x.origin === "plenum" ? "Plenum" : (x.set_by ?? "")}
+                  {x.origin !== "plenum" && x.set_at ? ` · ${utc(x.set_at).toLocaleDateString()}` : ""}
+                </td>
+                <td className="q-act">
+                  {operator ? (
+                    <button className="small" disabled={busy} onClick={() => void act({ group: x.group ?? undefined, on: x.on ?? undefined, point: x.point_id ?? undefined, remove: true })}>
+                      Remove
+                    </button>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+            {got.lines.length ? null : (
+              <tr>
+                <td colSpan={5} className="muted">
+                  No point is critical.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+const AUTO_KINDS: [QualityAutoKind, string, string][] = [
+  ["missing", "Short gaps", "missing data is filled in"],
+  ["spike", "Spikes", "the jump is taken out"],
+  ["counter", "Counter faults", "a meter total that leapt is spread evenly"],
+  ["range", "Out-of-range readings", "replaced by a straight line; this can hide a sensor that is failing"],
+];
+const AUTO_NUMBERS = ["established_days", "long_days", "short_minutes", "long_minutes", "per_day"] as const;
+// why a finding was left for a person, as the page says it
+const LEFT: Record<string, string> = {
+  "a critical point": "on a critical point",
+  "the point has no class": "on a point Plenum cannot classify",
+  "the point is not established yet": "on a point that is too new",
+  "longer than the limit": "longer than the limit",
+  "the point reached its fixes for the day": "on a point that keeps failing",
+  "Plenum has no suggestion for it": "with no fix Plenum is sure of",
+  "a person undid Plenum's fix": "that someone undid before",
+  "not a number point in the store": "not on a number point",
+};
+
+function AutoPanel({ operator, onDone }: { operator: boolean; onDone: () => void }) {
+  const [got, setGot] = useState<QualityAuto | null>(null);
+  const [edit, setEdit] = useState<QualityAutoIn>({});
+  const [dry, setDry] = useState<QualityAuto | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(() => {
+    qualityApi
+      .auto()
+      .then(setGot)
+      .catch((e) => setErr((e as Error).message));
+  }, []);
+  useEffect(load, [load]);
+  const changed = Object.keys(edit).length > 0;
+  const key = JSON.stringify(edit);
+  // what the next check would clean with the switches as they are on screen
+  useEffect(() => {
+    setDry(null);
+    setErr(null);
+    if (!changed) return;
+    let live = true;
+    const t = window.setTimeout(() => {
+      qualityApi
+        .setAuto(JSON.parse(key) as QualityAutoIn)
+        .then((r) => live && (r.problems.length ? setErr(cap(r.problems[0])) : setDry(r)))
+        .catch((e) => live && setErr((e as Error).message));
+    }, 350);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [key, changed]);
+  if (!got) return <div className="panel q-tab">{err ? <div className="err">{err}</div> : <Loading />}</div>;
+  const now = { ...got.auto, ...edit };
+  const set = (patch: QualityAutoIn) => {
+    const next: Record<string, unknown> = { ...edit, ...patch };
+    // what is back to how it is saved is not a change
+    for (const k of Object.keys(next)) if (next[k] === (got.auto as Record<string, unknown>)[k]) delete next[k];
+    setEdit(next as QualityAutoIn);
+  };
+  const num = (k: (typeof AUTO_NUMBERS)[number], id: string) => (
+    <input
+      id={id}
+      type="number"
+      min="1"
+      step="1"
+      disabled={!operator}
+      value={Number.isFinite(now[k]) ? now[k] : ""}
+      onChange={(e) => set({ [k]: e.target.value === "" ? NaN : Math.round(Number(e.target.value)) })}
+    />
+  );
+  async function save() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await qualityApi.setAuto({ ...edit, commit: true });
+      if (r.problems.length) setErr(cap(r.problems[0]));
+      else {
+        setEdit({});
+        setGot(r);
+        onDone();
+      }
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    setBusy(false);
+  }
+  const shown = dry ?? got;
+  const would = shown.would;
+  const anyKind = AUTO_KINDS.some(([k]) => now[k]);
+  return (
+    <div className="panel q-tab">
+      <div className="q-tab-head">
+        <div>
+          <h2>What Plenum cleans without asking</h2>
+          <div className="muted q-lead">
+            Plenum can apply its own suggested fix to small, ordinary problems, so they never reach your list. It only does so on points that are not critical, that it can classify, and that have a steady history. Every fix is recorded, marked "Cleaned by Plenum", and can be undone.
+          </div>
+        </div>
+        <label className={"q-switch" + (now.on ? " on" : "")}>
+          <input type="checkbox" checked={now.on} disabled={!operator} onChange={(e) => set({ on: e.target.checked })} /> {now.on ? "On" : "Off"}
+        </label>
+      </div>
+      <div className={"q-auto" + (now.on ? "" : " off")}>
+        <div className="q-auto-kinds">
+          {AUTO_KINDS.map(([k, name, what]) => (
+            <label key={k}>
+              <input type="checkbox" checked={now[k]} disabled={!operator} onChange={(e) => set({ [k]: e.target.checked })} />
+              <span>
+                <b>{name}</b>
+                <span className="muted"> · {what}</span>
+              </span>
+            </label>
+          ))}
+          <div className="muted">A stuck value is never cleaned: a sensor that is stuck needs repair.</div>
+        </div>
+        <div className="q-sentence q-auto-limits">
+          <label htmlFor="q-a-est">Leave a point alone until it has</label>
+          {num("established_days", "q-a-est")}
+          <span>days of steady data. Then clean problems up to</span>
+          {num("short_minutes", "q-a-short")}
+          <span>minutes long. After</span>
+          {num("long_days", "q-a-long")}
+          <span>days, up to</span>
+          {num("long_minutes", "q-a-longm")}
+          <span>minutes. Stop after</span>
+          {num("per_day", "q-a-day")}
+          <span>fixes on one point in a day.</span>
+        </div>
+        <div className="muted q-lead">A point starts over when its unit, adjustment or binding changes. Two hours is the most Plenum will ever fill on its own.</div>
+      </div>
+      <div className="q-covers">
+        {err ? (
+          <span className="err">{err}</span>
+        ) : changed && !dry ? (
+          <span className="muted">Counting what this would clean…</span>
+        ) : !now.on ? (
+          <>Plenum cleans nothing on its own. {got.cleaned_7d ? `What it cleaned before stays until it is undone (${got.cleaned_7d} in the last 7 days).` : ""}</>
+        ) : !anyKind ? (
+          <>Tick at least one kind of problem for Plenum to clean.</>
+        ) : would ? (
+          <>
+            {changed ? "With these settings, the next check would clean " : "The next check would clean "}
+            <b>{would.findings.toLocaleString()}</b> problem{would.findings === 1 ? "" : "s"} on {would.points.toLocaleString()} point{would.points === 1 ? "" : "s"}
+            {would.more ? " and more after that" : ""}.
+            {Object.keys(would.left).length ? (
+              <>
+                {" "}
+                Left for you:{" "}
+                {Object.entries(would.left)
+                  .map(([why, n]) => `${n.toLocaleString()} ${LEFT[why] ?? why}`)
+                  .join(", ")}
+                .
+              </>
+            ) : null}
+            {!changed && got.cleaned_7d ? ` Plenum cleaned ${got.cleaned_7d.toLocaleString()} in the last 7 days.` : ""}
+          </>
+        ) : (
+          <span className="muted">{shown.note}</span>
+        )}
+      </div>
+      {operator && changed ? (
+        <div className="row">
+          <button className="primary" disabled={busy || !dry} onClick={() => void save()}>
+            Save
+          </button>
+          <button disabled={busy} onClick={() => setEdit({})}>
+            Cancel
+          </button>
+        </div>
+      ) : null}
+      {got.auto.set_by ? (
+        <div className="muted q-lead">
+          Last changed by {got.auto.set_by}
+          {got.auto.set_at ? ` · ${utc(got.auto.set_at).toLocaleDateString()}` : ""}.
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Rules({ operator, start, onStarted, onAuto }: { operator: boolean; start: RuleStart | null; onStarted: () => void; onAuto: () => void }) {
   const [got, setGot] = useState<QualityRules | null>(null);
   const [checks, setChecks] = useState<QualityCheck[] | null>(null);
   const [groups, setGroups] = useState<QualityRuleGroup[]>([]);
@@ -906,6 +1274,7 @@ function Rules({ operator, start, onStarted }: { operator: boolean; start: RuleS
     setBusy(false);
   }
   return (
+    <div className="q-rules">
     <div className="panel q-tab">
       <div className="q-tab-head">
         <div>
@@ -1056,6 +1425,9 @@ function Rules({ operator, start, onStarted }: { operator: boolean; start: RuleS
       <div className="muted q-lead">
         A rule that needs more than one number, such as "flow reads zero while the fan runs", is a check of your own. For now one is added by asking the agent; it is listed and removed here.
       </div>
+    </div>
+    <CriticalPanel operator={operator} rev={0} />
+    <AutoPanel operator={operator} onDone={onAuto} />
     </div>
   );
 }
@@ -1254,7 +1626,7 @@ export default function DataQuality() {
       {tab !== "rules" && err ? <div className="err">{err}</div> : null}
       {tab === "clean" && data?.last_error ? <div className="err">The last run of the checks failed: {data.last_error}</div> : null}
       {tab === "rules" ? (
-        <Rules operator={operator} start={ruleStart} onStarted={() => setRuleStart(null)} />
+        <Rules operator={operator} start={ruleStart} onStarted={() => setRuleStart(null)} onAuto={load} />
       ) : !scope ? (
         <div className="panel">
           <Empty>Choose a building. Data is cleaned one building at a time.</Empty>
@@ -1371,9 +1743,13 @@ export default function DataQuality() {
                                     onClick={() => (one ? setChosen(one) : setOpen(open === k ? null : k))}
                                   >
                                     <span className="q-text">
-                                      <span className="q-who">{one ? `${one.owner ? one.owner + " · " : ""}${one.point}` : `${g.findings.length} points together`}</span>
+                                      <span className="q-who">
+                                        {one ? `${one.owner ? one.owner + " · " : ""}${one.point}` : `${g.findings.length} points together`}
+                                        {g.critical ? <CriticalPill /> : null}
+                                      </span>
                                       <span className="q-what">
                                         {KIND_WORDS[g.kind] ?? g.kind_words}: {g.words}, {span(g)} <OutcomePill outcome={g.outcome} />
+                                        {g.by_rule && g.outcome === "fill" ? <span className="q-byrule"> by Plenum</span> : null}
                                       </span>
                                     </span>
                                   </button>

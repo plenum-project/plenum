@@ -2881,6 +2881,69 @@ a.button:hover {
   font-size: var(--fs-sm);
 }
 
+/* 0.33.0: critical points, and what Plenum cleans without asking */
+.q-rules {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.q-rules > .q-tab {
+  flex: none;
+  overflow: visible;
+}
+.pill.q-critical {
+  margin-left: 8px;
+  color: var(--block);
+  background: var(--block-bg);
+}
+.q-byrule {
+  color: var(--accent);
+  font-size: var(--fs-xs);
+}
+.q-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+.q-switch.on {
+  border-color: var(--ok);
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.q-auto {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.q-auto.off {
+  opacity: 0.55;
+}
+.q-auto-kinds {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.q-auto-kinds label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.q-auto-limits {
+  font-size: var(--fs-md);
+}
+.q-sentence.q-auto-limits input[type="number"] {
+  width: 64px;
+}
+
 /* Data integration (0.21.0) */
 .bind-targets .group-head {
   cursor: default;

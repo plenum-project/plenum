@@ -1,6 +1,6 @@
 # Data quality
 
-Plenum looks at the samples in the analytics store and asks one thing of each: is this a faithful record of what happened? This page shows where it is not, and is where you clean it: you see what was measured, try the ways to clean it on the graph, and commit the one you like. Plenum never decides that for you. Finding something changes no sample in the store; a fix does, keeps what was measured, and can be undone.
+Plenum looks at the samples in the analytics store and asks one thing of each: is this a faithful record of what happened? This page shows where it is not, and is where you clean it: you see what was measured, try the ways to clean it on the graph, and commit the one you like. Plenum cleans nothing on its own unless you turn that on, on the Rules tab. Finding something changes no sample in the store; a fix does, keeps what was measured, and can be undone.
 
 Whether the equipment behaved well (a valve hunting, a setpoint not met) is fault detection, and is not on this page.
 
@@ -31,7 +31,8 @@ The page has three tabs, at the top right:
 Each line is one thing that was found, in words: the equipment and the point, what happened, and when. "VAV-201 · Zone Air Temperature Sensor. Missing data: no samples for 41 min, Dec 13, 4:16 AM to 4:57 AM."
 
 - **Find equipment or a point** narrows the list as you type.
-- **Needs attention** is what the list holds to begin with: what nobody has dealt with yet, and what is waiting on a repair and still going on. **Cleaned** is what was filled or left blank. **All** is everything.
+- **Needs attention** is what the list holds to begin with: what nobody has dealt with yet, and what is waiting on a repair and still going on. **Cleaned** is what was filled or left blank. **Cleaned by Plenum** is what Plenum cleaned on its own (see below). **All** is everything.
+- A line marked **Critical** is on a critical point. Those are listed first.
 - **More filters** narrows it further: the kind of problem, utility or mechanical, still going on or over, and how far back. **Check an older range** is there too.
 - The list is in two sections: **Utility** first (the points of meters), then **Mechanical** (everything else). In a section the lines are grouped by device, each headed by the device's health.
 - What happened to several points together is one line that says how many: a controller that dropped for two minutes is one line, not one a point. Click it to open it.
@@ -60,7 +61,7 @@ A way that cannot be used here is greyed, and says why when you hold the pointer
 
 For missing data the samples are added, at the point's interval. For anything else the bad samples are replaced at their own times. What was written is marked estimated wherever it is read, and a bar along the bottom of the graph marks it. Filling is for number points. Something that is still going on cannot be cleaned yet, because it has no end: it can be once good data returns.
 
-Plenum never cleans anything by itself. It suggests; you commit.
+As installed, Plenum cleans nothing on its own. It suggests; you commit. You can let it commit the small ones: see What Plenum cleans without asking.
 
 ## When it is not something to clean
 
@@ -96,6 +97,38 @@ A rule of your own changes one check for a group of points: every point of a kin
 An operator sets rules; anyone can read them. You can also ask the agent, for example "flag supply air temperature that is stuck for 30 minutes", "boiler water can reach 250 °F" or "stop checking that meter for spikes". It says how many points the rule covers before it sets it.
 
 A rule is used from the next run of the checks, a few minutes later, on new samples. Something that is going on and that the rule no longer makes a problem ends there. What was found before stays as it was found.
+
+## Critical points
+
+Some points you cannot afford to have wrong: a meter that feeds a bill, the plant's supply water temperature, an air handler's supply air temperature. A critical point is treated with more care: what is found on it is listed first, and Plenum never cleans it on its own.
+
+The **Rules** tab lists them under **Critical points**. Critical is said by the kind of point and what it is on, for every building: "Supply Air Temperature Sensor on any AHU". Plenum comes with a list: every point on a meter; water temperature and water flow sensors; power sensors on chillers, boilers, cooling towers and pumps; supply air temperature and supply air static pressure on air handlers. The list is yours to change.
+
+- **Add critical points** opens a line to fill in: a kind of point, what it is on, or both. Plenum says how many points it covers before you **Save**.
+- **Remove** takes a line away, one of Plenum's included.
+- For one point, open something found on it on the Clean tab and use **Mark this point critical** under the graph. **This point is not critical** does the opposite for a point that a line covers.
+
+An operator changes the list; anyone can read it. You can also ask the agent: "make every chilled water valve command critical".
+
+## What Plenum cleans without asking
+
+Most of what is cleaned is the same small thing: a few minutes missing, Plenum's suggestion, Commit. On the **Rules** tab, under **What Plenum cleans without asking**, you can let Plenum make that press itself. It is off until you turn it on.
+
+Plenum then applies the fix it already suggests, and nothing else, when all of this is true:
+
+- The switch is **On**, and the kind of problem is ticked: missing data, spikes, values out of range, counter faults. Each has its own tick. A stuck value is never cleaned: a sensor that is stuck needs repair.
+- The problem is over and short.
+- The point is not critical, and has a class, so Plenum knows what it is.
+- The point has a steady history. A new point is left alone; a point that has trended for months is given more room.
+- Plenum has a suggestion for it.
+
+The numbers are in the sentence under the ticks, and are yours to change: how many days of steady data before Plenum touches a point (30 as installed), how long a problem it cleans then (15 minutes), after how many days it cleans longer ones (90) and how long (one hour), and how many fixes on one point in a day before it stops and leaves the rest for you (3). A point starts over when its unit, adjustment or binding changes. Two hours is the most Plenum fills on its own.
+
+Before you **Save**, Plenum counts what the next check would clean with these settings, and what it would leave for you and why.
+
+What Plenum cleaned does not come to Needs attention. It is listed under **Cleaned by Plenum**, and in **History** as done by "Plenum, by rule". Each has the same **Undo** as a fix of your own. If you undo one, Plenum does not clean it again. To keep Plenum off one point, mark it critical. Turning the switch **Off** stops further cleaning; what was cleaned stays until you undo it.
+
+An operator changes these; anyone can read them. You can also ask the agent: "what would automatic cleaning do if I turned it on?", "let Plenum clean missing data up to 30 minutes".
 
 ## Custom checks
 

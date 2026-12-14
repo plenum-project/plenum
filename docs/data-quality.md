@@ -15,7 +15,8 @@ day, fill from a file.
 The model says what a building is; point data says what its devices
 reported. This is the part that asks whether what was reported is a
 faithful record, shows a person where it is not, and lets them decide what
-to do about it. It never decides for them.
+to do about it. It decides for them only where the owner has said it
+may: see Automatic cleaning.
 
 ## The line it holds
 
@@ -247,8 +248,9 @@ As built in 0.20.6 (`plenum/formula.py`, `ops/quality_checks.py`; table
 
 ## What happens to a finding
 
-**A person chooses. Plenum never fixes anything by itself**, for the reason
-a publish is always a person. Four outcomes:
+**A person chooses.** As installed Plenum fixes nothing by itself, for the
+reason a publish is always a person. An owner can let it apply its own
+suggestion to small problems (Automatic cleaning, below). Four outcomes:
 
 1. **Fix at the source.** The sensor, the controller or the network is at
    fault. Nothing in the store changes. The finding stays open against the
@@ -442,6 +444,100 @@ different people: a device can answer every poll and send nonsense.
   quality page. Opening it lists the device's findings.
 - A roll-up by building comes later.
 
+## Automatic cleaning
+
+Built in 0.33.0. **Off when installed.** An owner who has watched the
+page for a while sees the same thing every day: a short gap, Plenum's
+suggestion, Commit. Automatic cleaning is that press, made by Plenum,
+for the cases where nobody would have chosen otherwise.
+
+It is a rule, not a judgment. There is no model inside Plenum and nothing
+is learned. Plenum applies **the suggestion it already makes** (the one
+the page shows as chosen), and only when every line below holds. What it
+does is recorded as decided by "Plenum, by rule", with the settings it
+was working to, and has the same Undo as a person's fix.
+
+### Critical points
+
+Some points an owner cannot afford to have wrong. A critical point is
+**never cleaned by Plenum by itself**, and what is found on it is listed
+first.
+
+- Critical is said by **the kind of point and what it is on**: a class of
+  point (with every class under it), a kind of equipment or meter (with
+  every kind under it), or both. "Supply Air Temperature Sensor on any
+  AHU". One point can also be marked by itself, or marked not critical
+  against a line that covers it; the most specific line wins.
+- Plenum comes with a list (table `quality_critical`, `origin =
+  'plenum'`):
+  - every point on a meter;
+  - water temperature and water flow sensors, on anything;
+  - power sensors on a chiller, a boiler, a cooling tower or a pump;
+  - supply air temperature and supply air static pressure sensors on an
+    air handler.
+- The owner adds, removes and changes lines; one of Plenum's can be
+  removed like any other.
+- A point with **no class** is not critical, and is not cleaned either:
+  Plenum cannot say what it is.
+
+### What has to hold
+
+- Automatic cleaning is on, and so is the switch for this kind of problem.
+  One switch each for **missing data, spikes, out of range and counter
+  faults**. A stuck value has none: a sensor that is stuck needs repair,
+  and Plenum has no suggestion for it.
+- The finding is **over**. Something still going on has no end to fill to.
+- The point is a number point in the store, has a class, and is not
+  critical.
+- The point is **established**: it has had data for long enough with the
+  same setup. As installed, 30 days. The clock (table `quality_trust`)
+  starts at the point's first sample and **starts again when its binding,
+  unit or adjustment changes**, because the history before that describes
+  a different thing.
+- The finding is **short**. As installed: 15 minutes for a point
+  established 30 to 90 days, one hour after 90 days. Time alone widens
+  the limit. Two hours is the most that can be set, because that is as
+  far as Plenum's own suggestion for a sensor goes.
+- Plenum has a suggestion (a spread for a running total, a hold for a
+  setpoint or command, a straight line for a short stretch of a sensor).
+- The point has had fewer automatic fixes today than the daily limit (as
+  installed, 3). A point that keeps needing a fix has something wrong
+  with it, and the fourth finding is left for a person to see.
+- Nobody undid Plenum's fix of this finding before. **An undo is a no**:
+  Plenum does not clean that finding again.
+
+Every number, each switch and the critical list are the owner's to
+change (table `quality_auto`, one row). Each change is in Activity.
+
+### How it runs
+
+- In the same run as the checks, after them: what was just found and is
+  already over can be cleaned in the same pass, so it need never be seen
+  as waiting. At most 200 a run for a building.
+- Before the switches are saved, Plenum says what the next check would
+  clean with them and what it would leave, and why (critical, no class,
+  not established, too long, daily limit, no suggestion). The count is of
+  what is waiting now, not of a past period.
+- What Plenum cleaned is listed under **Cleaned by Plenum**, in History
+  as "Plenum, by rule", and in Activity. The correction keeps the limits
+  it was cleaned under (`quality_correction.auto`).
+- Turning it off stops further cleaning. What was cleaned stays until it
+  is undone.
+- To stop it on one point, mark the point critical.
+
+### Shell and tools
+
+- `plenum quality critical` lists; `--group`, `--on`, `--point`,
+  `--not-critical`, `--remove` change, with `--commit`.
+- `plenum quality auto` shows the switches and what the next check would
+  clean; `--on/--no-on`, `--missing`, `--spike`, `--range`, `--counter`,
+  `--established-days`, `--long-days`, `--short-minutes`,
+  `--long-minutes`, `--per-day` change them, with `--commit`.
+- MCP: `data_quality_critical`, `set_data_quality_critical`,
+  `data_quality_auto`, `set_data_quality_auto`. `data_quality` takes
+  `outcome="auto"` and says `critical` and `by_rule` on each finding.
+- Reading is for anyone signed in; changing is an operator's.
+
 ## The page
 
 **Data quality**, its own page, one building at a time.
@@ -482,6 +578,10 @@ behind it.
   points it covers as it is filled in. Change and Remove on each. A rule
   for one point starts from the point, under its graph on Clean.
 - **History tab**: every fill and exclusion as a table, each with Undo.
+- **0.33.0** adds two sections to Rules (Critical points, What Plenum
+  cleans without asking), a fourth choice of what is listed (Cleaned by
+  Plenum), a Critical mark on a line, and critical points first in the
+  list. See Automatic cleaning.
 
 The words on the page are a person's (Needs repair, This reading is real,
 Leave blank, Cleaned). The operations, the tools and the shell keep
@@ -489,7 +589,7 @@ theirs (`source`, `dismiss`, `exclude`, `fill`), and each tool's
 description says which is which.
 
 Not on the page yet: writing a custom check's condition (asked of the
-agent), and cleaning by itself. Both are planned as their own releases.
+agent). It is planned as its own release.
 
 Everything on the page is also an MCP tool, as everywhere in Plenum.
 
@@ -534,6 +634,9 @@ Each is a release an owner can install and use before the next starts.
 8. **0.32.2, the page laid out for cleaning (built).** Clean, Rules and
    History tabs; what was measured above what it would be after; rules
    set on the page and no longer listed in Settings.
+9. **0.33.0, automatic cleaning (built).** Critical points; Plenum
+   applies its own suggestion to small problems when the owner turns it
+   on.
 
 Typical day and From a file follow when asked for.
 

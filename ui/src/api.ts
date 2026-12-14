@@ -1761,6 +1761,8 @@ export type QualityFinding = {
   note: string | null;
   correction: string | null; // a fill or an exclusion in the store, to undo it by
   method: string | null; // how it was filled, in words
+  critical: boolean; // a critical point's: never cleaned by Plenum itself, listed first (0.33.0)
+  by_rule: boolean; // Plenum cleaned it itself, by the owner's rule
 };
 // what a person said happens to a finding (0.20.3)
 export type QualityOutcome = "source" | "exclude" | "dismiss";
@@ -1787,6 +1789,8 @@ export type QualityGroup = {
   findings: QualityFinding[];
   area: QualityArea;
   outcome: QualityOutcome | "fill" | "mixed" | null; // the findings' when they agree
+  critical: boolean; // one of its points is critical
+  by_rule: boolean; // Plenum cleaned every one of them itself
 };
 export type QualityDevice = {
   id: string | null;
@@ -1808,6 +1812,8 @@ export type QualityFindings = {
   utility: number;
   mechanical: number;
   undecided: number; // of them, nobody has said what happens to it
+  critical: number; // of them, on a critical point
+  by_rule: number; // of them, cleaned by Plenum itself
   truncated: boolean; // more matched than are listed; those going on now come first
   listed: number;
   outages: QualityOutage[];
@@ -1913,7 +1919,60 @@ export type QualityCorrection = {
   undone_by: string | null;
   undone_at: string | null;
   error: string | null;
+  // Plenum made it itself: the rule that allowed it (0.33.0)
+  auto: { kind: QualityKind; days: number; limit_minutes: number; method: string } | null;
 };
+// 0.33.0: which points are critical, and what Plenum cleans without asking
+export type QualityCritical = {
+  id: string;
+  group: string | null; // a point class; null: every point
+  group_words: string;
+  on: string | null; // the class of what the point is on; null: anywhere
+  on_words: string;
+  point_id: string | null;
+  critical: boolean;
+  origin: "plenum" | "owner";
+  words: string;
+  points: number;
+  set_by: string | null;
+  set_at: string | null;
+  problem: string | null;
+};
+export type QualityCriticals = {
+  lines: QualityCritical[];
+  points: number;
+  groups: { group: string; words: string; points: number }[];
+  on: { on: string; words: string; points: number }[];
+};
+export type QualityCriticalIn = { group?: string; on?: string; point?: string; critical?: boolean; remove?: boolean; commit?: boolean };
+export type QualityCriticalSet = { line: QualityCritical | null; removed: boolean; note: string; committed: boolean; problems: string[] };
+export type QualityAutoKind = "missing" | "spike" | "range" | "counter";
+export type QualityAutoSettings = {
+  on: boolean;
+  missing: boolean;
+  spike: boolean;
+  range: boolean;
+  counter: boolean;
+  established_days: number;
+  long_days: number;
+  short_minutes: number;
+  long_minutes: number;
+  per_day: number;
+  set_by: string | null;
+  set_at: string | null;
+};
+export type QualityAuto = {
+  auto: QualityAutoSettings;
+  kinds: QualityAutoKind[];
+  cleaning: boolean;
+  // what the next run would clean; null: the store could not be read
+  would: { findings: number; points: number; by_kind: Record<string, number>; left: Record<string, number>; more: boolean } | null;
+  cleaned_7d: number;
+  note: string;
+  committed: boolean;
+  problems: string[];
+};
+export type QualityAutoIn = Partial<Omit<QualityAutoSettings, "set_by" | "set_at">> & { commit?: boolean };
 export type QualityRange = {
   points: number;
   found: number;
@@ -2009,6 +2068,10 @@ export const qualityApi = {
   ruleGroups: () => call<{ groups: QualityRuleGroup[] }>("/api/quality/rules/groups"),
   setRule: (body: QualityRuleIn) => call<QualityRuleSet>("/api/quality/rules", { method: "POST", body: JSON.stringify(body) }),
   checks: () => call<{ checks: QualityCheck[] }>("/api/quality/checks"),
+  critical: () => call<QualityCriticals>("/api/quality/critical"),
+  setCritical: (body: QualityCriticalIn) => call<QualityCriticalSet>("/api/quality/critical", { method: "POST", body: JSON.stringify(body) }),
+  auto: (count = true) => call<QualityAuto>(`/api/quality/auto${q({ count })}`),
+  setAuto: (body: QualityAutoIn) => call<QualityAuto>("/api/quality/auto", { method: "POST", body: JSON.stringify(body) }),
   removeCheck: (name: string) =>
     call<{ committed: boolean; problems: string[] }>("/api/quality/checks/remove", { method: "POST", body: JSON.stringify({ name, commit: true }) }),
   preview: (finding: string, value?: number) => call<QualityPreview>(`/api/quality/preview${q({ finding, value })}`),

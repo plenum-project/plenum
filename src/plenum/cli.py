@@ -31,6 +31,7 @@ from plenum.ops import credentials as credential_ops
 from plenum.ops import diagnostics as diagnostics_ops
 from plenum.ops import publish as publish_ops
 from plenum.ops import quality as quality_ops
+from plenum.ops import quality_auto as quality_auto_ops
 from plenum.ops import quality_checks as quality_checks_ops
 from plenum.ops import quality_fix as quality_fix_ops
 from plenum.ops import quality_rules as quality_rules_ops
@@ -445,6 +446,7 @@ def _quality_lines(q) -> str:
             else f"{b.points} points checked through {_when(b.checked_through)}, "
             f"{b.found} new findings"
             + (f", {b.cleared} cleared (samples arrived late)" if b.cleared else "")
+            + (f", {b.cleaned} cleaned by rule" if b.cleaned else "")
             + ("" if b.caught_up else "; more to check, the next run goes on")
         )
         for b in q.buildings
@@ -672,6 +674,71 @@ def cmd_quality(args: argparse.Namespace) -> int:
                         + (f" {x.unit}" if x.unit else "")
                     )
             _emit(args, r, "\n".join(lines), r.problems)
+            return 0 if r.ok else 1
+        if a == "critical":
+            if args.group or args.on or args.point:
+                r = quality_auto_ops.set_critical(
+                    conn,
+                    group=args.group,
+                    on=args.on,
+                    point=args.point,
+                    critical=not args.not_critical,
+                    remove=args.remove,
+                    by=_cli_actor(),
+                    commit=args.commit,
+                )
+                text = ""
+                if r.ok and r.line:
+                    did = "removed" if r.removed else "set"
+                    text = (
+                        f"{'' if r.committed else 'would be '}{did}: {r.line.words} "
+                        f"[{r.line.points} points in the store]\n{r.note}"
+                        + ("" if r.committed else "\n(dry run; --commit to do it)")
+                    )
+                _emit(args, r, text, r.problems)
+                return 0 if r.ok else 1
+            got = quality_auto_ops.critical(conn)
+            lines = [
+                f"{x.words}  [{x.points} points"
+                + (f"; set by {x.set_by}" if x.set_by else "; comes with Plenum")
+                + "]"
+                + (f"  NOT IN USE: {x.problem}" if x.problem else "")
+                for x in got.lines
+            ] + [f"{got.points} critical points in the store"]
+            _emit(args, got, "\n".join(lines))
+            return 0
+        if a == "auto":
+            names = (
+                "on", "missing", "spike", "range", "counter", "established_days",
+                "long_days", "short_minutes", "long_minutes", "per_day",
+            )  # fmt: skip
+            given = {n: getattr(args, n) for n in names if getattr(args, n) is not None}
+            if given:
+                r = quality_auto_ops.set_auto(conn, **given, by=_cli_actor(), commit=args.commit)
+            else:
+                r = quality_auto_ops.auto(conn)
+            text = ""
+            if r.ok:
+                x = r.auto
+                kinds = ", ".join(KIND_WORDS[k].lower() for k in r.kinds) or "no kind of finding"
+                text = (
+                    f"automatic cleaning: {'ON' if x.on else 'off'}; cleans {kinds}\n"
+                    f"a point is established after {x.established_days} days: findings up to "
+                    f"{x.short_minutes} min are cleaned; after {x.long_days} days, up to "
+                    f"{x.long_minutes} min; at most {x.per_day} a point a day\n"
+                    f"cleaned by Plenum in the last 7 days: {r.cleaned_7d}"
+                )
+                if r.would is not None and r.cleaning:
+                    text += (
+                        f"\nthe next run would clean {r.would.findings} findings on "
+                        f"{r.would.points} points"
+                        + "".join(f"\n  left: {n} ({why})" for why, n in r.would.left.items())
+                    )
+                if r.note:
+                    text += f"\n{r.note}"
+                if given and not r.committed:
+                    text += "\n(dry run; --commit to do it)"
+            _emit(args, r, text, r.problems)
             return 0 if r.ok else 1
         if a == "rules":
             got = quality_rules_ops.quality_rules(conn)
@@ -3369,7 +3436,7 @@ def main(argv: list[str] | None = None) -> int:
         choices=quality_ops._SHOWN,
         help="which findings: todo (the default: undecided, and to be fixed at the source "
         "and still going on), open (undecided), source, fill, exclude, dismiss, cleaned "
-        "(filled or excluded), or all",
+        "(filled or excluded), auto (cleaned by Plenum itself), or all",
     )
     x.add_argument("--ids", action="store_true", help="give each finding's id, for decide")
     x = qs.add_parser(
@@ -3447,6 +3514,33 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--intervals", type=int, help="missing: this many missed in a row")
     x.add_argument("--unit", help="only the group's points in this unit")
     x.add_argument("--remove", action="store_true", help="take the group's rule away")
+    x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+    x = qs.add_parser(
+        "critical",
+        help="the critical points (never cleaned by Plenum itself); add or remove a line",
+    )
+    x.add_argument("--group", help="a Brick point class; the classes under it are covered")
+    x.add_argument("--on", help="the class of what the point is on: AHU, Meter, Chiller")
+    x.add_argument("--point", help="one point, by its id")
+    x.add_argument("--not-critical", action="store_true", help="with --point: it is not critical")
+    x.add_argument("--remove", action="store_true", help="take the line away")
+    x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
+    x = qs.add_parser(
+        "auto", help="automatic cleaning: the switches and limits; give one to change it"
+    )
+    for name, what in (
+        ("on", "the master switch"),
+        ("missing", "clean short gaps"),
+        ("spike", "clean spikes"),
+        ("range", "clean out-of-range readings"),
+        ("counter", "clean counter faults"),
+    ):
+        x.add_argument(f"--{name}", action=argparse.BooleanOptionalAction, default=None, help=what)
+    x.add_argument("--established-days", type=int, help="days before a point is established")
+    x.add_argument("--long-days", type=int, help="days before the longer limit applies")
+    x.add_argument("--short-minutes", type=int, help="longest finding cleaned, established")
+    x.add_argument("--long-minutes", type=int, help="longest finding cleaned, after long-days")
+    x.add_argument("--per-day", type=int, help="most findings cleaned on one point in a day")
     x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
     x = qs.add_parser("health", help="each device's delivery and data over the last 7 days")
     x.add_argument("building", nargs="?", help="one building; all when left out")
