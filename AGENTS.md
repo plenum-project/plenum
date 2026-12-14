@@ -14,7 +14,7 @@ your task needs; you do not need all of it.
 | Task | Read, in this order |
 |---|---|
 | Explain what Plenum is | `README.md`, then `docs/architecture.md` |
-| Show someone Plenum quickly | `docs/demo.md`: `plenum demo --commit` in an empty database, then `plenum web` |
+| Show someone Plenum quickly | `docs/docker.md`: `docker compose up` in a clone starts Plenum, Postgres and the sample building, and prints a sign-in. Without Docker, `docs/demo.md`: `plenum demo --commit` in an empty database, then `plenum web` |
 | Install it for someone | `docs/deploy.md` (what runs where), then `docs/runbook.md` sections 1 to 5a. The commands are meant to be run as written. |
 | Upgrade an install | `CHANGELOG.md`, then the Upgrading section at the end of `docs/runbook.md`: one row per release with what it needs |
 | Back up or restore an install | `docs/runbook.md` section 11, then `docs/backup.md` for what the file does not hold |
@@ -40,6 +40,12 @@ your task needs; you do not need all of it.
   devices needs `bacnet`. Runbook section 2 has the table.
 - **Every page and API call needs a signed-in user.** No account ships.
   The first admin is made on the host: `plenum user add NAME --role admin`.
+  The Docker first look makes one itself, `admin`, with a password made up
+  at the first start and printed once in the container's output.
+- **`docker compose up` is a first look, not an install.** It serves plain
+  http on the person's own computer. There, Plenum commands are
+  `docker compose exec plenum plenum …`, and an assistant that starts a
+  program connects with `docker exec -i plenum plenum serve`.
 - **On a host installed by the runbook, `plenum` is not on the PATH.** Give
   commands in full: `/opt/plenum/venv/bin/plenum …`, after
   `set -a; . /opt/plenum/plenum.env; set +a`.

@@ -1,0 +1,91 @@
+# Plenum, its database and a sample building, to look around:
+#
+#   docker compose up
+#
+# then open http://localhost:8420 and sign in with the username and the
+# password printed in the output. docs/docker.md has the rest: giving the
+# agent a model, connecting your own AI assistant, adding the analytics
+# store, starting over.
+#
+# This is for a first look on your own computer. It listens on this
+# computer only, over plain http. A host that runs Plenum for real is
+# installed as docs/deploy.md says.
+
+name: plenum
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: plenum
+      # reachable only from the other containers here: no port is opened
+      POSTGRES_PASSWORD: plenum-try  # pragma: allowlist secret
+      POSTGRES_DB: plenum
+    volumes:
+      - plenum-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U plenum -d plenum"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  plenum:
+    # the image of the newest release; PLENUM_VERSION=0.35.0 picks one.
+    # `docker compose up --build` builds it from this folder instead.
+    image: ghcr.io/plenum-project/plenum:${PLENUM_VERSION:-latest}
+    build: .
+    pull_policy: missing
+    container_name: plenum
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PLENUM_DATABASE_URL: postgresql://plenum:plenum-try@postgres:5432/plenum  # pragma: allowlist secret
+      PLENUM_TRY_PORT: ${PLENUM_TRY_PORT:-8420}
+      # PLENUM_TRY_SAMPLE=no starts an empty Plenum, with no sample building
+      PLENUM_TRY_SAMPLE: ${PLENUM_TRY_SAMPLE:-yes}
+      # The agent in the web app needs a model. Give it one on Settings >
+      # Model connection once you are signed in, or set these in your shell
+      # or in a .env file beside this one before `docker compose up`
+      # (docs/docker.md). Nothing is set here, and no key ships in the image.
+      PLENUM_LLM_PROVIDER: ${PLENUM_LLM_PROVIDER:-}
+      PLENUM_LLM_MODEL: ${PLENUM_LLM_MODEL:-}
+      PLENUM_LLM_BASE_URL: ${PLENUM_LLM_BASE_URL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      AWS_REGION: ${AWS_REGION:-}
+      # used only when the analytics profile below is started
+      PLENUM_TRY_STORE_HOST: clickhouse
+      PLENUM_TRY_STORE_USER: plenum
+      PLENUM_TRY_STORE_PASSWORD: plenum-try  # pragma: allowlist secret
+    ports:
+      - "127.0.0.1:${PLENUM_TRY_PORT:-8420}:8420"
+    volumes:
+      - plenum-data:/var/lib/plenum
+    healthcheck:
+      # a connection and no request, so the log stays quiet
+      test: ["CMD", "python3", "-c", "import socket; socket.create_connection(('127.0.0.1', 8420), 3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  # The analytics store Plenum publishes to. Left out unless asked for:
+  #   docker compose --profile analytics up
+  clickhouse:
+    profiles: ["analytics"]
+    image: clickhouse/clickhouse-server:latest
+    environment:
+      CLICKHOUSE_USER: plenum
+      # reachable only from the other containers here: no port is opened
+      CLICKHOUSE_PASSWORD: plenum-try  # pragma: allowlist secret
+      CLICKHOUSE_DB: plenum
+    volumes:
+      - plenum-store:/var/lib/clickhouse
+
+volumes:
+  plenum-db:
+  plenum-data:
+  plenum-store:
