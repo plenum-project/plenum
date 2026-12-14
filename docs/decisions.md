@@ -4448,3 +4448,31 @@ got there.
   - **No migration, and one cost.** A server with building or floor tags
     gets differently named groups at its next Learn, so points bound from
     it under 0.34.0 are bound again. The release was hours old.
+
+- **2026-12-14: a first look with `docker compose up`.** The first thing
+  an outsider asked for, and public issue 12: seeing Plenum took Postgres,
+  a Python environment and four commands.
+  - **A first look, said plainly, and not a second way to install.** It
+    serves plain http on `127.0.0.1` only. The runbook stays the one
+    install; two would have to be kept equal at every release.
+  - **No password ships.** The first start makes up the admin's password
+    and prints it once. A default password in a public project is the
+    one everybody knows. The database's and the store's passwords are
+    fixed in `compose.yaml`, since no port to either is opened and only
+    the containers reach them.
+  - **Nothing new in Plenum for it.** The start script calls the commands
+    a person would: `migrate`, `secrets init`, `demo --commit`, `user
+    add`. So the wheel did not change and the image needed no release of
+    its own.
+  - **No model key in the image.** The agent's key is the tester's, typed
+    on Settings or handed in from a `.env` file. A setting handed in
+    empty is taken away at the start, so Settings shows the field as free
+    and not as set by the server.
+  - **The image is downloaded, and built only when it cannot be.**
+    `pull_policy: missing` with `build: .`: a tester waits for a download,
+    and a clone still works with no registry.
+  - **The analytics store is a profile.** Most first looks never publish,
+    and ClickHouse is the largest part.
+  - **Tested as a person meets it.** CI builds the image and starts it on
+    Intel and on ARM, signs in with the printed password, takes a backup
+    and restarts (`docker/smoke-test.sh`).

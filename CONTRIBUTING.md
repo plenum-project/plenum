@@ -78,7 +78,11 @@ pages name controls that exist. `ui/README.md` has the dev server.
 CI runs, on every pull request: the web app build, `ruff check`, `ruff
 format --check`, `pytest`, `npm audit` and `pip-audit` (known
 vulnerabilities in dependencies), and `detect-secrets` (nothing that looks
-like a credential is committed).
+like a credential is committed). It also builds the Docker image and
+starts it with `docker compose up`, on Intel and on ARM, and checks that
+the sign-in it prints works (`docker/smoke-test.sh`; run it yourself after
+`docker compose up -d --build --wait` when you change `Dockerfile`,
+`compose.yaml` or `docker/`).
 
 The two packages under `node/` are installed on a VOLTTRON node, not with
 Plenum, so each has its own `pyproject.toml` and tests and is set up from
