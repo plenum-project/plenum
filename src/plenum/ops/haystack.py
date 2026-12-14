@@ -54,6 +54,9 @@ MAX_FILTER = 500
 SILENT_AFTER = dt.timedelta(minutes=2)  # the reader reports every few seconds
 DEFAULT_FILTER = "point and his"
 DEFAULT_GROUP_TAG = "siteRef"
+# where a point is, outermost first, on a server that says so with these tags (0.34.2)
+PLACE_TAGS = ("siteRef", "buildingRef", "floorRef")
+MAX_LEVELS = 6
 
 _CODE = re.compile(r"[a-z0-9][a-z0-9-]*")
 _TAG = re.compile(r"[a-z][A-Za-z0-9_]{0,60}")
@@ -90,22 +93,39 @@ def _from_path(path: str) -> tuple[str, str]:
     return "/".join(parts[:-1]), parts[-1]
 
 
+def group_tags(group_tag: str = DEFAULT_GROUP_TAG) -> list[str]:
+    """The tags that say where a point is, outermost first. One of the usual
+    place tags (the default, `siteRef`) stands for itself and those inside
+    it: site, building, floor, each used where a record carries it. Another
+    tag stands for itself alone, and several, separated by commas, for
+    exactly those in that order."""
+    tags = [t.strip() for t in group_tag.split(",") if t.strip()]
+    if len(tags) == 1 and tags[0] in PLACE_TAGS:
+        return list(PLACE_TAGS[PLACE_TAGS.index(tags[0]) :])
+    return tags
+
+
 def to_point(rec: dict[str, Any], group_tag: str = DEFAULT_GROUP_TAG) -> dict[str, Any] | None:
     """One record of the server as a point of a sync source's list (the
     shape `sync.take_points` takes), or None for a record with no id.
 
-    What it belongs to: the record's own `group_tag` (a site) and `equipRef`
-    where the server has modelled them; otherwise its place in the server's
-    tree, where it says one (`axSlotPath`)."""
+    What it belongs to: where the server has modelled it, the record's own
+    place tags (`group_tags`: site, building, floor) and `equipRef`;
+    otherwise its place in the server's tree, where it says one
+    (`axSlotPath`). The levels are kept as `group_path`, outermost first, so
+    the source opens level by level; `group` is the same as one name."""
     ref = rec.get("id")
     if not isinstance(ref, hc.Ref) or not ref.id:
         return None
-    group = _dis(rec.get(group_tag)) or ""
+    levels = [d for d in (_dis(rec.get(t)) for t in group_tags(group_tag)) if d][:MAX_LEVELS]
+    group = " / ".join(levels)
     equip = _dis(rec.get("equipRef")) or ""
     path = rec.get("axSlotPath") if isinstance(rec.get("axSlotPath"), str) else None
     if path and not (group and equip):
         by_path = _from_path(path)
-        group, equip = group or by_path[0], equip or by_path[1]
+        if not group and by_path[0]:
+            group, levels = by_path[0], by_path[0].split("/")[-MAX_LEVELS:]
+        equip = equip or by_path[1]
     kind = _KIND.get(str(rec.get("kind") or "").lower(), "number")
     if kind == "string" and rec.get("enum"):
         kind = "enum"
@@ -129,6 +149,7 @@ def to_point(rec: dict[str, Any], group_tag: str = DEFAULT_GROUP_TAG) -> dict[st
         "id": ref.id,
         "name": name,
         "group": group,
+        "group_path": levels,
         "kind": kind,
         "unit": unit,
         "attributes": attributes,
@@ -287,10 +308,13 @@ def _checked(
             )
         got["learn_filter"] = text
     if group_tag is not None:
-        tag = group_tag.strip()
-        if not _TAG.fullmatch(tag):
-            out.problems.append("the group tag is one tag's name, such as siteRef")
-        got["group_tag"] = tag
+        tags = [t.strip() for t in group_tag.split(",")]
+        if not 1 <= len(tags) <= MAX_LEVELS or not all(_TAG.fullmatch(t) for t in tags):
+            out.problems.append(
+                "the group tag is one tag's name, such as siteRef, or up to "
+                f"{MAX_LEVELS} separated by commas, outermost first"
+            )
+        got["group_tag"] = ", ".join(tags)
     if every_s is not None:
         if isinstance(every_s, bool) or not isinstance(every_s, int) or not 60 <= every_s <= 86400:
             out.problems.append("how often is 60 to 86400 seconds (a minute to a day)")

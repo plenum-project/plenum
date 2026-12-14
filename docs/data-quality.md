@@ -344,8 +344,9 @@ As built in 0.20.5 (`ops/quality_fix.py`; table `quality_correction`):
 
 **Many at once (0.34.1; `fill_suggested`).** An outage is thousands of
 findings that are one event, and nobody opens them one by one. An outage
-line, and a line of several points, has **Fill every point with Plenum's
-suggestion**:
+line, and a line of several points, has one button for all of its points
+(**Estimate the missing data** since 0.34.2; first named "Fill every point
+with Plenum's suggestion"):
 
 - **Each finding gets what Plenum suggests for it**, worked out exactly
   as for one finding. The person chooses to fill them; Plenum does not
@@ -353,7 +354,14 @@ suggestion**:
 - **The count comes first**: how many points, by which ways, how many
   samples, and what is left and why. Nothing is written until the second
   press.
-- **Left for a person**: a critical point's finding (always), one Plenum
+- **Critical points are left out unless the person says to include
+  them** (0.34.2; `include_critical`, a tick beside the count, off each
+  time). The first real outage tried was plant equipment and meters: 142
+  of its 143 points were critical, and a button that fills one point is
+  no help. Critical means Plenum does not act alone; a person who has
+  seen the count and ticks the box is the review. Automatic cleaning is
+  unchanged: it never cleans a critical point.
+- **Left for a person**: a critical point's finding (unless included), one Plenum
   has no suggestion for, one still going on, one already decided, one
   whose range another correction holds.
 - **One batch.** The corrections made together carry the same
@@ -621,10 +629,18 @@ behind it.
   Plenum), a Critical mark on a line, and critical points first in the
   list. See Automatic cleaning.
 
-- **0.34.1** adds Fill every point with Plenum's suggestion to an outage
-  and to a line of several points (count first, then one button), a
+- **0.34.1** adds one button for every point of an outage,
+  and of a line of several points (count first, then one button), a
   notice with one undo for all of it, and one line in History for what
   was filled together. See Ways to fill, Many at once.
+- **0.34.2** says it in a person's words. The button was "Fill every
+  point with Plenum's suggestion", which assumes the reader knows that
+  Plenum picks a way for each point. It is now **Estimate the missing
+  data for all N points** on an outage or a line of gaps, and **Clean
+  them the way Plenum suggests** on a line of anything else, with a
+  sentence under it that is always there: what is worked out, that the
+  count comes first, that critical points are left, that one undo
+  reverses it.
 
 The words on the page are a person's (Needs repair, This reading is real,
 Leave blank, Cleaned). The operations, the tools and the shell keep

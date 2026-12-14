@@ -438,6 +438,7 @@ def test_a_point_is_placed_by_what_the_server_says_it_belongs_to():
         "id": FLOW,
         "name": "AirFlow",
         "group": "Drivers/Net/Floor1",
+        "group_path": ["Drivers", "Net", "Floor1"],
         "kind": "number",
         "unit": "cfm",
         "attributes": {
@@ -463,9 +464,29 @@ def test_a_point_is_placed_by_what_the_server_says_it_belongs_to():
         "equipRef": hc.Ref("e1", "Air Handler 04"),
         "sensor": True,
     }
+    # 0.34.2: where it is, level by level: the site, the building, the floor, as far as it says
     p = haystack.to_point(rec)
-    assert (p["group"], p["attributes"]["equip"], p["unit"]) == ("Campus", "Air Handler 04", "kW")
-    assert haystack.to_point(rec, "buildingRef")["group"] == "Gateway"
+    assert (p["group"], p["attributes"]["equip"], p["unit"]) == (
+        "Campus / Gateway",
+        "Air Handler 04",
+        "kW",
+    )
+    assert p["group_path"] == ["Campus", "Gateway"]
+    floor = haystack.to_point({**rec, "floorRef": hc.Ref("f1", "Floor 1A")})
+    assert floor["group_path"] == ["Campus", "Gateway", "Floor 1A"]
+    # a place tag chosen by a person starts there; another tag, or several, are just those
+    assert haystack.to_point(rec, "buildingRef")["group_path"] == ["Gateway"]
+    assert haystack.to_point(rec, "equipRef")["group"] == "Air Handler 04"
+    assert haystack.to_point(rec, "buildingRef, siteRef")["group"] == "Gateway / Campus"
+    # a controller that tags nothing: the folders it keeps the device in
+    kept = haystack.to_point(
+        {"id": hc.Ref("C.x"), "axSlotPath": "slot:/Drivers/Net/B1/Floor2/VAV_7/points/Flow"}
+    )
+    assert (kept["group"], kept["group_path"], kept["attributes"]["equip"]) == (
+        "Drivers/Net/B1/Floor2",
+        ["Drivers", "Net", "B1", "Floor2"],
+        "VAV_7",
+    )
     assert haystack.to_point({"dis": "no id"}) is None
     # names a controller wrote with its own escapes, and points in a folder under points
     assert haystack._from_path("slot:/Drivers/N/AHU$201/points/Fans/SF$20Cmd") == (
@@ -595,6 +616,7 @@ def test_what_a_person_gives_is_checked(source):
         ({"credential": "nobody"}, "no login named"),
         ({"learn_filter": "  "}, "the filter is"),
         ({"group_tag": "site ref"}, "one tag's name"),
+        ({"group_tag": "a,b,c,d,e,f,g"}, "one tag's name"),
         ({"every_s": 5}, "60 to 86400"),
         ({"pause_ms": -1}, "0 to 60000"),
     ):
@@ -681,6 +703,8 @@ def test_nothing_is_read_until_a_person_asks_and_then_only_what_is_bound(source)
     assert (src.code, src.via) == ("plant1", "haystack")
     tree = sync.sync_tree(db, "plant1")
     assert [x["name"] for x in tree.sites] == ["Drivers/Net/Floor1"]
+    # 0.34.2: its levels are kept beside its name, so the page opens it folder by folder
+    assert tree.sites[0]["path"] == ["Drivers", "Net", "Floor1"]
     site = tree.sites[0]["id"]
     assert [e["name"] for e in sync.sync_tree(db, "plant1", site).equips] == ["VAV_101"]
     points = sync.sync_tree(db, "plant1", site, "VAV_101").points

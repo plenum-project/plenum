@@ -663,7 +663,7 @@ then answered 409 with the reason, and the refusal is kept on the source.
 
 | Call | What it is |
 |---|---|
-| `POST /api/sync/points` | The source's point list: `id`, `name`, `group`, `kind` (number, bool, enum, string), `unit`, `description`, `attributes`. Up to 5,000 points a call; a longer list goes in parts under one `run`, the last part saying `"last": true`. A point that was in no part is then marked missing, never deleted |
+| `POST /api/sync/points` | The source's point list: `id`, `name`, `group`, `kind` (number, bool, enum, string), `unit`, `description`, `attributes`. A point may also say where its group is at the source, outermost first (`group_path`, up to 6 names, such as `["Campus", "East Wing", "Floor 1"]`): the source's tree then opens level by level (0.34.2). Up to 5,000 points a call; a longer list goes in parts under one `run`, the last part saying `"last": true`. A point that was in no part is then marked missing, never deleted |
 | `GET /api/sync/wanted` | The points a person bound, each with `received_through`: the time of its newest sample Plenum has. Also `interval_s` (how long to wait before asking again), `keep_from` (the oldest time taken), `max_samples`, `scope` (the project the source is for, or null) and `send_points`: true when a person has asked for the point list (**Learn**, `learn_sync_source`) and no whole list has ended since. A sender that sees it sends its list |
 | `POST /api/sync/samples` | Samples of bound points: `{"points": [{"group", "id", "samples": [[time, value], ...]}]}`. A time is text with its zone (`2026-12-09T14:00:00Z`) or milliseconds since 1970. Up to 50,000 samples a call |
 
@@ -1127,10 +1127,24 @@ Each record becomes a point (`ops/haystack.to_point`):
   station that is the point's path, so **a point that is renamed or moved
   there is a new point to Plenum**. Proposing the rebind is not in this
   release.
-- **Its group** is the value of `group_tag` (default `siteRef`), and its
-  **equipment** the value of `equipRef`. A server that tags neither is
-  grouped by where it keeps the point: the equipment is the component
-  above the point's folder, the group what is above that.
+- **Where it is** is found from the record, with nothing set (0.34.2).
+  A server that tags places is read by its place tags, outermost first:
+  `siteRef`, `buildingRef`, `floorRef`, each used where the record
+  carries it. Its **equipment** is the value of `equipRef`. A server
+  that tags neither is placed by where it keeps the point: the equipment
+  is the component above the point's folder, the levels the folders
+  above that. `group_tag` is for a server that names its places with
+  other tags: one of the three place tags starts the levels there,
+  another tag is one level, and several separated by commas are exactly
+  those levels.
+- **The levels are kept**, outermost first, beside the group's name
+  (`group_path` on the point as listed, `connection.driver_config.sync_path`
+  as stored, `path` on a site of `sync_tree`). On Data integration the
+  source opens folder by folder: site, building, floor, equipment,
+  points. The group itself is still one row on Data sources, named with
+  all its levels (`Campus / East Wing / Floor 1`). 0.34.0 kept the first
+  level only, so a server with buildings and floors opened as one long
+  list of equipment.
 - **Its name, unit and kind** are the record's (`navName` or `dis`,
   `unit`, `kind`).
 

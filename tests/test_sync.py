@@ -641,3 +641,45 @@ def test_learn_asks_the_sender_for_its_list_at_its_next_call(source):
     assert s.points_asked_at is None and s.points_at > learned and s.listed == 4
     assert sync.wanted(db, token)["send_points"] is False
     assert not sync.ask_points(db, "nope", commit=True).ok
+
+
+def test_a_sender_may_say_where_a_group_is_level_by_level(world):  # noqa: F811
+    """0.34.2: `group_path` on a listed point is its group's place at the
+    source, outermost first. The tree gives it back; a group that says none
+    is one level, its own name; a later list may correct it."""
+    db = world["db"]
+    assert sync.add_sync_source(db, "levels", "Levels", commit=True).ok
+    with db.cursor() as cur:
+        cur.execute("select id::text from acquisition_node where code = 'levels'")
+        nid = cur.fetchone()[0]
+        sync.take_points(
+            cur,
+            nid,
+            "levels",
+            [
+                {
+                    "id": "a",
+                    "group": "Campus / East / Floor 1",
+                    "group_path": ["Campus", "East", "Floor 1"],
+                },
+                {"id": "b", "group": "Plain"},
+                {"id": "c", "group": "Odd", "group_path": ["x"] * 9},
+            ],
+            "run1",
+            True,
+            True,
+        )
+    db.commit()
+    paths = {s["name"]: s["path"] for s in sync.sync_tree(db, "levels").sites}
+    assert paths == {
+        "Campus / East / Floor 1": ["Campus", "East", "Floor 1"],
+        "Plain": ["Plain"],
+        "Odd": ["Odd"],  # too deep to be a place: left as its name
+    }
+    with db.cursor() as cur:
+        moved = {"id": "a", "group": "Campus / East / Floor 1"}
+        moved["group_path"] = ["Campus", "East Wing", "Floor 1"]
+        sync.take_points(cur, nid, "levels", [moved], "run2", True, True)
+    db.commit()
+    paths = {s["name"]: s["path"] for s in sync.sync_tree(db, "levels").sites}
+    assert paths["Campus / East / Floor 1"] == ["Campus", "East Wing", "Floor 1"]

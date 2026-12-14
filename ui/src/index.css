@@ -3911,3 +3911,13 @@ button.primary:disabled {
 .q-filled span {
   flex: 1;
 }
+
+/* 0.34.2: what filling many at once does, said under the buttons */
+.q-explain {
+  margin-top: 6px;
+  font-size: var(--fs-sm);
+  max-width: 62ch;
+}
+.q-crit {
+  display: block;
+}

@@ -57,6 +57,7 @@ SOURCE_PREFIX = "sync:"  # a sync source in provenance: sync:<code>
 MAX_POINTS = 5000
 MAX_SAMPLES = 50_000
 MAX_GROUPS = 2000
+MAX_LEVELS = 6  # how deep a group's place at the source may be said (`group_path`)
 MAX_ID = 300
 MAX_NAME = 300
 MAX_TEXT = 200  # a text value
@@ -129,7 +130,8 @@ class SyncTreeResult(Result):
     source: str = ""
     label: str = ""
     level: str = "sites"  # sites | equips | points
-    # {"id": the group's connection id, "name", "enabled", "points", "bound", "equips"}
+    # {"id": the group's connection id, "name", "enabled", "points", "bound", "equips",
+    #  "path": its levels at the source, outermost first; [name] where it said none}
     sites: list[dict[str, Any]] = field(default_factory=list)
     # {"name" ("" for points on no equipment), "points", "bound"}
     equips: list[dict[str, Any]] = field(default_factory=list)
@@ -436,7 +438,8 @@ def sync_tree(
                 f"""
                 select c.id::text, c.label, c.enabled, count(cp.id), count(p.id),
                        count(distinct coalesce(cp.attributes ->> 'equip', ''))
-                         filter (where cp.id is not null)
+                         filter (where cp.id is not null),
+                       c.driver_config -> 'sync_path'
                 from connection c
                 left join (connection_point cp
                            left join point p on p.connection_point_id = cp.id)
@@ -448,8 +451,16 @@ def sync_tree(
                 (*args, nid),
             )
             out.sites = [
-                {"id": i, "name": n, "enabled": on, "points": pts, "bound": b, "equips": eq}
-                for i, n, on, pts, b, eq in cur.fetchall()
+                {
+                    "id": i,
+                    "name": n,
+                    "enabled": on,
+                    "points": pts,
+                    "bound": b,
+                    "equips": eq,
+                    "path": path if isinstance(path, list) and path else [n],
+                }
+                for i, n, on, pts, b, eq, path in cur.fetchall()
                 if pts or not narrowed
             ]
         else:
@@ -608,19 +619,40 @@ def _slug(text: str) -> str:
     return _SLUG.sub("_", text.strip()).strip("_") or "points"
 
 
-def _group(cur: psycopg.Cursor, nid: str, code: str, node_label: str, group: str) -> str:
+def _levels(value: Any) -> list[str] | None:
+    """A group's place at the source, outermost first, as a sender may give
+    it (`group_path`): a short list of names, or nothing."""
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_LEVELS:
+        return None
+    names = [_text(v, MAX_NAME) for v in value]
+    return names if all(names) else None  # type: ignore[return-value]
+
+
+def _group(
+    cur: psycopg.Cursor,
+    nid: str,
+    code: str,
+    node_label: str,
+    group: str,
+    levels: list[str] | None = None,
+) -> str:
     """The connection that holds one group of a source's points, made when
     the group is first named. A point sent with no group is in one named for
     the source. The group is known by the name the sender gave it
     (`driver_config.sync_group`), so a person may rename the entry on Data
     sources without the sender's next list making a second one."""
     cur.execute(
-        "select id::text from connection where node_id = %s "
+        "select id::text, driver_config -> 'sync_path' from connection where node_id = %s "
         "and driver_config ->> 'sync_group' = %s",
         (nid, group),
     )
     row = cur.fetchone()
     if row:
+        if levels and row[1] != levels:
+            cur.execute(
+                "update connection set driver_config = driver_config || %s::jsonb where id = %s",
+                (json.dumps({"sync_path": levels}), row[0]),
+            )
         return row[0]
     label = group or node_label
     cur.execute("select 1 from connection where node_id = %s and label = %s", (nid, label))
@@ -648,7 +680,7 @@ def _group(cur: psycopg.Cursor, nid: str, code: str, node_label: str, group: str
             f"sync://{path}",
             path,
             _default_tuning(cur, KIND),
-            json.dumps({"sync_group": group}),
+            json.dumps({"sync_group": group, **({"sync_path": levels} if levels else {})}),
         ),
     )
     return cur.fetchone()[0]
@@ -745,6 +777,7 @@ def take_points(
         # a list that never ended is forgotten when another begins
         cur.execute("delete from sync_list where node_id = %s and run <> %s", (nid, run))
     groups: dict[str, list[dict]] = {}
+    places: dict[str, list[str]] = {}  # a group's levels at the source, where it gave them
     units: dict[str | None, tuple[str | None, str | None]] = {}
     unmapped: set[str] = set()
     for p in points:
@@ -761,7 +794,10 @@ def take_points(
         if len(json.dumps(attributes)) > MAX_ATTRIBUTES:
             attributes = {}
         kind = p.get("kind") if p.get("kind") in KINDS else "number"
-        groups.setdefault(_text(p.get("group"), MAX_NAME) or "", []).append(
+        group = _text(p.get("group"), MAX_NAME) or ""
+        if group not in places and (levels := _levels(p.get("group_path"))):
+            places[group] = levels
+        groups.setdefault(group, []).append(
             {
                 "external_id": ext,
                 "name": _text(p.get("name"), MAX_NAME) or ext,
@@ -773,7 +809,7 @@ def take_points(
             }
         )
     for group, rows in groups.items():
-        cid = _group(cur, nid, code, node_label, group)
+        cid = _group(cur, nid, code, node_label, group, places.get(group))
         # the same id twice in one part: the last one said is the point
         rows = list({r["external_id"]: r for r in rows}.values())
         cur.execute(_UPSERT, {"cid": cid, "rows": json.dumps(rows)})

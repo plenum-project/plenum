@@ -113,9 +113,84 @@ function EquipNode({
   );
 }
 
+// A source that says where its groups are (0.34.2: a site, its buildings,
+// their floors; or the folders a controller keeps its devices in) opens level
+// by level. A folder is only a name the groups under it share: it is built
+// here from each group's path, and holds no points of its own.
+type Folder = { name: string; site: SyncSite | null; kids: Map<string, Folder> };
+
+function folders(sites: SyncSite[]): Folder {
+  const root: Folder = { name: "", site: null, kids: new Map() };
+  for (const s of sites) {
+    let at = root;
+    for (const part of s.path?.length ? s.path : [s.name]) {
+      let next = at.kids.get(part);
+      if (!next) at.kids.set(part, (next = { name: part, site: null, kids: new Map() }));
+      at = next;
+    }
+    // two groups at one place: the second sits beside the first under its own name
+    if (at.site) root.kids.set(`${s.id}`, { name: s.name, site: s, kids: new Map() });
+    else at.site = s;
+  }
+  // a folder with nothing but one folder in it is shown as one line: A / B
+  const squeeze = (f: Folder): Folder => {
+    let g = f;
+    while (!g.site && g.kids.size === 1) {
+      const only = [...g.kids.values()][0];
+      g = { name: g.name ? `${g.name} / ${only.name}` : only.name, site: only.site, kids: only.kids };
+      if (!f.name) break; // the root itself is never a line
+    }
+    return { ...g, kids: new Map([...g.kids].map(([k, v]) => [k, squeeze(v)])) };
+  };
+  return { ...root, kids: new Map([...root.kids].map(([k, v]) => [k, squeeze(v)])) };
+}
+
+function total(f: Folder): { points: number; bound: number } {
+  const t = { points: f.site?.points ?? 0, bound: f.site?.bound ?? 0 };
+  for (const k of f.kids.values()) {
+    const x = total(k);
+    t.points += x.points;
+    t.bound += x.bound;
+  }
+  return t;
+}
+
+type NodeProps = {
+  code: string;
+  narrow: Narrow;
+  picked: Set<string>;
+  setPicked: (s: Set<string>) => void;
+  drag: Drag;
+};
+
+function FolderNode({ folder, ...rest }: NodeProps & { folder: Folder }) {
+  const [open, setOpen] = useState(false);
+  if (folder.site && folder.kids.size === 0) return <SiteNode site={folder.site} name={folder.name} {...rest} />;
+  const t = total(folder);
+  return (
+    <div>
+      <div className="tnode" onClick={() => setOpen(!open)} title="open to see what is in it">
+        <span className="twist">{open ? "▾" : "▸"}</span>
+        <ClassIcon curie="brick:Location" kind="location" />
+        <span>{folder.name}</span>
+        <Count bound={t.bound} points={t.points} />
+      </div>
+      {open ? (
+        <div className="conn-points">
+          {folder.site ? <SiteNode site={folder.site} name="Directly here" {...rest} /> : null}
+          {[...folder.kids.entries()].map(([k, f]) => (
+            <FolderNode key={k} folder={f} {...rest} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function SiteNode({
   code,
   site,
+  name,
   narrow,
   picked,
   setPicked,
@@ -123,6 +198,7 @@ function SiteNode({
 }: {
   code: string;
   site: SyncSite;
+  name?: string; // its last level, when it is shown inside its folders
   narrow: Narrow;
   picked: Set<string>;
   setPicked: (s: Set<string>) => void;
@@ -146,7 +222,7 @@ function SiteNode({
       <div className="tnode" onClick={() => setOpen(!open)} title={site.enabled ? "" : "switched off: nothing is asked for from this site"}>
         <span className="twist">{open ? "▾" : "▸"}</span>
         <ClassIcon curie="brick:Site" kind="location" />
-        <span>{site.name}</span>
+        <span title={site.name}>{name ?? site.name}</span>
         <Count bound={site.bound} points={site.points} />
         {site.enabled ? null : <span className="pill">off</span>}
       </div>
@@ -233,8 +309,8 @@ export default function SyncTree({
           ) : !sites.some((s) => s.points) ? (
             <span className="muted small">{find || unbound ? "Nothing matches." : source.via === "mqtt" ? "Nothing heard from its broker yet." : source.via === "haystack" ? "No point list yet: press Learn under Data sources, Haystack." : "The source has sent no point list yet."}</span>
           ) : (
-            sites.filter((s) => s.points).map((s) => (
-              <SiteNode key={s.id} code={source.code} site={s} narrow={narrow} picked={picked} setPicked={setPicked} drag={drag} />
+            [...folders(sites.filter((s) => s.points)).kids.entries()].map(([k, f]) => (
+              <FolderNode key={k} folder={f} code={source.code} narrow={narrow} picked={picked} setPicked={setPicked} drag={drag} />
             ))
           )}
         </div>

@@ -5,6 +5,57 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.34.2
+
+### A Haystack source keeps the server's structure
+
+0.34.0 grouped a server's points by one tag, the site. A server that
+also says which building and floor a point is on opened as one long list
+of equipment under its site.
+
+- **Found automatically.** With nothing set, Learn reads where each
+  point is: the site, building and floor it is tagged with, as far as the
+  server says. A controller that tags nothing is still placed by the
+  folders it keeps its devices in.
+- **Opens folder by folder.** On Data integration a source opens as
+  folders one inside the other: site, building, floor, equipment, points.
+  Each folder shows how many of its points are bound. A controller's
+  folders open the same way.
+- **Group by is now an override**, for a server that names its places
+  with other tags: several tags, outermost first, separated by commas.
+- **For any sync source.** A sender may say where a group is with
+  `group_path` on a listed point, and its tree opens the same way.
+
+After installing, press **Learn** once on each Haystack source. A source
+whose points carry building or floor tags gets new groups then: a point
+bound from it under 0.34.0 is listed as missing and is bound again from
+its new place. A source grouped by folders is not affected.
+
+### Data quality: the outage button says what it does
+
+The button added in 0.34.1 read "Fill every point with Plenum's
+suggestion". It now reads **Estimate the missing data for all N points**
+on an outage or a line of gaps, and **Clean them the way Plenum suggests
+for all N points** on a line of anything else. A sentence under it,
+always there, says how each point is estimated, that the count comes
+first and nothing is written until you confirm, that critical points are
+left for you, and that one Undo reverses all of it. The count, the
+confirm button and the notice use the same words. Wording only.
+
+### Data quality: include critical points when you fill an outage
+
+An outage of plant equipment and meters can be almost all critical
+points, and the fill added in 0.34.1 always left those out. The count
+now has a tick, **Include the critical points**, off each time; tick it
+and the count is worked out again with them in. Plenum on its own still
+never cleans a critical point. Also `--include-critical` on
+`plenum quality fill-all` and `include_critical` on the
+`fill_data_quality_suggested` tool (reconnect an AI client to see the
+new argument).
+
+No migration. The design is in `docs/data-integration.md` (Haystack
+sources, Learn) and `docs/data-quality.md` (The page).
+
 ## 0.34.1
 
 ### Data quality: fill a whole outage in one go
