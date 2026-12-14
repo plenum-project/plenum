@@ -31,8 +31,19 @@ whose points carry building or floor tags gets new groups then: a point
 bound from it under 0.34.0 is listed as missing and is bound again from
 its new place. A source grouped by folders is not affected.
 
+### Data quality: the outage button says what it does
+
+The button added in 0.34.1 read "Fill every point with Plenum's
+suggestion". It now reads **Estimate the missing data for all N points**
+on an outage or a line of gaps, and **Clean them the way Plenum suggests
+for all N points** on a line of anything else. A sentence under it,
+always there, says how each point is estimated, that the count comes
+first and nothing is written until you confirm, that critical points are
+left for you, and that one Undo reverses all of it. The count, the
+confirm button and the notice use the same words. Wording only.
+
 No migration. The design is in `docs/data-integration.md` (Haystack
-sources, Learn).
+sources, Learn) and `docs/data-quality.md` (The page).
 
 ## 0.34.1
 
