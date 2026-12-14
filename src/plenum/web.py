@@ -697,10 +697,26 @@ class QualityDecideIn(BaseModel):
 
 class QualityFillIn(BaseModel):
     finding: str
-    method: str  # manual | hold | line | spread
+    method: str  # manual | hold | line | spread | typical | similar | file
     value: float | None = None  # manual's
+    other: str | None = None  # similar's: the other point's id
+    series: list[tuple[str, float]] | None = None  # file's: [time, value] each
+    source: str | None = None  # file's: its name
+    time_zone: str | None = None  # for a file's times that have no zone
     note: str | None = None
     commit: bool = False
+
+
+class QualityPreviewIn(BaseModel):
+    """What each way to fill would put in a finding's range (0.35.0: the
+    ways that need more than a value are asked for by POST)."""
+
+    finding: str
+    value: float | None = None
+    other: str | None = None
+    similar: bool = False  # look at the other points of the same equipment
+    series: list[tuple[str, float]] | None = None
+    time_zone: str | None = None
 
 
 class QualityFillManyIn(BaseModel):
@@ -765,6 +781,32 @@ class QualityAutoIn(BaseModel):
 class QualityCheckRemoveIn(BaseModel):
     name: str
     commit: bool = False
+
+
+class QualityCheckSetIn(BaseModel):
+    """A custom check written on the page (0.35.0): a name, a group of
+    points and a condition in the formula language."""
+
+    name: str
+    group: str
+    condition: str
+    minutes: float | None = None
+    unit: str | None = None
+    time_zone: str | None = None  # where hour and weekday are read
+    off: bool = False
+    commit: bool = False
+
+
+class QualityLookIn(BaseModel):
+    """Try a condition over a building's last days; nothing is saved."""
+
+    building: str
+    group: str
+    condition: str
+    days: int = 31
+    minutes: float | None = None
+    unit: str | None = None
+    time_zone: str | None = None
 
 
 class QualityCheckIn(BaseModel):
@@ -2904,8 +2946,28 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     # 0.20.5: a fill or an exclusion changes samples in the store, so it is
     # an operator's (required_role: a write). The preview is anyone's to see.
     @app.get("/api/quality/preview")
-    def quality_preview_get(finding: str, value: float | None = None):
-        return run(lambda c: quality_fix_ops.preview(c, finding, value=value).to_dict())
+    def quality_preview_get(
+        finding: str, value: float | None = None, other: str | None = None, similar: bool = False
+    ):
+        return run(
+            lambda c: quality_fix_ops.preview(
+                c, finding, value=value, other=other, similar=similar
+            ).to_dict()
+        )
+
+    @app.post("/api/quality/preview")
+    def quality_preview_post(body: QualityPreviewIn):
+        return run(
+            lambda c: quality_fix_ops.preview(
+                c,
+                body.finding,
+                value=body.value,
+                other=body.other,
+                similar=body.similar,
+                series=body.series,
+                time_zone=body.time_zone,
+            ).to_dict()
+        )
 
     @app.post("/api/quality/fill")
     def quality_fill_post(body: QualityFillIn, request: Request):
@@ -2918,6 +2980,10 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 note=body.note,
                 by=_who(request),
                 commit=body.commit,
+                other=body.other,
+                series=body.series,
+                source=body.source,
+                time_zone=body.time_zone,
             ).to_dict()
         )
 
@@ -2970,6 +3036,48 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 c, body.name, by=_who(request), commit=body.commit
             ).to_dict()
         )
+
+    # 0.35.0: a custom check is written on the Rules tab too. The dry run
+    # checks the condition as it is typed and says how many points it would
+    # check; a look tries it over the last days, and saves nothing.
+    @app.post("/api/quality/checks")
+    def quality_checks_post(body: QualityCheckSetIn, request: Request):
+        return run(
+            lambda c: quality_checks_ops.set_quality_check(
+                c,
+                body.name,
+                body.group,
+                body.condition,
+                minutes=body.minutes,
+                unit=body.unit,
+                off=body.off,
+                by=_who(request),
+                commit=body.commit,
+                time_zone=body.time_zone,
+            ).to_dict()
+        )
+
+    @app.post("/api/quality/checks/look")
+    def quality_checks_look_post(body: QualityLookIn):
+        end = dt.datetime.now(dt.UTC)
+        days = max(1, min(body.days, quality_checks_ops.MAX_LOOK_DAYS))
+        return run(
+            lambda c: quality_checks_ops.look(
+                c,
+                body.building,
+                body.group,
+                body.condition,
+                end - dt.timedelta(days=days),
+                end,
+                minutes=body.minutes,
+                unit=body.unit,
+                time_zone=body.time_zone,
+            ).to_dict()
+        )
+
+    @app.get("/api/quality/checks/names")
+    def quality_checks_names_get(group: str, unit: str | None = None):
+        return run(lambda c: quality_checks_ops.names(c, group, unit=unit).to_dict())
 
     @app.get("/api/quality/rules")
     def quality_rules_get():

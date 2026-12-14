@@ -21,9 +21,18 @@ graph is exactly what is written:
     line     a straight line between the good samples either side
     spread   a running total: the readings either side are known, so the
              amount is exact and is spread evenly over the range
+    typical  what the point usually reads at that time of the week: the
+             middle of the last four weeks' values, moved to meet the good
+             sample either side (0.35.0)
+    similar  worked out from another point that moves with it: a straight
+             fit of the two over the week before, then the other point's
+             values through the range (0.35.0)
+    file     values a person gave, a time and a value a line, read between
+             its lines to the range's own times (0.35.0)
 
-Plenum suggests one by the kind of point and the length of the range. The
-person chooses. Number points only in this release.
+Plenum suggests one of the first four by the kind of point and the length
+of the range, and only those are used when Plenum cleans without asking.
+The person chooses. Number points only.
 
 **What is filled.** A missing finding has no rows: samples are added on
 the point's interval between the last sample before the gap and the first
@@ -43,9 +52,13 @@ number".
 
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import math
+import re
+import statistics
 import uuid
+import zoneinfo
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -57,13 +70,25 @@ from plenum.ops.results import Result
 from plenum.publish import design
 from plenum.publish.clickhouse import Store, StoreError
 
-METHODS = ("manual", "hold", "line", "spread")
+BASIC = ("manual", "hold", "line", "spread")  # what Plenum itself may suggest from
+METHODS = (*BASIC, "typical", "similar", "file")
 METHOD_WORDS = {
     "manual": "Manual value",
     "hold": "Hold last good value",
     "line": "Straight line",
     "spread": "Counter spread",
+    "typical": "Typical day",
+    "similar": "From a similar point",
+    "file": "From a file",
 }
+_WEEK = dt.timedelta(days=7)
+_WEEKS = 4  # a typical day is the middle of this many weeks back
+_ENOUGH = 2  # of them, how many must have a value at a time
+_LEARN = dt.timedelta(days=7)  # two points are compared over this long before the range
+_PAIRS = 20  # at least this many samples of both, to compare them
+MATCH = 0.7  # how closely two points must move together (correlation) for one to fill the other
+_OTHERS = 12  # points of the same equipment looked at for the best match
+_HISTORY = 200_000  # samples read to work a fill out, at most
 MAX_SAMPLES = 100_000  # one correction covers at most this many samples
 _PREVIEW = 400  # a preview draws at most about this many values a method
 _SHORT = dt.timedelta(hours=2)  # a straight line is suggested for a range up to this long
@@ -265,11 +290,287 @@ def _target(
 # --- the ways to fill ------------------------------------------------------------
 
 
-def _values(
-    method: str, f: _Finding, t: _Target, value: float | None
+@dataclass
+class More:
+    """What the newer ways need besides the finding."""
+
+    other: str | None = None  # similar: the other point's id
+    series: list[tuple[dt.datetime, float]] | None = None  # file: (time, UTC; value), in order
+    source: str | None = None  # file: its name
+    match: float | None = None  # similar: how closely the two moved together, once worked out
+
+
+def _step(f: _Finding, t: _Target) -> float:
+    """Seconds between the range's samples."""
+    if f.expect_s:
+        return float(f.expect_s)
+    gaps = sorted((b - a).total_seconds() for a, b in zip(t.times, t.times[1:], strict=False))
+    mid = gaps[len(gaps) // 2] if gaps else 0
+    return mid if mid > 0 else 900.0
+
+
+def _read(
+    store: Store, point: str, spans: list[tuple[dt.datetime, dt.datetime]]
+) -> tuple[list[dt.datetime], list[float]]:
+    """A point's good samples in some ranges, in order: times and values."""
+    where = " OR ".join(
+        f"(ts >= {_T6 % f'a{i}'} AND ts <= {_T6 % f't{i}'})" for i in range(len(spans))
+    )
+    args = {"p": point}
+    for i, (a, b) in enumerate(spans):
+        args[f"a{i}"], args[f"t{i}"] = _t6(a), _t6(b)
+    got = store.query(
+        f"SELECT ts, {_NUM} FROM {{db}}.point_data WHERE point_id = {{p:UUID}} "  # noqa: S608
+        f"AND ({where}) AND quality IS NULL AND val_num IS NOT NULL AND isFinite(val_num) "
+        f"ORDER BY ts LIMIT {_HISTORY}",
+        args,
+    )
+    return [quality._naive(r[0]) for r in got], [float(r[1]) for r in got]
+
+
+def _at(
+    ts: list[dt.datetime], vs: list[float], when: dt.datetime, reach: float, edge: float
+) -> float | None:
+    """A series' value at a time: read between the sample either side when
+    both are within `reach` seconds, the nearer one alone when it is within
+    `edge`, and nothing otherwise."""
+    i = bisect.bisect_left(ts, when)
+    if i < len(ts) and ts[i] == when:
+        return vs[i]
+    lo = (when - ts[i - 1]).total_seconds() if i > 0 else None
+    hi = (ts[i] - when).total_seconds() if i < len(ts) else None
+    if lo is not None and hi is not None and lo <= reach and hi <= reach:
+        return vs[i - 1] + (vs[i] - vs[i - 1]) * lo / (lo + hi)
+    if lo is not None and lo <= edge and (hi is None or lo <= hi):
+        return vs[i - 1]
+    if hi is not None and hi <= edge:
+        return vs[i]
+    return None
+
+
+def _meet(t: _Target, values: list[float], est: Any, near: float) -> list[float]:
+    """An estimate moved so that it meets the good sample either side of the
+    range, when that sample is within `near` seconds of it: the difference
+    there is taken off, sliding from one end's to the other's. `est` gives
+    the estimate at a time, or None."""
+    ends: list[float | None] = []
+    for side, edge in ((t.before, t.times[0]), (t.after, t.times[-1])):
+        d = None
+        if side is not None and abs((edge - side[0]).total_seconds()) <= near:
+            e = est(side[0])
+            d = None if e is None else side[1] - e
+        ends.append(d)
+    d0, d1 = ends
+    if d0 is None and d1 is None:
+        return values
+    d0 = d1 if d0 is None else d0
+    d1 = d0 if d1 is None else d1
+    span = (t.times[-1] - t.times[0]).total_seconds() or 1.0
+    return [
+        v + d0 + (d1 - d0) * ((at - t.times[0]).total_seconds() / span)
+        for at, v in zip(t.times, values, strict=True)
+    ]
+
+
+def _typical(store: Store, f: _Finding, t: _Target) -> tuple[list[float] | None, str | None]:
+    """What the point usually reads at each of the range's times: the same
+    time of the week in each of the last four weeks, and the middle of them."""
+    if f.counter:
+        return None, "this point is a running total: use counter spread"
+    step = _step(f, t)
+    near = max(4 * step, 3600.0)
+    first, last = t.times[0], t.times[-1]
+    pad = dt.timedelta(seconds=near + 2 * step)
+    weeks = []
+    for k in range(1, _WEEKS + 1):
+        ts, vs = _read(store, f.point, [(first - k * _WEEK - pad, last - k * _WEEK + pad)])
+        weeks.append(([at + k * _WEEK for at in ts], vs))
+
+    def est(when: dt.datetime, enough: int = _ENOUGH) -> float | None:
+        got = [v for ts, vs in weeks if (v := _at(ts, vs, when, 1.5 * step, step)) is not None]
+        return statistics.median(got) if len(got) >= enough else None
+
+    values = [est(at) for at in t.times]
+    short = sum(v is None for v in values)
+    if short:
+        return None, (
+            "this point has less than two weeks of good samples at "
+            + ("these" if short == len(values) else f"{short:,} of these {len(values):,}")
+            + " times"
+            + " of the week"
+        )
+    return _meet(t, values, lambda when: est(when, 1), near), None
+
+
+def _fit(
+    own: tuple[list[dt.datetime], list[float]],
+    other: tuple[list[dt.datetime], list[float]],
+    reach: float,
+) -> tuple[float, float, float, int]:
+    """How one point follows another: own = a + b * other, how closely they
+    moved together (-1 to 1) and over how many samples of both."""
+    xs, ys = [], []
+    for at, y in zip(*own, strict=True):
+        x = _at(other[0], other[1], at, reach, reach / 2)
+        if x is not None:
+            xs.append(x)
+            ys.append(y)
+    n = len(xs)
+    if n < 2:
+        return 0.0, 0.0, 0.0, n
+    mx, my = sum(xs) / n, sum(ys) / n
+    sxx = sum((x - mx) ** 2 for x in xs)
+    syy = sum((y - my) ** 2 for y in ys)
+    sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys, strict=True))
+    if sxx <= 0 or syy <= 0:
+        return my, 0.0, 0.0, n  # one of them did not move: nothing to learn from
+    b = sxy / sxx
+    return my - b * mx, b, sxy / math.sqrt(sxx * syy), n
+
+
+def _similar(
+    store: Store, f: _Finding, t: _Target, more: More
 ) -> tuple[list[float] | None, str | None]:
-    """A method's value for each sample, or why it cannot be used here."""
+    """The range worked out from another point that moves with this one."""
+    if not more.other:
+        return None, "choose the other point"
+    if more.other == f.point:
+        return None, "another point is needed, not this one"
+    if f.counter:
+        return None, "this point is a running total: use counter spread"
+    step = _step(f, t)
+    reach = max(4 * step, 900.0)
+    near = max(4 * step, 3600.0)
+    first, last = t.times[0], t.times[-1]
+    tick = dt.timedelta(microseconds=1)
+    own = _read(store, f.point, [(first - _LEARN, first - tick)])
+    other = _read(store, more.other, [(first - _LEARN, last + dt.timedelta(seconds=near))])
+    a, b, r, n = _fit(own, other, reach)
+    more.match = round(r, 3)
+    if n < _PAIRS:
+        return None, (
+            f"the two points have fewer than {_PAIRS} good samples at the same times in the "
+            "week before the range"
+        )
+    if abs(r) < MATCH:
+        return None, (
+            f"the two points do not move together closely enough (match {abs(r):.2f}; "
+            f"{MATCH} or more is needed)"
+        )
+
+    def est(when: dt.datetime) -> float | None:
+        x = _at(other[0], other[1], when, reach, reach / 2)
+        return None if x is None else a + b * x
+
+    values = [est(at) for at in t.times]
+    if any(v is None for v in values):
+        return None, "the other point has no good samples through the whole range"
+    return _meet(t, values, est, near), None
+
+
+def _from_file(f: _Finding, t: _Target, more: More) -> tuple[list[float] | None, str | None]:
+    """The range from values a person gave, read between them at its times."""
+    if not more.series:
+        return None, "give the file's values: a time and a value on each line"
+    ts = [at for at, _ in more.series]
+    vs = [v for _, v in more.series]
+    step = _step(f, t)
+    values = [_at(ts, vs, at, max(2 * step, 3600.0), step) for at in t.times]
+    short = [at for at, v in zip(t.times, values, strict=True) if v is None]
+    if short:
+        return None, (
+            f"the file has no value near {len(short):,} of the range's {len(values):,} times "
+            f"(the first is {short[0].isoformat()}Z): it has to cover "
+            f"{t.times[0].isoformat()}Z to {t.times[-1].isoformat()}Z"
+        )
+    return values, None
+
+
+def as_series(pairs: list[Any], time_zone: str | None = None) -> list[tuple[dt.datetime, float]]:
+    """A file's values as given, [time, value] each, checked and put in
+    order: what `fill` and `preview` take as `series`. A time is ISO 8601;
+    one with no zone is read in `time_zone` (an IANA name), and refused
+    when none is given. Raises ValueError in words."""
+    zone = None
+    if time_zone:
+        try:
+            zone = zoneinfo.ZoneInfo(time_zone)
+        except (zoneinfo.ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"{time_zone!r} is not a time zone Plenum knows") from exc
+    if len(pairs) > MAX_SAMPLES:
+        raise ValueError(f"a file is at most {MAX_SAMPLES:,} values")
+    out: dict[dt.datetime, float] = {}
+    for n, pair in enumerate(pairs, 1):
+        try:
+            when, v = pair[0], float(pair[1])
+            at = (
+                when
+                if isinstance(when, dt.datetime)
+                else dt.datetime.fromisoformat(str(when).strip().replace("Z", "+00:00"))
+            )
+        except (ValueError, TypeError, IndexError) as exc:
+            raise ValueError(f"value {n} is not a time and a number: {str(pair)[:60]}") from exc
+        if not math.isfinite(v):
+            raise ValueError(f"value {n} is not a number")
+        if at.tzinfo is None and isinstance(when, dt.datetime):
+            at = at.replace(tzinfo=dt.UTC)  # read before (`read_series`): it is UTC
+        if at.tzinfo is None:
+            if zone is None:
+                raise ValueError(
+                    f"the time of value {n} has no zone: give the time zone, or write times "
+                    "like 2026-03-01T14:00:00-08:00"
+                )
+            at = at.replace(tzinfo=zone)
+        out[at.astimezone(dt.UTC).replace(tzinfo=None)] = v
+    return sorted(out.items())
+
+
+def read_series(text: str, time_zone: str | None = None) -> list[tuple[dt.datetime, float]]:
+    """A file's text as `as_series` gives it: a time and a value on each
+    line, with a comma, a semicolon or a tab between; a first line that is
+    a heading is passed over."""
+    pairs = []
+    for n, line in enumerate((text or "").splitlines(), 1):
+        if not line.strip():
+            continue
+        parts = [x.strip().strip('"') for x in re.split(r"[,;\t]", line)]
+        if len(parts) < 2:
+            raise ValueError(f"line {n}: a time and a value are needed, with a comma between")
+        try:
+            float(parts[1])
+        except ValueError:
+            if not pairs:
+                continue  # a heading
+            raise ValueError(f"line {n}: {parts[1][:30]!r} is not a number") from None
+        pairs.append((parts[0], parts[1]))
+    if not pairs:
+        raise ValueError("the file has no values: a time and a value on each line")
+    return as_series(pairs, time_zone)
+
+
+def _values(
+    method: str,
+    f: _Finding,
+    t: _Target,
+    value: float | None,
+    store: Store | None = None,
+    more: More | None = None,
+) -> tuple[list[float] | None, str | None]:
+    """A method's value for each sample, or why it cannot be used here.
+    `store` and `more` are for the ways that read more than the range's two
+    ends (typical, similar, file)."""
     n = len(t.times)
+    if method not in BASIC:
+        try:
+            if method == "file":
+                return _from_file(f, t, more or More())
+            if store is None:
+                return None, "the store is needed for this way"
+            if method == "typical":
+                return _typical(store, f, t)
+            return _similar(store, f, t, more or More())
+        except StoreError as exc:
+            return None, str(exc)
     if method == "manual":
         if value is None:
             return None, "give the value"
@@ -324,10 +625,23 @@ class Method:
     usable: bool = False
     why_not: str | None = None
     suggested: bool = False
+    hint: bool = False  # not Plenum's suggestion, but the way to start with here
     first: float | None = None
     last: float | None = None
     # [time (UTC, ISO), value], thinned for a graph; the first and last are always there
     values: list[list[Any]] = field(default_factory=list)
+
+
+@dataclass
+class Other:
+    """A point that could fill this one (`similar`)."""
+
+    point_id: str
+    point: str
+    unit: str | None = None
+    match: float = 0.0  # 0 to 1: how closely the two moved together the week before
+    samples: int = 0  # of both, at the same times
+    usable: bool = False
 
 
 @dataclass
@@ -344,12 +658,44 @@ class PreviewResult(Result):
     after: list[Any] | None = None
     methods: list[Method] = field(default_factory=list)
     suggested: str | None = None
+    # no suggestion, and a newer way can be used: the one to look at first.
+    # Plenum never uses it on its own.
+    hint: str | None = None
+    other: str | None = None  # similar: the point it was worked out from
+    others: list[Other] = field(default_factory=list)  # similar: the points looked at
     note: str = ""
     problems: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
         return not self.problems
+
+
+def _others(cur: psycopg.Cursor, store: Store, f: _Finding, t: _Target) -> list[Other]:
+    """The other number points of the same equipment, meter or room, each
+    with how closely it moved with this one over the week before the range:
+    the closest first."""
+    points = quality._points(cur, f.building, only=None)
+    me = next((p for p in points if p.id == f.point), None)
+    if me is None or not me.owner_id:
+        return []
+    near = [
+        p
+        for p in points
+        if p.owner_id == me.owner_id and p.id != me.id and p.kind == "number" and not p.counter
+    ]
+    near.sort(key=lambda p: p.name.lower())
+    step = _step(f, t)
+    reach = max(4 * step, 900.0)
+    first = t.times[0]
+    span = [(first - _LEARN, first - dt.timedelta(microseconds=1))]
+    own = _read(store, f.point, span)
+    out = []
+    for p in near[:_OTHERS]:
+        _, _, r, n = _fit(own, _read(store, p.id, span), reach)
+        ok = n >= _PAIRS and abs(r) >= MATCH
+        out.append(Other(p.id, p.name, p.unit, round(abs(r), 3), n, ok))
+    return sorted(out, key=lambda o: (-o.usable, -o.match, o.point.lower()))
 
 
 def _thin(times: list[dt.datetime], values: list[float]) -> list[list[Any]]:
@@ -372,11 +718,28 @@ def preview(
     finding_id: str,
     value: float | None = None,
     store: Store | None = None,
+    other: str | None = None,
+    similar: bool = False,
+    series: list[Any] | None = None,
+    basic: bool = False,
+    time_zone: str | None = None,
 ) -> PreviewResult:
     """What each way to fill would put in a finding's range, to draw over
-    the graph before one is chosen. `value` is the manual method's. Nothing
-    is changed."""
+    the graph before one is chosen. `value` is the manual method's, `other`
+    the point a `similar` fill is worked out from, `series` a file's values
+    ([time, value] each; a time with no zone is read in `time_zone`).
+    `similar=True` looks at the other points of the same
+    equipment and, when `other` is not given, takes the closest. `basic`
+    works out the four first ways only (what Plenum cleans with by itself).
+    Nothing is changed."""
     result = PreviewResult()
+    try:
+        other = str(uuid.UUID(str(other))) if other else None
+        series = as_series(series, time_zone) if series else None
+    except ValueError as exc:
+        said = str(exc)
+        result.problems.append("the other point is given by its id" if "UUID" in said else said)
+        return result
     with conn.cursor() as cur:
         f = _finding(cur, finding_id)
         why = _refusal(f, filling=True)
@@ -390,35 +753,61 @@ def preview(
         result.problems.append(str(exc))
         return result
     try:
-        t = _target(store, f)
+        _preview(conn, store, f, value, More(other, series), similar, basic, result)
     except StoreError as exc:
         result.problems.append(str(exc))
-        return result
     finally:
         if opened is not None:
             opened.close()
+    return result
+
+
+def _preview(
+    conn: psycopg.Connection,
+    store: Store,
+    f: _Finding,
+    value: float | None,
+    more: More,
+    similar: bool,
+    basic: bool,
+    result: PreviewResult,
+) -> None:
+    t = _target(store, f)
     result.finding, result.kind, result.unit = f.id, f.kind, f.unit
     result.point = f"{f.owner} {f.name}".strip()
     result.samples, result.added = len(t.times), t.added
     if not t.times:
         result.problems.append("there are no measured samples in this range to fill")
-        return result
+        return
     if len(t.times) > MAX_SAMPLES:
         result.problems.append(
             f"the range has more than {MAX_SAMPLES:,} samples: too long for one correction"
         )
-        return result
+        return
     with conn.cursor() as cur:
         held = _active(cur, f, t.times[0], t.times[-1])
     conn.rollback()
     if held:
         result.problems.append(held)
-        return result
+        return
     result.first_ts, result.last_ts = t.times[0], t.times[-1]
     result.before = [t.before[0].isoformat(), t.before[1]] if t.before else None
     result.after = [t.after[0].isoformat(), t.after[1]] if t.after else None
-    for m in METHODS:
-        got, why = _values(m, f, t, value)
+    if similar and not basic:
+        with conn.cursor() as cur:
+            result.others = _others(cur, store, f, t)
+        conn.rollback()
+        if not more.other and result.others and result.others[0].usable:
+            more.other = result.others[0].point_id
+    result.other = more.other
+    for m in BASIC if basic else METHODS:
+        got, why = _values(m, f, t, value, store, more)
+        if m == "similar" and not more.other and similar:
+            why = (
+                "no other point of the same equipment moved closely enough with this one"
+                if result.others
+                else "this point's equipment has no other number point to work it out from"
+            )
         one = Method(m, METHOD_WORDS[m], usable=got is not None, why_not=why)
         if got:
             one.first, one.last, one.values = got[0], got[-1], _thin(t.times, got)
@@ -426,15 +815,17 @@ def preview(
     usable = {m.method for m in result.methods if m.usable}
     # manual is always possible once a value is given: it is never the suggestion
     result.suggested = _suggest(f, t, usable)
+    if result.suggested is None and "typical" in usable:
+        result.hint = "typical"  # a long gap in a sensor: its usual day is the place to start
     for m in result.methods:
         m.suggested = m.method == result.suggested
+        m.hint = m.method == result.hint
     result.note = (
         f"{len(t.times):,} sample{'' if len(t.times) == 1 else 's'} would be added to the gap"
         if t.added
         else f"{len(t.times):,} measured sample{'' if len(t.times) == 1 else 's'} would be "
         "replaced; what was measured is kept in point_data_measured"
     ) + ", marked estimated. It can be undone."
-    return result
 
 
 # --- writing a correction, and taking it back ------------------------------------
@@ -560,9 +951,11 @@ def _correct(
     commit: bool,
     result: FixResult,
     batch: str | None = None,
+    more: More | None = None,
 ) -> None:
     """Fill (`method`) or exclude (None) one finding. Problems go on `result`.
-    `batch` marks it as one of several made together."""
+    `batch` marks it as one of several made together; `more` is what the
+    newer ways need."""
     try:
         t = _target(store, f)
     except StoreError as exc:
@@ -580,10 +973,11 @@ def _correct(
     result.first_ts, result.last_ts = t.times[0], t.times[-1]
     values = None
     if method:
-        values, why = _values(method, f, t, value)
+        values, why = _values(method, f, t, value, store, more)
         if values is None:
             result.problems.append(f"{METHOD_WORDS[method]}: {why}")
             return
+    more = more or More()
     with conn.cursor() as cur:
         held = _active(cur, f, t.times[0], t.times[-1])
         if held or not commit:
@@ -594,8 +988,8 @@ def _correct(
         cid = str(uuid.uuid4())
         cur.execute(
             "insert into quality_correction (id, finding_id, building_id, point_id, outcome, "
-            "method, value, first_ts, last_ts, samples, added, made_by, batch) "
-            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            "method, value, first_ts, last_ts, samples, added, made_by, batch, other_point, "
+            "source) values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 cid,
                 f.id,
@@ -610,6 +1004,8 @@ def _correct(
                 t.added,
                 by,
                 batch,
+                more.other if method == "similar" else None,
+                ((more.source or "").strip()[:200] or None) if method == "file" else None,
             ),
         )
     conn.commit()  # the record is there before the store is touched
@@ -658,9 +1054,16 @@ def fill(
     by: str | None = None,
     commit: bool = False,
     store: Store | None = None,
+    other: str | None = None,
+    series: list[Any] | None = None,
+    source: str | None = None,
+    time_zone: str | None = None,
 ) -> FixResult:
-    """Fill a finding's range by `method` (manual, hold, line or spread;
-    `value` is manual's). The samples are written to `point_data` marked
+    """Fill a finding's range by `method`: manual (`value`), hold, line,
+    spread, typical (what the point usually reads at that time of the
+    week), similar (worked out from `other`, another point's id) or file
+    (`series`: [time, value] each, a time with no zone read in `time_zone`;
+    `source` is the file's name, for the record). The samples are written to `point_data` marked
     `estimated`, the measured rows they replace are kept in
     `point_data_measured`, and it can be undone. The dry run says how many
     samples and reads the store; it changes nothing. Dry run unless
@@ -678,12 +1081,20 @@ def fill(
         return result
     result.finding, result.point = f.id, f"{f.owner} {f.name}".strip()
     try:
+        other = str(uuid.UUID(str(other))) if other else None
+        series = as_series(series, time_zone) if series else None
+    except ValueError as exc:
+        said = str(exc)
+        result.problems.append("the other point is given by its id" if "UUID" in said else said)
+        return result
+    try:
         store, opened = _open(conn, store)
     except StoreError as exc:
         result.problems.append(str(exc))
         return result
     try:
-        _correct(conn, store, f, method, value, by, note, commit, result)
+        more = More(other, series, source)
+        _correct(conn, store, f, method, value, by, note, commit, result, more=more)
     finally:
         if opened is not None:
             opened.close()
@@ -1059,7 +1470,7 @@ def fill_suggested(
                     leave(f, "nothing to fill" if not t.times else "too long for one correction")
                     continue
                 usable = {}
-                for m in METHODS:
+                for m in BASIC:
                     if m != "manual":
                         got, _ = _values(m, f, t, None)
                         if got is not None:
@@ -1347,6 +1758,7 @@ class Correction:
     value: float | None = None
     error: str | None = None
     auto: dict[str, Any] | None = None  # Plenum made it itself: the rule that allowed it
+    source: str | None = None  # where its values came from: the other point, or the file
 
 
 @dataclass
@@ -1400,8 +1812,10 @@ def corrections(conn: psycopg.Connection, building: str, limit: int = 200) -> Hi
             "trim(coalesce(ps.row ->> 'owner_name', '') || ' ' || "
             "coalesce(ps.row ->> 'point_name', 'a removed point')), c.outcome, c.method, "
             "c.samples, c.added, c.first_ts, c.last_ts, c.state, c.made_by, c.made_at, "
-            "c.undone_by, c.undone_at, c.value, c.error, c.auto "
+            "c.undone_by, c.undone_at, c.value, c.error, c.auto, coalesce(c.source, "
+            "trim(coalesce(po.row ->> 'owner_name', '') || ' ' || (po.row ->> 'point_name'))) "
             "from quality_correction c left join point_stream ps on ps.point_id = c.point_id "
+            "left join point_stream po on po.point_id = c.other_point "
             "where c.building_id = %s and c.batch is null order by c.made_at desc limit %s",
             (bid, limit),
         )

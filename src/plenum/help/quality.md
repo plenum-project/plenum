@@ -54,10 +54,13 @@ The ways:
 - **Straight line**: from the good sample before the stretch to the good one after. For short gaps in slow-moving sensors.
 - **Hold last value**: the last good sample before the stretch, carried through it. For setpoints, statuses and anything that changes rarely.
 - **Spread the total**: for a running total only, and only offered on one. The readings either side are known, so the amount used is exact; it is spread evenly over the stretch. A counter that rolled over inside it is carried through the place it rolls over.
+- **Typical day**: what this point usually reads at that time on that day of the week. Plenum takes the same stretch from each of the last four weeks and uses the middle of them, so one odd week does not move it, then shifts the result to meet the good readings either side. For a gap of hours in something that follows a schedule, where a straight line would draw a flat ramp through a whole afternoon. It needs two weeks of good history at those times, and says so when it has less.
+- **From a similar point**: worked out from another point of the same equipment that normally moves with this one, such as a second temperature sensor. Plenum compares the two over the week before, shows each candidate with how closely it moves with this one, and starts with the closest; choose another under **Point**. A point that does not move with this one closely enough is refused.
+- **From a file**: readings you have from somewhere else, such as a utility's interval data or a logger that was on site. Choose a file with a time and a value on each line and a comma between, as a spreadsheet saves a CSV. Plenum reads between the file's lines to the times it needs, and says so if the file does not cover the whole stretch. A time that names no time zone is read as your computer's.
 - **Enter a value**: one value you know, such as a meter read off its face. Type it and press Enter to see it on the graph.
 - **Leave blank**: the data is wrong and should not be estimated. An honest gap is often better than a plausible number, above all for anything that feeds a bill. The samples stay in the store with no value, marked excluded, so a total or an analysis skips them. Missing data cannot be left blank, because it is already empty.
 
-A way that cannot be used here is greyed, and says why when you hold the pointer on it. For a long gap in a sensor Plenum suggests none: the choice is yours.
+A way that cannot be used here is greyed, and says why when you hold the pointer on it. For a long gap in a sensor Plenum suggests none of the first four, because a line or a held value through hours is an invented shape. When the point has the history for it, **Typical day** is chosen to begin with and says "Try this first": look at the graph and decide. Typical day, From a similar point and From a file are only ever used when you pick them. Plenum does not use them when it cleans on its own, or when a whole outage is estimated at once.
 
 For missing data the samples are added, at the point's interval. For anything else the bad samples are replaced at their own times. What was written is marked estimated wherever it is read, and a bar along the bottom of the graph marks it. Filling is for number points. Something that is still going on cannot be cleaned yet, because it has no end: it can be once good data returns.
 
@@ -107,6 +110,8 @@ A rule of your own changes one check for a group of points: every point of a kin
 - **Remove** takes a rule of yours away. Its points go back to the next rule that covers them.
 - To make a rule for one point, start from it: on the Clean tab, under the graph, **Change the rule for this point**.
 
+**Write a formula** is for what that sentence cannot say: two points at once, a time of day, an average. See Custom checks below.
+
 An operator sets rules; anyone can read them. You can also ask the agent, for example "flag supply air temperature that is stuck for 30 minutes", "boiler water can reach 250 °F" or "stop checking that meter for spikes". It says how many points the rule covers before it sets it.
 
 A rule is used from the next run of the checks, a few minutes later, on new samples. Something that is going on and that the rule no longer makes a problem ends there. What was found before stays as it was found.
@@ -147,17 +152,34 @@ An operator changes these; anyone can read them. You can also ask the agent: "wh
 
 The five checks look for what is wrong with any building's data. What is wrong with yours is for you to say. A custom check is a name, a group of points, and a condition that is true of a bad sample. It runs with the five, a few minutes after each read, and what it finds is listed on Clean like anything else: you clean it the same way.
 
-Ask the agent, in words: "flag any flow sensor that reads zero while its fan runs", or "zone temperature more than 4 degrees above its setpoint for an hour". It writes the condition, looks back over a range to show you what it would have found, says how many points it would check, and saves it when you say so. To look once without saving anything, say so: "look for that over last week".
+There are two ways to make one.
+
+**Write a formula**, on the Rules tab, opens a form:
+
+1. Give it a name, and choose the points it checks.
+2. Type the formula under "Flag a reading when", or build it by pressing the words under the box. **Insert a point** lists the other points found on the same equipment and puts the one you choose in square brackets.
+3. Plenum checks the formula as you type. A mistake is said in a sentence under the box. When it reads, Plenum writes it back the way it understood it and says how many points it would check.
+4. **Try it on the last 31 days** runs it over the building chosen at the top of the page and lists what it would have flagged. Click one to see it on a graph. Nothing is saved and nothing is flagged. A rule that would have fired thousands of times is wrong, and this is where you find out.
+5. **Save rule** keeps it. It runs from the next check, on new data, in every building.
+
+**Change** on a check of yours opens it in the same form. **Remove** takes it away; what it found stays listed.
+
+Or ask the agent, in words: "flag any flow sensor that reads zero while its fan runs", or "zone temperature more than 4 degrees above its setpoint for an hour". It writes the condition, looks back over a range to show you what it would have found, says how many points it would check, and saves it when you say so. To look once without saving anything, say so: "look for that over last week". The form has a box for this too: say it in words and press **Ask the assistant**.
 
 A condition is a formula. It can name:
 
 - `value`, this sample's value (on is 1, off is 0); `previous`, the sample before; `change`, the difference; `seconds`, the time since the sample before.
 - Another point of the same equipment, meter or room, in square brackets, by its name or its kind: `[Supply Fan Run Status]`. It is read as it was at that moment.
 - Numbers, `on` and `off`, `+ - * /`, brackets, `= != < <= > >=`, `and`, `or`, `not`, `abs( )`, `min( , )`, `max( , )`.
+- `hour`: the time of day, from 0 up to 24. Half past seven in the morning is 7.5.
+- `weekday`: the day of the week, written `monday` to `sunday`. `weekday <= friday` is a working day.
+- `average(60)`: this point's average over the 60 minutes up to the reading. Any number of minutes up to a day.
 
-So: `value = 0 and [Supply Fan Run Status] = on`, or `abs(change) > 5 and seconds < 120`. A formula can do arithmetic and comparisons and nothing else. A point whose equipment has no point of that name, or more than one, is not checked, and the agent says how many are.
+So: `value = 0 and [Supply Fan Run Status] = on`, or `abs(change) > 5 and seconds < 120`, or `value > 78 and hour >= 8 and hour < 18 and weekday <= friday`, or `average(60) > 85`. A formula can do arithmetic and comparisons and nothing else.
 
-The saved checks are listed on the **Rules** tab, with your rules, each with **Remove**. A check is added by asking the agent. It is used from the next run, on new samples. One that is changed or removed stops finding; what it found stays listed.
+A formula that names `hour` or `weekday` needs to know where the clock is read. The form shows "with hours in" and your computer's time zone as soon as you type either; change it if the buildings are somewhere else. One check has one time zone. A point whose equipment has no point of that name, or more than one, is not checked, and the agent says how many are.
+
+The saved checks are listed on the **Rules** tab, with your rules, each with **Change** and **Remove**. It is used from the next run, on new samples. One that is changed or removed stops finding; what it found stays listed.
 
 Keep to the line this page holds: a check is for a reading that is not a faithful record. Whether equipment behaves well is fault detection.
 

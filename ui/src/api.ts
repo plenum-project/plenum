@@ -1887,11 +1887,12 @@ export type QualitySeries = {
 // Fills (0.20.5): what each way to fill would put in a finding's range,
 // seen on the graph before one is chosen.
 export type QualityFillMethod = {
-  method: "manual" | "hold" | "line" | "spread";
+  method: "manual" | "hold" | "line" | "spread" | "typical" | "similar" | "file";
   words: string;
   usable: boolean;
   why_not: string | null;
   suggested: boolean;
+  hint: boolean; // not Plenum's suggestion, but the way to look at first here (0.35.0)
   first: number | null;
   last: number | null;
   values: [string, number][]; // thinned for the graph
@@ -1903,9 +1904,17 @@ export type QualityPreview = {
   added: boolean; // samples are added to a gap, not put over measured ones
   methods: QualityFillMethod[];
   suggested: string | null;
+  hint: string | null;
+  other: string | null; // From a similar point: the point it was worked out from
+  others: QualityOther[]; // the points of the same equipment looked at, the closest first
   note: string;
   problems: string[];
 };
+// 0.35.0: a point that could fill this one, with how closely the two moved
+// together over the week before (0 to 1).
+export type QualityOther = { point_id: string; point: string; unit: string | null; match: number; samples: number; usable: boolean };
+// What the ways added in 0.35.0 need: the other point, or a file's values.
+export type QualityMore = { value?: number; other?: string; similar?: boolean; series?: [string, number][]; source?: string };
 export type QualityFixed = { correction: string | null; samples: number; note: string; committed: boolean; problems: string[] };
 // 0.34.1: many findings filled at once, each by Plenum's suggestion (an
 // outage, a line of several points). The dry run is the count shown first.
@@ -1958,6 +1967,7 @@ export type QualityCorrection = {
   error: string | null;
   // Plenum made it itself: the rule that allowed it (0.33.0)
   auto: { kind: QualityKind; days: number; limit_minutes: number; method: string } | null;
+  source: string | null; // where its values came from: the other point, or the file (0.35.0)
 };
 // 0.33.0: which points are critical, and what Plenum cleans without asking
 export type QualityCritical = {
@@ -2095,7 +2105,26 @@ export type QualityCheck = {
   points: number; // points in the store its group has
   checked: number; // of them, how many it can check
   problem: string | null;
+  group: string; // as it is asked for
+  condition: string;
+  minutes: number;
+  unit: string | null;
+  time_zone: string | null; // where its hour and weekday are read
 };
+export type QualityCheckIn = { name: string; group: string; condition: string; minutes?: number; unit?: string | null; time_zone?: string | null; off?: boolean; commit?: boolean };
+export type QualityCheckSet = { check: QualityCheck | null; before: string | null; note: string; committed: boolean; problems: string[] };
+export type QualityLook = {
+  condition: string;
+  group_words: string;
+  points: number;
+  checked: number;
+  total: number;
+  found: { point_id: string; point: string; owner: string; unit: string | null; started_at: string; ended_at: string; samples: number; low: number | null; high: number | null }[];
+  truncated: boolean;
+  note: string;
+  problems: string[];
+};
+export type QualityCheckNames = { group_words: string; points: number; names: { name: string; kind: "class" | "point"; points: number }[]; problems: string[] };
 export type QualityRules = {
   rules: QualityRule[];
   defaults: { group: string; group_words: string; unit: string | null; check: QualityKind; words: string }[];
@@ -2125,9 +2154,23 @@ export const qualityApi = {
   setAuto: (body: QualityAutoIn) => call<QualityAuto>("/api/quality/auto", { method: "POST", body: JSON.stringify(body) }),
   removeCheck: (name: string) =>
     call<{ committed: boolean; problems: string[] }>("/api/quality/checks/remove", { method: "POST", body: JSON.stringify({ name, commit: true }) }),
-  preview: (finding: string, value?: number) => call<QualityPreview>(`/api/quality/preview${q({ finding, value })}`),
-  fill: (finding: string, method: string, value?: number, note?: string) =>
-    call<QualityFixed>("/api/quality/fill", { method: "POST", body: JSON.stringify({ finding, method, value, note, commit: true }) }),
+  // a file's values are too long for an address: with them it is asked by POST
+  preview: (finding: string, o: QualityMore = {}) =>
+    o.series
+      ? call<QualityPreview>("/api/quality/preview", { method: "POST", body: JSON.stringify({ finding, value: o.value, other: o.other, similar: !!o.similar, series: o.series }) })
+      : call<QualityPreview>(`/api/quality/preview${q({ finding, value: o.value, other: o.other, similar: o.similar ? true : undefined })}`),
+  fill: (finding: string, method: string, o: QualityMore = {}, note?: string) =>
+    call<QualityFixed>("/api/quality/fill", {
+      method: "POST",
+      body: JSON.stringify({ finding, method, value: o.value, other: method === "similar" ? o.other : undefined, series: method === "file" ? o.series : undefined, source: method === "file" ? o.source : undefined, note, commit: true }),
+    }),
+  // 0.35.0: a custom check written on the Rules tab. `commit` false checks it
+  // as it is typed and says how many points it would check; a look tries it
+  // over the building's last days and saves nothing.
+  setCheck: (body: QualityCheckIn) => call<QualityCheckSet>("/api/quality/checks", { method: "POST", body: JSON.stringify(body) }),
+  lookCheck: (body: { building: string; group: string; condition: string; minutes?: number; unit?: string | null; time_zone?: string | null; days?: number }) =>
+    call<QualityLook>("/api/quality/checks/look", { method: "POST", body: JSON.stringify(body) }),
+  checkNames: (group: string, unit?: string | null) => call<QualityCheckNames>(`/api/quality/checks/names${q({ group, unit: unit ?? undefined })}`),
   undo: (correction: string) =>
     call<{ samples: number; note: string; committed: boolean; problems: string[] }>("/api/quality/undo", {
       method: "POST",

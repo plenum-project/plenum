@@ -23,6 +23,12 @@ and setting a check says how many are.
 `minutes`: the condition must hold that long, sample after sample, to be a
 finding. Nothing: any one sample is.
 
+`hour` and `weekday` in a condition (0.35.0) are read in the check's
+`time_zone`, which is asked for when a condition names either: Plenum
+keeps no time zone for a building. `average(n)` is over the samples of
+the n minutes up to each one; a run reads that much further back so the
+first samples it checks have their whole average.
+
 A check is used from the next run, on new samples, as a sensitivity rule
 is. One turned off or removed stops finding; what it found stays, and a
 finding still going on ends there.
@@ -31,7 +37,9 @@ finding still going on ends there.
 from __future__ import annotations
 
 import datetime as dt
+import re
 import uuid
+import zoneinfo
 from dataclasses import dataclass, field
 
 import psycopg
@@ -57,10 +65,10 @@ _T = quality._T
 _ROWS = (
     "SELECT d.point_id AS point_id, d.ts AS ts, <value> AS v, "  # noqa: S608 - constants
     "if(row_number() OVER w = 1, NULL, lagInFrame(v, 1, v) OVER w) AS pv, "
-    "dateDiff('second', lagInFrame(d.ts, 1, d.ts) OVER w, d.ts) AS dts<keys> "
+    "dateDiff('second', lagInFrame(d.ts, 1, d.ts) OVER w, d.ts) AS dts<more><keys> "
     "FROM {db}.point_data AS d INNER JOIN p ON p.point_id = d.point_id "
     "WHERE d.point_id IN (SELECT point_id FROM p) "
-    f"AND d.ts > {_T % 'a'} AND d.ts <= {_T % 't'} "
+    f"AND d.ts > {_T % 'w'} AND d.ts <= {_T % 't'} "
     "AND d.quality IS NULL AND <value> IS NOT NULL "
     "WINDOW w AS (PARTITION BY d.point_id ORDER BY d.ts "
     "ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)"
@@ -77,9 +85,15 @@ _RUNS = (
     "SELECT toString(point_id), min(ts), max(ts), count(), min(v), max(v) FROM ("  # noqa: S608
     "SELECT point_id, ts, v, bad, sum(NOT bad) OVER (PARTITION BY point_id "
     "ORDER BY ts ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS g FROM ("
-    "SELECT point_id, ts, v, ifNull(<cond>, 0) AS bad FROM (<q>))) "
+    f"SELECT point_id, ts, v, (ifNull(<cond>, 0) AND ts > {_T % 'a'}) AS bad FROM (<q>))) "
     "WHERE bad GROUP BY point_id, g"
 )
+# the average of the value over the seconds up to each sample
+_AVERAGE = (
+    ", avg(v) OVER (PARTITION BY d.point_id ORDER BY toUnixTimestamp(d.ts) "
+    "RANGE BETWEEN <s> PRECEDING AND CURRENT ROW) AS av<i>"
+)
+_ZONE = re.compile(r"[A-Za-z0-9_+\-]+(/[A-Za-z0-9_+\-]+)*")
 
 
 @dataclass
@@ -96,6 +110,7 @@ class Check:
     off: bool = False
     set_by: str | None = None
     set_at: dt.datetime | None = None
+    time_zone: str | None = None  # where its hour and weekday are read
     group: str = ""  # as it is asked for
     group_words: str = ""
     words: str = ""  # the condition, and how long, as a sentence
@@ -116,12 +131,33 @@ def _span(minutes: float) -> str:
 
 
 def check_words(c: Check) -> str:
-    return c.condition + (f", for {_span(c.minutes)} or more" if c.minutes else "")
+    return (
+        c.condition
+        + (f", for {_span(c.minutes)} or more" if c.minutes else "")
+        + (f" (hours and days in {c.time_zone})" if c.time_zone else "")
+    )
+
+
+def zone(name: str | None) -> str | None:
+    """A time zone as it is kept: an IANA name Plenum knows. Raises
+    ValueError in words."""
+    name = (name or "").strip()
+    if not name:
+        return None
+    try:
+        if not _ZONE.fullmatch(name):
+            raise ValueError(name)
+        zoneinfo.ZoneInfo(name)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError) as exc:
+        raise ValueError(
+            f"{name!r} is not a time zone Plenum knows: give one such as America/Chicago"
+        ) from exc
+    return name
 
 
 _COLUMNS = (
     "id::text, name, target, class_curie, value_kind, point_id::text, unit, condition, "
-    "for_s, off, set_by, set_at"
+    "for_s, off, set_by, set_at, time_zone"
 )
 
 
@@ -151,6 +187,7 @@ def _group_words(cur: psycopg.Cursor, c: Check) -> tuple[str, str]:
 
 def _check(cur: psycopg.Cursor, row: tuple) -> Check:
     c = Check(*row[:8], minutes=row[8] / 60, off=row[9], set_by=row[10], set_at=row[11])
+    c.time_zone = row[12]
     c.group, c.group_words = _group_words(cur, c)
     c.words = check_words(c)
     try:
@@ -229,13 +266,24 @@ def members(
     return out, len(group)
 
 
-def _sql(f: formula.Formula) -> str:
+def _sql(f: formula.Formula, time_zone: str | None = None) -> str:
     n = len(f.refs)
     keys = "".join(f", p.k{i} AS k{i}" for i in range(n))
-    q = _ROWS.replace("<value>", _VALUE).replace("<keys>", keys)
+    spans = formula.averages(f.tree)
+    more = "".join(
+        _AVERAGE.replace("<s>", str(int(m * 60))).replace("<i>", str(i))
+        for i, m in enumerate(spans)
+    )
+    q = _ROWS.replace("<more>", more).replace("<value>", _VALUE).replace("<keys>", keys)
     for i in range(n):
         q = _WITH.replace("<q>", q).replace("<i>", str(i)).replace("<value>", _VALUE)
     columns = {"value": "v", "previous": "pv", "change": "(v - pv)", "seconds": "dts"}
+    for i, m in enumerate(spans):
+        columns[f"average({formula._g(m)})"] = f"av{i}"
+    # the name was checked when the check was saved (`zone`), and is checked again here
+    local = f"toTimeZone(ts, '{zone(time_zone) or 'UTC'}')"
+    columns["hour"] = f"(toHour({local}) + toMinute({local}) / 60)"
+    columns["weekday"] = f"toDayOfWeek({local})"
     cond = formula.store_sql(f.tree, columns, [f"r{i}" for i in range(n)])
     return _RUNS.replace("<cond>", cond).replace("<q>", q)
 
@@ -259,13 +307,16 @@ def found(
         (("point_id", "UUID"), *((f"k{i}", "UUID") for i in range(n))),
         [(m.point, *m.partners) for m in who],
     )
+    # an average needs the samples before the first one checked
+    warm = dt.timedelta(minutes=max(formula.averages(f.tree), default=0))
     span = {
         "a": quality._text(scan_from),
+        "w": quality._text(scan_from - warm),
         "t": quality._text(to),
-        "b": quality._text(scan_from - _BEHIND),
+        "b": quality._text(scan_from - warm - _BEHIND),
     }
     out = []
-    for pid, s, e, count, low, high in store.query(_sql(f), span, given):
+    for pid, s, e, count, low, high in store.query(_sql(f, c.time_zone), span, given):
         s, e = quality._naive(s), quality._naive(e)
         if (e - s).total_seconds() >= c.for_s:
             out.append((pid, s, e, int(count), quality._num(low), quality._num(high)))
@@ -353,6 +404,84 @@ def quality_checks(conn: psycopg.Connection) -> ChecksResult:
 
 
 @dataclass
+class Name:
+    """What a condition can put in [square brackets] for a group of points."""
+
+    name: str  # as it is typed between the brackets
+    kind: str  # class: a Brick class | point: a point's own name
+    points: int = 0  # of the group's points, how many have exactly one on their equipment
+
+
+@dataclass
+class NamesResult(Result):
+    group_words: str = ""
+    points: int = 0  # points in the store the group has
+    names: list[Name] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+
+MAX_NAMES = 60
+
+
+def names(conn: psycopg.Connection, group: str, unit: str | None = None) -> NamesResult:
+    """The other points a condition for this group can name: the Brick
+    classes and the point names found on the same equipment, meter or room
+    as the group's points, each with how many of the group's points have
+    exactly one (a point with none, or several, is not checked). The most
+    widely had first. What the page's Insert a point offers."""
+    result = NamesResult()
+    with conn.cursor() as cur:
+        c, _ = _draft(cur, "names", group, "value = value", None, unit, result.problems)
+        if c is None:
+            conn.rollback()
+            return result
+        _, result.group_words = _group_words(cur, c)
+        cur.execute("select distinct building_id::text from point_stream where removed_at is null")
+        points = [p for (b,) in cur.fetchall() for p in quality._points(cur, b)]
+        above = quality._above(cur, {p.cls for p in points})
+        by_owner: dict[str, list[quality._Point]] = {}
+        for p in points:
+            if p.owner_id and p.kind in ("number", "bool"):
+                by_owner.setdefault(p.owner_id, []).append(p)
+        had: dict[tuple[str, str], int] = {}
+        for p in points:
+            if p.kind not in ("number", "bool") or not _in_group(c, p, above.get(p.cls, {})):
+                continue
+            result.points += 1
+            seen: dict[tuple[str, str], int] = {}
+            for q in by_owner.get(p.owner_id or "", []):
+                if q.id == p.id:
+                    continue
+                for key in (("point", q.name), ("class", q.cls)):
+                    if key[1]:
+                        seen[key] = seen.get(key, 0) + 1
+            for key, n in seen.items():
+                if n == 1:
+                    had[key] = had.get(key, 0) + 1
+        curies = [k[1] for k in had if k[0] == "class"]
+        cur.execute(
+            "select curie, replace(local_name, '_', ' ') from brick_class where curie = any(%s)",
+            (curies,),
+        )
+        said = dict(cur.fetchall())
+    conn.rollback()
+    out: dict[str, Name] = {}
+    for (kind, name), n in had.items():
+        words = said.get(name) if kind == "class" else name
+        if not words or "[" in words or "]" in words:
+            continue
+        was = out.get(words.lower())
+        if was is None or n > was.points:
+            out[words.lower()] = Name(words, kind, n)
+    result.names = sorted(out.values(), key=lambda x: (-x.points, x.name.lower()))[:MAX_NAMES]
+    return result
+
+
+@dataclass
 class CheckResult(Result):
     action: str = "set_data_quality_check"
     check: Check | None = None
@@ -380,6 +509,7 @@ def _draft(
     minutes: float | None,
     unit: str | None,
     problems: list[str],
+    time_zone: str | None = None,
 ) -> tuple[Check | None, formula.Formula | None]:
     """A check as asked for, not saved; what is wrong with it goes on `problems`."""
     f = None
@@ -387,6 +517,18 @@ def _draft(
         f = formula.parse(condition)
     except formula.FormulaError as exc:
         problems.append(f"the condition: {exc}")
+    tz = None
+    if f is not None and any(formula.uses(f.tree, name) for name in formula.CLOCK):
+        try:
+            tz = zone(time_zone)
+        except ValueError as exc:
+            problems.append(str(exc))
+        else:
+            if tz is None:
+                problems.append(
+                    "the condition names hour or weekday: say the time zone they are read in, "
+                    "such as America/Chicago"
+                )
     minutes = float(minutes or 0)
     if not 0 <= minutes <= MAX_MINUTES:
         problems.append(f"minutes is from 0 to {MAX_MINUTES:,} (a week)")
@@ -402,6 +544,7 @@ def _draft(
     if problems:
         return None, f
     c = Check("", name, target, curie, kind, pid, (unit or "").strip() or None, f.text, minutes)
+    c.time_zone = tz
     return c, f
 
 
@@ -415,20 +558,22 @@ def set_quality_check(
     off: bool = False,
     by: str | None = None,
     commit: bool = False,
+    time_zone: str | None = None,
 ) -> CheckResult:
     """Save a custom check, or change the one of that name. `group` is a
     kind of value (`number`, `bool`), a Brick point class (its points and
     those of every class under it) or `point:<id>`; `unit` narrows a class
     or kind to points in that unit. `condition` is a formula that is true
     of a bad sample (`plenum.formula`); `minutes` is how long it must hold.
-    `off=True` keeps the check and stops it finding. The dry run says how
+    `time_zone` (an IANA name) is needed when the condition names `hour`
+    or `weekday`. `off=True` keeps the check and stops it finding. The dry run says how
     many points it would check. Dry run unless `commit`."""
     result = CheckResult()
     name = " ".join((name or "").split())
     if not 1 <= len(name) <= 80:
         result.problems.append("give the check a name, of at most 80 characters")
     with conn.cursor() as cur:
-        c, f = _draft(cur, name, group, condition, minutes, unit, result.problems)
+        c, f = _draft(cur, name, group, condition, minutes, unit, result.problems, time_zone)
         if c is None:
             conn.rollback()
             return result
@@ -440,7 +585,7 @@ def set_quality_check(
             cur.execute(
                 "update quality_check set name = %s, target = %s, class_curie = %s, "
                 "value_kind = %s, point_id = %s, unit = %s, condition = %s, for_s = %s, "
-                "off = %s, set_by = %s, set_at = now() where id = %s",
+                "off = %s, set_by = %s, set_at = now(), time_zone = %s where id = %s",
                 (
                     name,
                     c.target,
@@ -452,6 +597,7 @@ def set_quality_check(
                     c.for_s,
                     off,
                     by,
+                    c.time_zone,
                     was.id,
                 ),
             )
@@ -460,8 +606,8 @@ def set_quality_check(
             cid = str(uuid.uuid4())
             cur.execute(
                 "insert into quality_check (id, name, target, class_curie, value_kind, "
-                "point_id, unit, condition, for_s, off, set_by) "
-                "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                "point_id, unit, condition, for_s, off, set_by, time_zone) "
+                "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (
                     cid,
                     name,
@@ -474,6 +620,7 @@ def set_quality_check(
                     c.for_s,
                     off,
                     by,
+                    c.time_zone,
                 ),
             )
         cur.execute(f"select {_COLUMNS} from quality_check where id = %s", (cid,))  # noqa: S608
@@ -578,6 +725,7 @@ def look(
     minutes: float | None = None,
     unit: str | None = None,
     store: Store | None = None,
+    time_zone: str | None = None,
 ) -> LookResult:
     """Where a condition held in a building's samples over a range, without
     saving anything: the one-time look, and the way to try a check before
@@ -602,7 +750,7 @@ def look(
         except (ValueError, Ambiguous) as exc:
             result.problems.append(str(exc))
             bid = None
-        c, f = _draft(cur, "a look", group, condition, minutes, unit, result.problems)
+        c, f = _draft(cur, "a look", group, condition, minutes, unit, result.problems, time_zone)
         if bid is None or c is None or result.problems:
             conn.rollback()
             return result
