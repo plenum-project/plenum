@@ -83,3 +83,8 @@ create trigger activity_added after insert on plenum.quality_auto
 create trigger activity_removed after delete on plenum.quality_auto
     referencing old table as changed for each statement
     execute function plenum.activity_removed();
+
+-- owner's settings, changed rarely: watched like the other rule tables.
+-- quality_trust is written by the data quality job and is not.
+select watch_model('quality_critical');
+select watch_model('quality_auto');

@@ -53,6 +53,7 @@ NOT_WATCHED = {
     "quality_point": "written by the data quality job, every five minutes",
     "quality_point_day": "written by the data quality job, every five minutes",
     "quality_finding": "written by the data quality job, every five minutes",
+    "quality_trust": "written by the data quality job, every five minutes",
     "point_stream": "written by the send to the store, every five minutes",
     "point_stream_batch": "written by the send to the store, every five minutes",
     "auth_event": "the sign-in trail",
