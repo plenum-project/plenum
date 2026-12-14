@@ -16,6 +16,10 @@ plenum demo            # says what it would build
 plenum demo --commit   # builds it
 ```
 
+With Docker there is nothing to install or type: `docker compose up`
+starts Plenum and its database and builds this building at the first start
+([`docker.md`](docker.md)).
+
 ## What it builds
 
 | Page | What is there |

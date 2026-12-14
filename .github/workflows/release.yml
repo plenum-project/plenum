@@ -5,16 +5,27 @@ name: Release
 # installs with pip and no Node on the box, and the two a VOLTTRON node
 # installs (node/credentials, node/distech). All three carry the tag's
 # version; the build stops if one does not.
+#
+# It also builds the image that `docker compose up` downloads (compose.yaml,
+# docs/docker.md) and publishes it to GitHub's container registry as
+# ghcr.io/plenum-project/plenum, under the version and, for a full release,
+# as `latest`.
+
+#
+# "Run workflow" on the Actions page builds and publishes the image alone,
+# at the version main is at: for a change to the image that needs no release.
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   wheel:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -44,3 +55,38 @@ jobs:
           files: dist/*.whl
           prerelease: ${{ contains(github.ref_name, 'a') || contains(github.ref_name, 'b') || contains(github.ref_name, 'rc') }}
           generate_release_notes: true
+
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      # a pre-release (a, b, rc in the tag) is published under its version
+      # only; `latest` stays on the last full release
+      - name: The version, and on a tag the package is at it
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then test "$v" = "${GITHUB_REF_NAME#v}"; fi
+          test -n "$v"
+          tags="ghcr.io/plenum-project/plenum:$v"
+          case "$v" in
+            *a*|*b*|*rc*) ;;
+            *) tags="$tags,ghcr.io/plenum-project/plenum:latest" ;;
+          esac
+          echo "TAGS=$tags" >> "$GITHUB_ENV"
+      # the image is built for Intel and for ARM (a Mac with Apple silicon)
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.TAGS }}

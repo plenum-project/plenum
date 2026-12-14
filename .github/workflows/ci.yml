@@ -103,3 +103,19 @@ jobs:
         working-directory: node/credentials
       - run: pytest -q
         working-directory: node/distech
+
+  # The one-command first look (compose.yaml, docs/docker.md): build the
+  # image as a person with a clone would, start it, and check that the
+  # sign-in it prints works and the sample building is there. On Intel and
+  # on ARM, since the released image is published for both.
+  image:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose up -d --build --wait
+      - run: sh docker/smoke-test.sh
+      - if: failure()
+        run: docker compose logs

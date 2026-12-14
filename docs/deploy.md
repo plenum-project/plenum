@@ -4,6 +4,10 @@ Read this first. It says what the pieces are, which of them you need, how
 they connect, and the order to stand them up. The commands are in
 [`runbook.md`](runbook.md); each step below names its section.
 
+Only looking? [`docker.md`](docker.md) starts Plenum, Postgres and a sample
+building on your own computer with `docker compose up`. That is a first
+look and not this install: it has no https, no nodes and no backups.
+
 ## The pieces
 
 | Piece | What it does | Where it runs | Needed for |

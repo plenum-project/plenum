@@ -26,6 +26,8 @@ An AI assistant reading the repository starts at
    and how the database keeps it.
    [`demo.md`](demo.md) is `plenum demo`: a made-up building for a first
    look at a new install.
+   [`docker.md`](docker.md) is the one-command first look: Plenum, its
+   database and that building in containers, with `docker compose up`.
    [`backup.md`](backup.md) is `plenum backup` and `plenum restore`: what
    is in the file, what is not, and how it is put back.
 

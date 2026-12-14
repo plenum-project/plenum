@@ -7,6 +7,30 @@ there and in [`docs/decisions.md`](docs/decisions.md).
 
 ## 0.35.0
 
+### Added after the release: a first look with `docker compose up`
+
+One command starts Plenum, its database and the sample building on your
+own computer, for someone who wants to see Plenum before installing
+anything ([`docs/docker.md`](docs/docker.md)). It needs Docker and nothing
+else.
+
+- **A sign-in made up on your computer.** The first start makes one
+  admin and prints its password once. No password ships with Plenum.
+- **The assistant works in it.** Give the agent in the web app your own
+  model key on Settings, or in a `.env` file before starting. Your own
+  AI assistant connects over MCP, at `http://localhost:8420/mcp` with a
+  token or by starting `docker exec -i plenum plenum serve`.
+- **The analytics store when you ask for it.**
+  `docker compose --profile analytics up` adds a ClickHouse and points
+  Plenum at it, so Publish works on the sample building.
+- **A published image.** `ghcr.io/plenum-project/plenum`, for Intel and
+  ARM, built with each release from now on. A clone builds its own if
+  the image cannot be downloaded.
+
+It is a first look and not an install: plain http, this computer only.
+Plenum itself is unchanged: the wheels are the ones released as 0.35.0,
+and an install has nothing to upgrade.
+
 ### More ways to clean, and rules you write yourself
 
 Until now Plenum could fill a gap four ways: a straight line, the last
