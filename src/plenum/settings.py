@@ -28,6 +28,9 @@ AGENT_FIELDS: tuple[tuple[str, bool], ...] = (
     ("PLENUM_LLM_PROVIDER", False),
     ("PLENUM_LLM_MODEL", False),
     ("PLENUM_LLM_BASE_URL", False),
+    # the key for a provider reached over the chat-completions API (0.38.0)
+    ("PLENUM_LLM_API_KEY", True),
+    ("PLENUM_LLM_MAX_TOOLS", False),
     ("ANTHROPIC_API_KEY", True),
     ("AWS_ACCESS_KEY_ID", True),
     ("AWS_SECRET_ACCESS_KEY", True),

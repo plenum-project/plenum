@@ -20,6 +20,7 @@ import {
   type ConfigExportResult,
   type NodeToken,
   type SettingField,
+  type ModelProvider,
   type SamplingRules,
 } from "../api";
 import { Empty } from "../States";
@@ -28,15 +29,19 @@ import { Empty } from "../States";
 // owns on the host and never sent back; a field the server set in the
 // environment is shown as such and cannot be changed here.
 
-const LABELS: Record<string, { label: string; help: string; providers?: string[] }> = {
-  PLENUM_LLM_PROVIDER: { label: "Provider", help: "anthropic — api.anthropic.com or any host that speaks the Messages API. bedrock — AWS Bedrock, or an enterprise gateway that looks like it." },
-  PLENUM_LLM_MODEL: { label: "Model", help: "e.g. claude-sonnet-4-5 (anthropic) or us.anthropic.claude-sonnet-4-5 (bedrock)." },
-  PLENUM_LLM_BASE_URL: { label: "Base URL", help: "Optional. Your gateway's endpoint; leave blank for the provider's own." },
-  ANTHROPIC_API_KEY: { label: "API key", help: "", providers: ["anthropic"] },
-  AWS_ACCESS_KEY_ID: { label: "AWS access key ID", help: "", providers: ["bedrock"] },
-  AWS_SECRET_ACCESS_KEY: { label: "AWS secret access key", help: "", providers: ["bedrock"] },
-  AWS_SESSION_TOKEN: { label: "AWS session token", help: "Only for temporary credentials.", providers: ["bedrock"] },
-  AWS_REGION: { label: "AWS region", help: "Default us-west-2.", providers: ["bedrock"] },
+// `kind` says which providers a field belongs to: "chat" is every provider
+// reached over the chat-completions API (the server's list says which).
+const LABELS: Record<string, { label: string; help: string; kind?: string }> = {
+  PLENUM_LLM_PROVIDER: { label: "Provider", help: "Who runs the model. Other or local is any server that answers the chat-completions API, a model on your own machine included." },
+  PLENUM_LLM_MODEL: { label: "Model", help: "The model's name, written as the provider lists it." },
+  PLENUM_LLM_BASE_URL: { label: "Base URL", help: "Optional. A gateway's address; leave blank for the provider's own." },
+  PLENUM_LLM_API_KEY: { label: "API key", help: "", kind: "chat" },
+  PLENUM_LLM_MAX_TOOLS: { label: "Tools sent at once", help: "Optional. Plenum has more tools than some models accept in one request. Past this number the agent finds the rest as it needs them. Blank is 128; a small model on your own machine does better with 20 to 40.", kind: "chat" },
+  ANTHROPIC_API_KEY: { label: "API key", help: "", kind: "anthropic" },
+  AWS_ACCESS_KEY_ID: { label: "AWS access key ID", help: "", kind: "bedrock" },
+  AWS_SECRET_ACCESS_KEY: { label: "AWS secret access key", help: "", kind: "bedrock" },
+  AWS_SESSION_TOKEN: { label: "AWS session token", help: "Only for temporary credentials.", kind: "bedrock" },
+  AWS_REGION: { label: "AWS region", help: "Default us-west-2.", kind: "bedrock" },
 };
 
 // A client connected over MCP (plenum serve, or /mcp with an access token)
@@ -902,6 +907,7 @@ export default function Settings() {
 function AdminSettings() {
   const [fields, setFields] = useState<SettingField[]>([]);
   const [cfg, setCfg] = useState<AgentConfig | null>(null);
+  const [providers, setProviders] = useState<ModelProvider[]>([]);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -913,6 +919,7 @@ function AdminSettings() {
       .then((r) => {
         setFields(r.fields);
         setCfg(r.config);
+        setProviders(r.providers ?? []);
       })
       .catch((e) => setMsg({ ok: false, text: e.message }));
   useEffect(() => {
@@ -920,7 +927,20 @@ function AdminSettings() {
   }, []);
 
   const current = (k: string) => edits[k] ?? fields.find((f) => f.key === k)?.value ?? "";
-  const provider = current("PLENUM_LLM_PROVIDER") || "anthropic";
+  // Nothing is picked for a Plenum that has no model yet. One set up before
+  // the provider was asked for (a key and a model, no provider) is the
+  // provider that was then the only one.
+  const untouched = !fields.some((f) => f.source && f.key !== "PLENUM_LLM_MAX_TOOLS");
+  const provider = current("PLENUM_LLM_PROVIDER") || (untouched ? "" : "anthropic");
+  const choice = providers.find((p) => p.value === provider);
+  const kind = choice?.chat ? "chat" : provider;
+  const pickProvider = (value: string) => {
+    // an address saved for one provider must not be sent another's key
+    const next: Record<string, string> = { ...edits, PLENUM_LLM_PROVIDER: value };
+    if (fields.find((f) => f.key === "PLENUM_LLM_BASE_URL")?.source === "app") next.PLENUM_LLM_BASE_URL = "";
+    else delete next.PLENUM_LLM_BASE_URL;
+    setEdits(next);
+  };
 
   async function save() {
     setBusy("saving");
@@ -929,6 +949,7 @@ function AdminSettings() {
       const r = await settingsApi.save(edits);
       setFields(r.fields);
       setCfg(r.config);
+      setProviders(r.providers ?? []);
       setEdits({});
       setMsg({ ok: r.config.configured, text: r.config.configured ? "Saved." : `Saved; still missing: ${r.config.reason}` });
     } catch (e) {
@@ -953,8 +974,10 @@ function AdminSettings() {
   const stillNeeded = (reason: string) =>
     reason === "set PLENUM_LLM_MODEL"
       ? "Choose a model under Model connection, below."
-      : reason === "set ANTHROPIC_API_KEY"
+      : reason === "set ANTHROPIC_API_KEY" || reason === "set PLENUM_LLM_API_KEY"
         ? "Add the API key under Model connection, below."
+        : reason === "set PLENUM_LLM_BASE_URL"
+          ? "Add the server's address (Base URL) under Model connection, below."
         : reason.startsWith("set AWS_")
           ? "Add the AWS access key and secret under Model connection, below."
           : reason;
@@ -982,10 +1005,21 @@ function AdminSettings() {
         <h2>Model connection</h2>
         <div className="settings">
           {fields
-            .filter((f) => !LABELS[f.key]?.providers || LABELS[f.key].providers!.includes(provider))
+            .filter((f) => f.key === "PLENUM_LLM_PROVIDER" || provider !== "")
+            .filter((f) => !LABELS[f.key]?.kind || LABELS[f.key].kind === kind)
             .filter((f) => f.key !== "AWS_SESSION_TOKEN" || advanced || f.length > 0)
             .map((f) => {
-              const meta = LABELS[f.key] ?? { label: f.key, help: "" };
+              let meta = LABELS[f.key] ?? { label: f.key, help: "" };
+              let placeholder: string | undefined;
+              if (f.key === "PLENUM_LLM_BASE_URL" && choice?.chat) {
+                if (choice.base_url) placeholder = choice.base_url;
+                else {
+                  placeholder = "http://localhost:11434/v1";
+                  meta = { ...meta, help: "The server's address, up to and including /v1. It must be reachable from the machine Plenum runs on." };
+                }
+              }
+              if (f.key === "PLENUM_LLM_API_KEY" && provider === "compatible")
+                meta = { ...meta, help: "Leave blank when the server asks for none, as a model on your own machine usually does." };
               const locked = f.source === "server";
               return (
                 <label key={f.key} className="field" data-tip={meta.help || undefined}>
@@ -994,9 +1028,14 @@ function AdminSettings() {
                     {locked ? <em> · set by the server</em> : f.source === "app" ? <em> · saved</em> : null}
                   </span>
                   {f.key === "PLENUM_LLM_PROVIDER" ? (
-                    <select value={current(f.key) || "anthropic"} disabled={locked} onChange={(e) => setEdits({ ...edits, [f.key]: e.target.value })}>
-                      <option value="anthropic">anthropic</option>
-                      <option value="bedrock">bedrock</option>
+                    <select value={provider} disabled={locked} onChange={(e) => pickProvider(e.target.value)}>
+                      {provider === "" ? <option value="">Choose a provider</option> : null}
+                      {providers.map((p) => (
+                        <option key={p.value} value={p.value}>
+                          {p.label}
+                        </option>
+                      ))}
+                      {provider !== "" && !choice ? <option value={provider}>{provider}</option> : null}
                     </select>
                   ) : f.secret ? (
                     <input
@@ -1008,7 +1047,7 @@ function AdminSettings() {
                       onChange={(e) => setEdits({ ...edits, [f.key]: e.target.value })}
                     />
                   ) : (
-                    <input disabled={locked} value={current(f.key)} onChange={(e) => setEdits({ ...edits, [f.key]: e.target.value })} />
+                    <input disabled={locked} placeholder={f.key === "PLENUM_LLM_MAX_TOOLS" ? "128" : placeholder} value={current(f.key)} onChange={(e) => setEdits({ ...edits, [f.key]: e.target.value })} />
                   )}
                 </label>
               );

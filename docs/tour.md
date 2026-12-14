@@ -114,6 +114,20 @@ PLENUM_LLM_BASE_URL=https://gateway.example.edu/awsai   # omit for AWS
 AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... AWS_REGION=us-west-2
 ```
 
+```bash
+# another provider by name: gemini, mistral, openai, xai
+PLENUM_LLM_PROVIDER=openai
+PLENUM_LLM_MODEL=...
+PLENUM_LLM_API_KEY=...
+
+# anything else that answers the chat-completions API, a model on your own machine included
+PLENUM_LLM_PROVIDER=compatible
+PLENUM_LLM_MODEL=...
+PLENUM_LLM_BASE_URL=http://localhost:11434/v1
+# PLENUM_LLM_API_KEY=...                 # when the server asks for one
+# PLENUM_LLM_MAX_TOOLS=30                # a small model does better with few tools at once
+```
+
 Unconfigured, the panel says what is missing and the rest of the app works.
 
 ## Devices, points and polling
@@ -211,6 +225,7 @@ plenum load-locations rooms.csv --mapping my-rooms
 | `src/plenum/connectors/` | Live sources. `bacnet_address.py` (the `bacnet://` URI), `bacnet_learn.py` (object list over bacpypes3), `device_list.py` (the device list and the export layouts mapped into it), `volttron.py` (driver/registry config export). `base.py` is the contract. |
 | `src/plenum/ops/` | The service layer every surface calls: `core`, `edit`, `source`, `attributes`, `completeness`, `mechanical` and `utilities` (equipment, zones, loops, meters), `wiki`, `publish` (and `publish_mechanical`, `publish_utilities`), `stream` and `sampling` (point data), `sync` (sync sources: a system that holds samples with their own times sends its point list and its new samples), `history` (history import: past samples from a landing table in the store into point data, a month at a time), `quality`, `quality_rules`, `quality_fix` and `quality_checks` (the checks on it, findings and what was decided about them, sensitivity rules, device health, fills and exclusions with undo, saved custom checks written in the formula language of `plenum/formula.py`), `adjust`, `adjust_history` and `point_list` (a point's value adjusted and converted, samples already stored put right, every point in one list), `virtual`, `virtual_calc` and `virtual_template` (points worked out from other points by a formula, in the store, and one formula made on every equipment of a kind), `acquisition` (nodes, tuning, connections, learn, bind, export), `credentials` (the encrypted store, node tokens, audit), `users` (accounts, roles, sessions), `demo` (`plenum demo`: one made-up building in an empty Plenum), `backup` (`plenum backup` and `plenum restore`: the database to one checked `pg_dump` file and back, each run recorded as a job), `activity` (who changed what: it reads what the database's own triggers keep, migration 0064), `model_stamp` (a count of saved changes to the model, migration 0066, so that Home and Publish work out what is published once and keep it until the model changes), `diagnostics` and `jobs` (the install's own figures, kept each minute, their warning lines, and the scheduled work timing itself; `plenum/machine.py` reads a machine's processor, memory and disks). Dry run unless `commit=True`. |
 | `src/plenum/web.py`, `cli.py`, `mcp_server.py`, `agent.py` | The four surfaces over `ops`: the HTTP API the web app calls, the command line, the MCP server an outside assistant connects to, and the agent in the web app. |
+| `src/plenum/chat_api.py` | How the agent reaches a model over the chat-completions API, which most providers and locally run models answer. It translates the agent's one conversation shape on the way out and back; `agent.py` holds the list of providers and what happens when there are more tools than a provider accepts. |
 | `src/plenum/publish/` | The published tables (`design.py`: every table and column with the description a reader gets) and the ClickHouse client. |
 | `src/plenum/help/` | The Help button's pages, one per screen. The agent reads them too. |
 | `src/plenum/brick/` | Load the Brick release into the class table; SHACL-validate an export. |

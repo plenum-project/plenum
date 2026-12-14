@@ -1411,9 +1411,14 @@ export type AgentConfig = {
   model: string;
   base_url: string | null;
   region: string | null;
+  max_tools?: number | null;
   configured: boolean;
   reason: string;
 };
+
+// One choice on Settings > Model connection. `chat` providers share an API key
+// field; `base_url` is the address used when the Base URL field is left blank.
+export type ModelProvider = { value: string; label: string; base_url: string | null; chat: boolean };
 
 export type AgentEvent =
   | { type: "conversation"; id: string }
@@ -2374,9 +2379,10 @@ export const settingsApi = {
   mcp: () => call<{ allow_builds: boolean }>("/api/settings/mcp"),
   saveMcp: (allow_builds: boolean) =>
     call<{ allow_builds: boolean }>("/api/settings/mcp", { method: "PUT", body: JSON.stringify({ allow_builds }) }),
-  agent: () => call<{ fields: SettingField[]; config: AgentConfig }>("/api/settings/agent"),
+  agent: () =>
+    call<{ fields: SettingField[]; config: AgentConfig; providers: ModelProvider[] }>("/api/settings/agent"),
   save: (changes: Record<string, string | null>) =>
-    call<{ fields: SettingField[]; config: AgentConfig }>("/api/settings/agent", {
+    call<{ fields: SettingField[]; config: AgentConfig; providers: ModelProvider[] }>("/api/settings/agent", {
       method: "PUT",
       body: JSON.stringify(changes),
     }),

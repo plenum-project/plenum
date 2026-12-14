@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "plenum"
-version = "0.36.0"
+version = "0.38.0"
 description = "Plenum GDF, the Grounded Data Foundation for Buildings: ingest, normalize and model building data sources."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -26,6 +26,9 @@ dependencies = [
   "fastapi>=0.115",
   "uvicorn>=0.30",
   "anthropic[bedrock]>=0.40",
+  # the agent's other providers are called with it (0.38.0, chat_api.py). It was
+  # already installed, as a part of the line above
+  "httpx>=0.27",
   "cryptography>=42",
   "argon2-cffi>=23.1",
   # the analytics store the model is published to (ClickHouse, over HTTP)
