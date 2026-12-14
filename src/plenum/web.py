@@ -703,9 +703,23 @@ class QualityFillIn(BaseModel):
     commit: bool = False
 
 
+class QualityFillManyIn(BaseModel):
+    """Many findings, each filled by Plenum's suggestion (0.34.1): an
+    outage's or a line's `ids`, or a building and a stretch of time."""
+
+    ids: list[str] | None = None
+    building: str | None = None
+    since: str | None = None
+    until: str | None = None
+    kind: str | None = None
+    note: str | None = None
+    commit: bool = False
+
+
 class QualityUndoIn(BaseModel):
     correction: str | None = None
     finding: str | None = None
+    batch: str | None = None  # everything filled together
     commit: bool = False
 
 
@@ -2906,6 +2920,24 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             ).to_dict()
         )
 
+    # 0.34.1: every point of an outage, or of a line of several points, each
+    # by Plenum's suggestion. The dry run is the count the page shows first.
+    @app.post("/api/quality/fill-suggested")
+    def quality_fill_suggested_post(body: QualityFillManyIn, request: Request):
+        return run(
+            lambda c: quality_fix_ops.fill_suggested(
+                c,
+                ids=body.ids,
+                building=body.building,
+                since=body.since,
+                until=body.until,
+                kind=body.kind,
+                note=body.note,
+                by=_who(request),
+                commit=body.commit,
+            ).to_dict()
+        )
+
     @app.post("/api/quality/undo")
     def quality_undo_post(body: QualityUndoIn, request: Request):
         return run(
@@ -2913,6 +2945,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 c,
                 correction_id=body.correction,
                 finding_id=body.finding,
+                batch=body.batch,
                 by=_who(request),
                 commit=body.commit,
             ).to_dict()

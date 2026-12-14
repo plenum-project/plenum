@@ -341,3 +341,199 @@ def test_the_page_the_tools_and_the_shell_fill_the_same(gap, capsys, monkeypatch
     assert cli.main(["quality", "undo", hot, "--finding", "--commit"]) == 0
     assert "1 correction undone (3 samples)" in capsys.readouterr().out
     assert _rows(gap, zat, "quality IS NOT NULL") == []
+
+
+# --- 0.34.1: many findings at once, each by Plenum's suggestion ------------------
+
+
+@pytest.fixture
+def together(real):  # noqa: F811
+    """Both points lose the same six minutes (what an outage is, small); the
+    temperature also has a three hour gap and a spike."""
+    values = _wiggle(1800)
+    values[300] = 120.0
+    _series(real["db"], real["zat"], values, skip={*range(500, 506), *range(900, 1080)})
+    _series(real["db"], real["zsp"], [72.0] * 1800, skip=range(500, 506))
+    _go(real)
+    found = _found(real, since=START)[1]
+    real["gaps"] = [f for f in found if f.kind == "missing" and _at(499) <= f.started_at < _at(510)]
+    real["all"] = found
+    assert len(real["gaps"]) == 2 and len(found) == 4
+    return real
+
+
+@needs_store
+def test_an_outage_is_filled_in_one_go_and_taken_back_in_one(together, monkeypatch):
+    from plenum.ops import quality_auto
+
+    w = together
+    db, store, b, zat, zsp = w["db"], w["store"], w["building"], w["zat"], w["zsp"]
+    ids = [f.id for f in w["gaps"]]
+    # what each would get one at a time: the sensor a line, the setpoint a hold
+    alone = {f.point_id: quality_fix.preview(db, f.id, store=store) for f in w["gaps"]}
+    assert (alone[zat].suggested, alone[zsp].suggested) == ("line", "hold")
+    # the count first: nothing is written
+    dry = quality_fix.fill_suggested(db, ids=ids, store=store)
+    assert dry.ok and not dry.committed and dry.batch is None
+    assert (dry.asked, dry.findings, dry.points, dry.samples) == (2, 2, 2, 12)
+    assert dry.by_method == {"Straight line": 1, "Hold last good value": 1} and dry.left == {}
+    assert "2 points would be filled with Plenum's suggestion" in dry.note
+    assert _rows(w, zat, "quality IS NOT NULL") == [] and not quality_fix.corrections(db, b).batches
+    # every finding of the building: the long gap has no suggestion, the rest do
+    every = quality_fix.fill_suggested(db, ids=[f.id for f in w["all"]], store=store)
+    assert every.findings == 3 and every.left == {"Plenum has no suggestion for it": 1}
+    assert every.left_points == 1
+    # a critical point is left for a person
+    assert quality_auto.set_critical(db, point=zsp, critical=True, by="sam", commit=True).ok
+    dry = quality_fix.fill_suggested(db, ids=ids, store=store)
+    assert (dry.findings, dry.left) == (1, {"a critical point": 1})
+    assert quality_auto.set_critical(db, point=zsp, remove=True, commit=True).removed
+    # said without ids: the building, and when they began
+    when = {"building": b, "since": _at(495).isoformat(), "until": _at(510).isoformat()}
+    assert quality_fix.fill_suggested(db, **when, store=store).findings == 2
+    assert quality_fix.fill_suggested(db, **when, kind="spike", store=store).asked == 0
+    assert "since and until" in quality_fix.fill_suggested(db, building=b, store=store).problems[0]
+    assert quality_fix.fill_suggested(db, ids=["no"], store=store).problems
+    assert quality_fix.fill_suggested(db, store=store).problems
+    # filled: the same values as one at a time, under one batch
+    did = quality_fix.fill_suggested(
+        db, ids=ids, by="sam", note="node restart", commit=True, store=store
+    )
+    assert did.ok and did.committed and did.batch and (did.findings, did.samples) == (2, 12)
+    assert "One undo takes it all back" in did.note
+    for point, how in ((zat, "line"), (zsp, "hold")):
+        rows = _rows(w, point, "quality IS NOT NULL")
+        assert [(t, q, s) for t, _, q, s in rows] == [
+            (_at(m), "estimated", "generated") for m in range(500, 506)
+        ]
+        m = next(x for x in alone[point].methods if x.method == how)
+        assert [v for _, v, _, _ in rows] == pytest.approx([v for _, v in m.values])
+    listed, found = _found(w, since=START, outcome="cleaned")
+    assert [(f.outcome, f.batch, f.decided_by, f.note) for f in found] == [
+        ("fill", did.batch, "sam", "node restart")
+    ] * 2
+    h = quality_fix.corrections(db, b)
+    assert h.corrections == [] and len(h.batches) == 1
+    one = h.batches[0]
+    assert (one.id, one.findings, one.points, one.samples, one.live) == (did.batch, 2, 2, 12, 2)
+    assert one.methods == {"Straight line": 1, "Hold last good value": 1} and one.made_by == "sam"
+    assert one.words.startswith("2 points filled together with Plenum's suggestion")
+    # asked again, there is nothing left to fill
+    again = quality_fix.fill_suggested(db, ids=ids, commit=True, store=store)
+    assert not again.committed and again.left == {"already decided": 2}
+    # one undo takes the whole of it back
+    dry = quality_fix.undo(db, batch=did.batch, store=store)
+    assert (dry.corrections, dry.samples, dry.committed) == (2, 12, False)
+    back = quality_fix.undo(db, batch=did.batch, by="lee", commit=True, store=store)
+    assert back.ok and back.committed and "2 findings are undecided again" in back.note
+    assert _rows(w, zat, "quality IS NOT NULL") == [] == _rows(w, zsp, "quality IS NOT NULL")
+    assert len(_rows(w, zat)) == 1800 - 186 and len(_rows(w, zsp)) == 1794
+    one = quality_fix.corrections(db, b).batches[0]
+    assert (one.live, one.undone_by) == (0, "lee")
+    assert [f.outcome for f in _found(w, since=START)[1] if f.id in ids] == [None, None]
+    # a set at a time or a finding at a time, the store ends the same
+    monkeypatch.setattr(quality_fix, "_IDS", 1)
+    did = quality_fix.fill_suggested(db, ids=ids, by="sam", commit=True, store=store)
+    assert did.committed and len(_rows(w, zat, "quality IS NOT NULL")) == 6
+    # undone from the list (decide, open), all of them together
+    r = quality.decide(db, ids, "open", by="lee", commit=True, store=store)
+    assert r.ok and r.samples == 12 and _rows(w, zsp, "quality IS NOT NULL") == []
+    # a spike goes with the rest: its measured sample is kept and comes back
+    spike = next(f for f in w["all"] if f.kind == "spike")
+    did = quality_fix.fill_suggested(db, ids=[*ids, spike.id], by="sam", commit=True, store=store)
+    assert did.committed and did.findings == 3 and _measured(w, zat) == [(_at(300), 120.0)]
+    assert (
+        quality_fix.undo(db, batch=did.batch, by="lee", commit=True, store=store).corrections == 3
+    )
+    assert _rows(w, zat, "quality IS NOT NULL") == []
+    assert (_at(300), 120.0, None) in [(t, v, q) for t, v, q, _ in _rows(w, zat)]
+
+
+@needs_store
+def test_the_count_of_automatic_cleaning_speaks_in_events(together):
+    from plenum.ops import quality_auto as qa
+
+    w = together
+    db, store = w["db"], w["store"]
+    on = {"on": True, "missing": True, "spike": True}
+    young = qa.set_auto(db, **on, store=store, now=START + dt.timedelta(days=10)).would
+    assert young.findings == 0 and young.left == {"the point is not established yet": 4}
+    # four findings, three things that happened: the six minutes both points lost are one
+    assert (young.left_outages, young.left_events, young.left_points) == (0, 3, 2)
+    assert young.left_in["the point is not established yet"] == {
+        "findings": 4,
+        "outages": 0,
+        "events": 3,
+        "points": 2,
+    }
+    assert young.words == (
+        "The next check would clean nothing. Left for you: 3 events, on 2 points. That is "
+        "3 events on points that are too new (4 problems on 2 points)."
+    )
+    old = qa.set_auto(db, **on, store=store, now=START + dt.timedelta(days=40)).would
+    assert (old.findings, old.events, old.left_events) == (3, 2, 1)
+    assert old.words.startswith("The next check would clean 2 events: 3 problems on 2 points.")
+    assert "1 event longer than the limit (1 problem on 1 point)" in old.words
+
+
+@needs_store
+def test_the_page_the_tools_and_the_shell_fill_an_outage_the_same(together, capsys, monkeypatch):
+    import anyio
+    from mcp import Client
+
+    from plenum import cli
+    from plenum.mcp_server import build_server
+    from plenum.web import build_app
+    from tests.conftest import TEST_URL, signed_in
+
+    w = together
+    b, ids = w["building"], [f.id for f in w["gaps"]]
+    monkeypatch.setattr(quality.core, "open_store", lambda conn, actor=None: w["store"])
+    monkeypatch.setattr(w["store"], "close", lambda: None)
+    with signed_in(build_app(TEST_URL), "viewer") as viewer:
+        assert viewer.post("/api/quality/fill-suggested", json={"ids": ids}).status_code == 403
+    with signed_in(build_app(TEST_URL), "operator") as operator:
+        dry = operator.post("/api/quality/fill-suggested", json={"ids": ids}).json()
+        assert (dry["points"], dry["committed"], dry["batch"]) == (2, False, None)
+        r = operator.post("/api/quality/fill-suggested", json={"ids": ids, "commit": True}).json()
+        assert r["committed"] and r["points"] == 2
+        h = operator.get("/api/quality/corrections", params={"building": b}).json()
+        assert h["corrections"] == [] and h["batches"][0]["made_by"] == "test-operator"
+        undo = {"batch": r["batch"], "commit": True}
+        assert operator.post("/api/quality/undo", json=undo).json()["committed"]
+
+    when = {"building": b, "since": _at(495).isoformat(), "until": _at(510).isoformat()}
+
+    async def tools():
+        async with Client(build_server(TEST_URL)) as c:
+            listed = {t.name: t for t in (await c.list_tools()).tools}
+            tool = listed["fill_data_quality_suggested"]
+            assert tool.annotations.read_only_hint is False
+            assert "commit" in tool.input_schema["properties"]
+            assert "batch" in listed["undo_data_quality_correction"].input_schema["properties"]
+            r = await c.call_tool("fill_data_quality_suggested", when)
+            assert not r.structured_content["committed"] and r.structured_content["points"] == 2
+            r = await c.call_tool("fill_data_quality_suggested", {**when, "commit": True})
+            batch = r.structured_content["batch"]
+            assert r.structured_content["committed"] and batch
+            r = await c.call_tool("data_quality_corrections", {"building": b})
+            assert [x["live"] for x in r.structured_content["batches"]] == [2, 0]
+            r = await c.call_tool("undo_data_quality_correction", {"batch": batch, "commit": True})
+            assert r.structured_content["committed"]
+
+    anyio.run(tools)
+    monkeypatch.setenv("PLENUM_DATABASE_URL", TEST_URL)
+    said = ["--since", when["since"], "--until", when["until"]]
+    assert cli.main(["quality", "fill-all", b, *said, "--kind", "missing"]) == 0
+    out = capsys.readouterr().out
+    assert "2 points would be filled with Plenum's suggestion" in out and "dry run" in out
+    assert cli.main(["quality", "fill-all", b, *said, "--commit"]) == 0
+    out = capsys.readouterr().out
+    assert "to undo it all: plenum quality undo" in out
+    batch = out.split("plenum quality undo ")[1].split()[0]
+    assert cli.main(["quality", "history", b]) == 0
+    out = capsys.readouterr().out
+    assert "2 points filled together with Plenum's suggestion" in out and "undo with --batch" in out
+    assert cli.main(["quality", "undo", batch, "--batch", "--commit"]) == 0
+    assert "2 corrections undone (12 samples)" in capsys.readouterr().out
+    assert _rows(w, w["zat"], "quality IS NOT NULL") == []

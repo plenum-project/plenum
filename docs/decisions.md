@@ -4336,3 +4336,22 @@ got there.
   `tag` table and the Haystack name recorded on an attribute
   (`attribute_def.haystack_tag`); taking them out is a migration and is
   its own change. Docs only, no release.
+
+- **2026-12-14: a person may fill many findings at once, each by Plenum's
+  suggestion (0.34.1).** The first building's findings were almost all
+  four node outages of a few minutes, three thousand points each, and
+  opening them one by one is not a job anyone does. An outage, and a line
+  of several points, can be filled in one go.
+  - **It is still the person's call.** They ask for it and see the count
+    first. Plenum uses only the way it would have suggested for each
+    finding alone; a finding with no suggestion is left.
+  - **Critical points are always left**, as in automatic cleaning. A
+    meter is looked at by a person.
+  - **One batch, one undo.** What was filled together is one line of
+    History; each correction is still its own record and can be undone
+    alone.
+  - **Not tied to the automatic cleaning limits.** A point that is too
+    new for Plenum to clean on its own can be filled this way, because a
+    person asked.
+  - **Counts say what happened before how many points it touched.** The
+    automatic cleaning count names outages and events first.
