@@ -143,6 +143,7 @@ from plenum.ops.mechanical import (
     relate,
     remove_mechanical,
     set_equipment,
+    set_medium,
     unrelate,
 )
 from plenum.ops.missing import (
@@ -172,6 +173,16 @@ from plenum.ops.points import (
 )
 from plenum.ops.quick import QuickLoadResult, quick_load
 from plenum.ops.results import Count, Result, RunResult, Sample
+from plenum.ops.s223 import (
+    export_223,
+    s223_check,
+    s223_checks,
+    s223_crosswalk,
+    s223_load,
+    s223_mediums,
+    s223_release,
+    set_s223_class,
+)
 from plenum.ops.settings import (
     get_setting,
     mcp_builds_allowed,
@@ -448,6 +459,15 @@ __all__ = [
     "revoke_deviation",
     "brick_load",
     "brick_release",
+    "export_223",
+    "s223_check",
+    "s223_checks",
+    "s223_crosswalk",
+    "s223_load",
+    "s223_mediums",
+    "s223_release",
+    "set_s223_class",
+    "set_medium",
     "brick_upgrade_check",
     "brick_upgrade_discard",
     "brick_upgrade_load",

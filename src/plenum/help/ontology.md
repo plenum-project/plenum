@@ -44,3 +44,39 @@ Nothing tells Plenum that Brick has published a newer release; someone looks on 
 An upgrade never approves, drops or carries a deviation. Every run of the check matches the approvals to its findings again, so after a load they are whatever the new release makes them. The summary is kept with the release: **What this release changed when it was loaded**.
 
 Only an admin checks, loads or discards a release. Everyone can read the box.
+
+## ASHRAE 223
+
+Under the Brick check, the page has a second standard: ASHRAE Standard 223. Brick stays the ontology the model is built in. 223 is the same model said a second way, and checked against that standard's own rules.
+
+The box names the 223 release in use. A copy ships with Plenum, so there is nothing to download or load.
+
+### Check a building
+
+1. In the table, find the building and click **Check**. It takes a few seconds; a very large building takes longer.
+2. Read the three numbers:
+   - **Against the standard**: what the model says that 223 does not accept. These are worth fixing, where the model was built.
+   - **Not recorded yet**: what 223 asks for that is not in the model. 223 describes each equipment's inlets and outlets and the ducts and pipes between them. Plenum does not record those yet and does not make them up, so every air handler, box and chiller is listed here. This is expected and is not a fault of your model.
+   - **No 223 class**: things whose Brick class has no 223 class.
+3. Click **Show** for each kind of finding, with a count and a few of the things it is about.
+
+The last check of each building is kept and shown until the next one. If the 223 release has changed since, the row says so.
+
+If the page says the check cannot run on this host, the validator is not installed. It is an optional part of Plenum: an admin installs the wheel with the `s223` extra (runbook, section 2). Everything else on this page works without it.
+
+### Which 223 class each Brick class is written as
+
+**Show which 223 class each Brick class is written as** lists every Brick class the model uses, how many things have it, and its 223 class. A class with no answer of its own takes the answer of the class it is a kind of: a VAV is written as a Terminal Unit. To answer differently for a class, ask the assistant, or use `plenum s223 set-class` on the host.
+
+### A newer 223 release
+
+Nothing tells Plenum that ASHRAE has published a newer release; someone looks.
+
+1. Download the ontology file, `223p.ttl`, from ASHRAE's 223 data site.
+2. Click **Check a newer release** and choose the file. It is read and nothing is loaded.
+3. Read what it changes: classes added and removed, and anything it removes that this model names (a medium recorded on a link, a 223 class things are written as).
+4. Click **Load this release**, or **Cancel**. Then check your buildings again.
+
+Only an admin loads a release. An operator runs the check. Everyone can read the page.
+
+What a feeds link carries (air, chilled water, steam) is recorded on Mechanical; see that page's Help.

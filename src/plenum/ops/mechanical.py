@@ -21,9 +21,13 @@ apart:
 room, and a room feeds its exhaust box (Brick lets a Space feed Equipment).
 A space never feeds a space.
 
-What a link carries — chilled water, hot water, air — is not on the link:
-Brick's `feeds` has no medium and Plenum adds none (decisions 2026-11-10).
-It is Brick's loops and systems, kept as entities of kind `collection`:
+What a link carries — chilled water, hot water, air — is said two ways.
+Brick's `feeds` has no medium, so in Brick it is the loops and systems below.
+Since 0.36.0 a `feeds` link may also carry a medium of ASHRAE 223
+(`set_medium`, or `medium` on `relate`): recorded by a person, never derived,
+and null until someone says it (decisions 2026-12-14).
+
+Brick's loops and systems are kept as entities of kind `collection`:
 
 - a loop     "a collection of connected equipment; part of a System": the
              chilled water loop, the hot water loop, an air loop. An
@@ -88,6 +92,16 @@ class Ref:
     curie: str
     kind: str  # equipment | location | collection
     label: str = ""  # the class in words: "Chiller Plant"
+
+
+@dataclass
+class LinkRef(Ref):
+    """The other end of a `feeds` link in the mechanical model, with what
+    flows along the link where someone recorded it (0.36.0): `medium` is the
+    ASHRAE 223 name (Fluid-Air), `medium_label` the words (Air)."""
+
+    medium: str | None = None
+    medium_label: str | None = None
 
 
 @dataclass
@@ -561,21 +575,28 @@ def mechanical(
             """
             select r.predicate,
                    s.id::text, s.name, sb.curie, s.kind, coalesce(sb.label, sb.local_name),
-                   o.id::text, o.name, ob.curie, o.kind, coalesce(ob.label, ob.local_name)
+                   o.id::text, o.name, ob.curie, o.kind, coalesce(ob.label, ob.local_name),
+                   m.local_name, m.label
             from relationship r
             join entity s on s.id = r.subject_id
             join brick_class sb on sb.iri = s.brick_class
             join entity o on o.id = r.object_id
             join brick_class ob on ob.iri = o.brick_class
+            left join s223_class m on m.iri = r.medium
             where r.predicate = any(%s)
               and o.origin <> 'operator-removed' and s.origin <> 'operator-removed'
             order by (o.kind = 'location'), o.name, s.name
             """,
             (["feeds", *PARTS],),
         )
-        for pred, sid, sname, scurie, skind, slabel, oid, oname, ocurie, okind, olabel in cur:
-            subj = Ref(sid, sname, scurie, skind, slabel)
-            obj = Ref(oid, oname, ocurie, okind, olabel)
+        for (
+            pred, sid, sname, scurie, skind, slabel, oid, oname, ocurie, okind, olabel, med, medl
+        ) in cur:  # fmt: skip
+            subj: Ref = Ref(sid, sname, scurie, skind, slabel)
+            obj: Ref = Ref(oid, oname, ocurie, okind, olabel)
+            if pred == "feeds":
+                subj = LinkRef(sid, sname, scurie, skind, slabel, med, medl)
+                obj = LinkRef(oid, oname, ocurie, okind, olabel, med, medl)
             if pred == "feeds":
                 if sid in by_id:
                     by_id[sid].feeds.append(obj)
@@ -1094,8 +1115,12 @@ def relate(
     by: str | None = None,
     note: str | None = None,
     commit: bool = False,
+    medium: str | None = None,
 ) -> EditResult:
     """One link.
+
+    `medium`, on a `feeds` link only: what flows along it, as a medium of
+    ASHRAE 223 (`Fluid-Air`, or its label `air`; `s223_mediums` lists them).
 
     `subject feeds obj`: equipment to equipment, equipment to a space (a
     supply box and its rooms), or a space to equipment (a room and its
@@ -1122,6 +1147,17 @@ def relate(
         if sid == oid:
             result.problems.append(f"{sname} cannot {_verb(predicate)} itself")
             return _finish(conn, result, commit)
+        medium_iri = None
+        if medium:
+            if predicate != "feeds":
+                result.problems.append("only a feeds link has a medium")
+                return _finish(conn, result, commit)
+            try:
+                medium_iri, medium_id, _ = _medium(cur, medium)
+            except ValueError as exc:
+                result.problems.append(str(exc))
+                return _finish(conn, result, commit)
+            result.after[predicate]["medium"] = medium_id
         said = list(PARTS) if predicate == PART else [predicate]
         cur.execute(
             "select 1 from relationship where subject_id = %s and predicate = any(%s) "
@@ -1177,13 +1213,79 @@ def relate(
                 result.problems.append(f"{sname} is itself a part of {oname}")
                 return _finish(conn, result, commit)
         cur.execute(
-            "insert into relationship (subject_id, predicate, object_id, source_system) "
-            "values (%s, %s, %s, %s)",
-            (sid, part_predicate(cur, sid) if predicate == PART else predicate, oid, OPERATOR),
+            "insert into relationship (subject_id, predicate, object_id, source_system, medium) "
+            "values (%s, %s, %s, %s, %s)",
+            (
+                sid,
+                part_predicate(cur, sid) if predicate == PART else predicate,
+                oid,
+                OPERATOR,
+                medium_iri,
+            ),
         )
         if predicate == PART and skind == okind == "location":
             _place_zone(cur, sid)
         _log(cur, sid, "relate", {}, result.after, by, note)
+    return _finish(conn, result, commit)
+
+
+def _medium(cur: psycopg.Cursor, medium: str) -> tuple[str, str, str]:
+    from plenum.ops.s223 import resolve_medium
+    from plenum.s223.load import ensure_loaded
+
+    ensure_loaded(cur.connection)
+    return resolve_medium(cur, medium)
+
+
+def set_medium(
+    conn: psycopg.Connection,
+    subject: str,
+    obj: str,
+    medium: str | None = None,
+    by: str | None = None,
+    note: str | None = None,
+    commit: bool = False,
+) -> EditResult:
+    """Say what flows along one `subject feeds obj` link, or with `medium`
+    None take that away. `medium` is a medium of ASHRAE 223, by the
+    standard's name (`Fluid-Air`, `Water-ChilledWater`) or its label (`air`,
+    `chilled water`); `s223_mediums` lists them. It is what a person knows
+    about the link: Plenum never works one out. The published `serves` table
+    carries it where every link of a chain has the same one."""
+    result = EditResult(action="set_medium")
+    with conn.cursor() as cur:
+        sid, sname, scurie = _resolve(cur, subject, kinds=_ANY)
+        oid, oname, ocurie = _resolve(cur, obj, kinds=_ANY)
+        result.target = Sample(sid, sname, scurie)
+        cur.execute(
+            "select m.local_name from relationship r left join s223_class m on m.iri = r.medium "
+            "where r.subject_id = %s and r.predicate = 'feeds' and r.object_id = %s for update "
+            "of r",
+            (sid, oid),
+        )
+        row = cur.fetchone()
+        if row is None:
+            result.problems.append(f"{sname} does not feed {oname}: add the link first")
+            return _finish(conn, result, commit)
+        link = {"id": oid, "name": oname, "class": ocurie}
+        result.before = {"feeds": {**link, "medium": row[0]}}
+        iri = medium_id = None
+        if medium:
+            try:
+                iri, medium_id, _ = _medium(cur, medium)
+            except ValueError as exc:
+                result.problems.append(str(exc))
+                return _finish(conn, result, commit)
+        result.after = {"feeds": {**link, "medium": medium_id}}
+        if medium_id == row[0]:
+            result.notes.append("no change")
+            return _finish(conn, result, commit)
+        cur.execute(
+            "update relationship set medium = %s where subject_id = %s and predicate = 'feeds' "
+            "and object_id = %s",
+            (iri, sid, oid),
+        )
+        _log(cur, sid, "set_medium", result.before, result.after, by, note)
     return _finish(conn, result, commit)
 
 

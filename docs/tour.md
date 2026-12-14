@@ -37,6 +37,8 @@ One app; its workflows are listed down the left side:
 - **Ontology check** — reads the whole model and lists what Brick does
   not accept; a finding is fixed in the model or approved as a deviation
   with a reason. Checking and loading a newer Brick release is here too.
+  Below it, ASHRAE 223: a building checked against that standard's rules,
+  and its release.
 - **Publish** — what readers of the analytics store see. One row per
   building with the state of each area (spatial, mechanical, utilities,
   wiki): not published, changed since the last publish, or up to date. A

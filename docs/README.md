@@ -11,6 +11,9 @@ An AI assistant reading the repository starts at
    [`../ROADMAP.md`](../ROADMAP.md) — what comes next.
 2. [`architecture.md`](architecture.md) — the three parts (model, ingestion,
    storage) and the rules that keep them apart. Short.
+   [`ashrae-223.md`](ashrae-223.md) — ASHRAE Standard 223 beside Brick:
+   what Plenum does with it today, what it does not hold yet, and how a
+   later release of the standard is taken.
 3. [`publish.md`](publish.md) — what a reader of the analytics store gets:
    every published table and why it is shaped that way.
    [`data-quality.md`](data-quality.md) is the design for finding and

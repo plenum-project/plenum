@@ -457,8 +457,17 @@ def _class_rows(cur: psycopg.Cursor, scopes: list[_Scope], used: list[set[str]])
         """,
         (every,),
     )
+    found = cur.fetchall()
+    from plenum.s223.export import classes_of
+
+    # each type's 223 class (0.36.0); none until a 223 release is loaded
+    cur.execute(
+        "select b.curie, b.iri from brick_class b where b.curie = any(%s)", ([r[1] for r in found],)
+    )
+    iri_of = dict(cur.fetchall())
+    s223 = classes_of(cur, sorted(iri_of.values()))
     by_start: dict[str, list[dict[str, Any]]] = {}
-    for start, curie, label, definition, parent in cur.fetchall():
+    for start, curie, label, definition, parent in found:
         prefix = curie.split(":", 1)[0]
         by_start.setdefault(start, []).append(
             {
@@ -467,6 +476,11 @@ def _class_rows(cur: psycopg.Cursor, scopes: list[_Scope], used: list[set[str]])
                 "definition": definition,
                 "parent_class_id": parent,
                 "origin": prefix if prefix in ("brick", "rec") else "owner",
+                "s223_class_id": (
+                    "s223:" + s223[iri_of[curie]][0].rpartition("#")[2]
+                    if iri_of.get(curie) in s223
+                    else None
+                ),
             }
         )
     for scope, iris in zip(scopes, used, strict=True):

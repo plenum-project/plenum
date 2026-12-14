@@ -1158,6 +1158,22 @@ export const api = {
   removeZone: (id: string) => call<EditResult>(`/api/mechanical/zones/${id}`, { method: "DELETE" }),
   link: (subject: string, object: string, predicate: "feeds" | "hasPart" = "feeds", remove = false) =>
     post<EditResult>("/api/mechanical/links", { subject, object, predicate, remove }),
+  // what flows along `subject feeds object`; null takes it away
+  setMedium: (subject: string, object: string, medium: string | null) =>
+    post<EditResult>("/api/mechanical/medium", { subject, object, medium }),
+  s223: () => call<S223State>("/api/s223"),
+  s223Mediums: () => call<{ release: string; mediums: S223Medium[] }>("/api/s223/mediums"),
+  s223Check: (building: string) => post<S223Check>("/api/s223/check", { building }),
+  s223Crosswalk: () => call<{ release: string; rows: S223CrosswalkRow[]; without: number }>("/api/s223/crosswalk"),
+  // read a 223 release file and say what it changes; commit loads it. No file: the packaged copy
+  s223Load: async (f: File | null, commit: boolean): Promise<S223LoadResult> => {
+    const body = new FormData();
+    if (f) body.append("file", f);
+    const res = await fetch(`/api/s223/release?commit=${commit}`, { method: "POST", body });
+    checkSignedIn(res);
+    if (!res.ok) throw new ApiError((await res.json().catch(() => ({}))).detail ?? res.statusText);
+    return res.json();
+  },
 };
 
 // --- Mechanical ----------------------------------------------------------
@@ -1169,6 +1185,78 @@ export type MechRef = {
   curie: string;
   kind: "equipment" | "location" | "collection";
   label: string; // the class in words: "Chiller Plant"
+  // on a feeds link: what flows along it, where someone recorded it (0.36.0)
+  medium?: string | null; // the ASHRAE 223 name: Fluid-Air
+  medium_label?: string | null; // Air
+};
+
+// --- ASHRAE 223 beside Brick (0.36.0) --------------------------------------
+
+export type S223Medium = { id: string; label: string; definition: string | null; kind_of: string | null; common: boolean };
+export type S223Release = {
+  release: string; // in words
+  packaged: boolean;
+  version: string;
+  source: string;
+  sha256: string;
+  loaded_at: string | null;
+  loaded_by: string | null;
+  previous: string | null;
+  classes: number;
+  by_family: Record<string, number>;
+  crosswalk: number;
+  own: number;
+  validator: boolean; // the 223 check can run on this host
+};
+export type S223Group = {
+  kind: "broken" | "missing";
+  severity: "violation" | "warning" | "info";
+  message: string;
+  count: number;
+  examples: { id: string; name: string }[];
+};
+export type S223Check = {
+  building_id: string;
+  building: string;
+  ran: boolean;
+  checked_at: string | null;
+  checked_by: string | null;
+  release: string;
+  statements: number;
+  seconds: number;
+  typed: number;
+  untyped: number;
+  broken: number;
+  missing: number;
+  warnings: number;
+  info: number;
+  groups: S223Group[];
+  stale: boolean;
+  problems: string[];
+  ok: boolean;
+};
+export type S223State = { release: S223Release; buildings: S223Check[] };
+export type S223LoadSummary = {
+  release: string;
+  was: string;
+  sha256: string;
+  classes: number;
+  added: string[];
+  removed: string[];
+  mediums_in_use_removed: { medium: string; links: number }[];
+  classes_in_use_removed: { brick: string; s223: string; own: boolean }[];
+};
+export type S223LoadResult = { ok: boolean; committed: boolean; summary: S223LoadSummary | null; problems: string[]; notes: string[] };
+export type S223CrosswalkRow = {
+  brick: string;
+  label: string;
+  kind: string;
+  entities: number;
+  s223: string | null;
+  s223_label: string | null;
+  via: string | null;
+  own: boolean;
+  note: string | null;
 };
 
 export type ClassKind = "Equipment" | "Point" | "Location" | "Collection";
