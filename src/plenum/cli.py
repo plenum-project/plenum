@@ -676,8 +676,8 @@ def cmd_quality(args: argparse.Namespace) -> int:
                 r = quality_checks_ops.remove_quality_check(
                     conn, args.name, by=_cli_actor(), commit=args.commit
                 )
-            elif not (args.group and args.condition):
-                print("give the group and the condition, or --remove", file=sys.stderr)
+            elif not (args.group and (args.condition or args.learn)):
+                print("give the group and the condition (or --learn), or --remove", file=sys.stderr)
                 return 2
             else:
                 r = quality_checks_ops.set_quality_check(
@@ -691,6 +691,8 @@ def cmd_quality(args: argparse.Namespace) -> int:
                     by=_cli_actor(),
                     commit=args.commit,
                     time_zone=args.tz,
+                    method=args.learn,
+                    level=args.level,
                 )
             text = ""
             if r.ok and r.check:
@@ -722,6 +724,8 @@ def cmd_quality(args: argparse.Namespace) -> int:
                 minutes=args.minutes,
                 unit=args.unit,
                 time_zone=args.tz,
+                method=args.learn,
+                level=args.level,
             )
             lines = []
             if r.ok:
@@ -737,6 +741,11 @@ def cmd_quality(args: argparse.Namespace) -> int:
                         f"{x.ended_at:%Y-%m-%d %H:%M} UTC, {x.samples:,} "
                         f"sample{'' if x.samples == 1 else 's'}, read {read}"
                         + (f" {x.unit}" if x.unit else "")
+                        + (
+                            f" where {x.usual_low:g} to {x.usual_high:g} is usual"
+                            if x.usual_low is not None and x.usual_high is not None
+                            else ""
+                        )
                     )
             _emit(args, r, "\n".join(lines), r.problems)
             return 0 if r.ok else 1
@@ -3023,6 +3032,22 @@ _TZ_HELP = (
 )
 
 
+def _learn(x: argparse.ArgumentParser) -> None:
+    """A check that learns what is usual for each point, in place of a condition (0.37.0)."""
+    from plenum.ops import quality_learn
+
+    x.add_argument(
+        "--learn",
+        choices=quality_learn.METHODS,
+        help="in place of a condition, a check that learns what is usual for each point: "
+        "unusual (far from its last two weeks), pattern (far from that time of the week), "
+        "shift (two days at a new level)",
+    )
+    x.add_argument(
+        "--level", choices=quality_learn.LEVELS, help="how readily --learn flags (normal)"
+    )
+
+
 def _more_ways(x: argparse.ArgumentParser) -> None:
     """What the similar and file ways to fill take (0.35.0)."""
     x.add_argument("--other", help="the similar way: the other point's id")
@@ -3593,18 +3618,20 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--minutes", type=float, help="the condition must hold this long")
     x.add_argument("--unit", help="only the group's points in this unit")
     x.add_argument("--tz", help=_TZ_HELP)
+    _learn(x)
     x.add_argument("--off", action="store_true", help="keep the check and stop it finding")
     x.add_argument("--remove", action="store_true", help="take the check away")
     x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
     x = qs.add_parser("look", help="where a condition held over a range, once: nothing is saved")
     x.add_argument("building", help="the building: name, code or id")
     x.add_argument("group", help="a kind of value (number, bool), a Brick point class, point:<id>")
-    x.add_argument("condition", help="a formula, such as 'value > 85'")
+    x.add_argument("condition", help="a formula, such as 'value > 85' ('' with --learn)")
     x.add_argument("start", help="from this time (UTC), such as 2026-03-01")
     x.add_argument("end", help="to this time (UTC); at most 31 days")
     x.add_argument("--minutes", type=float, help="the condition must hold this long")
     x.add_argument("--unit", help="only the group's points in this unit")
     x.add_argument("--tz", help=_TZ_HELP)
+    _learn(x)
     x = qs.add_parser("rules", help="the sensitivity rules in force, and the defaults")
     x = qs.add_parser("rule", help="set what a check takes for a finding, for a group of points")
     x.add_argument("check", choices=quality_rules_ops.CHECKS)

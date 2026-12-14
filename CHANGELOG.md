@@ -5,6 +5,53 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.37.0
+
+### Rules that learn what is usual
+
+Every rule so far needs you to say what is wrong: a limit, a length of
+time, a formula. A room sensor that reads 80 is inside every limit, and
+is still wrong for a room that sits at 71.
+
+**Learn what is usual**, on the Rules tab of Data quality beside Write a
+formula, makes a rule that takes what is usual from each point's own
+history. Choose a kind of point and one of three things to flag:
+
+- **Readings far from what the point has read lately**: an hour far
+  outside the two weeks before.
+- **Readings that are wrong for the time of the week**: an hour far from
+  what the point reads at that time of the week. A fan running at night.
+- **A point that moved to a new level and stayed**: two days running
+  that are both higher, or both lower, than the two weeks before. A
+  sensor that drifted, or a setpoint somebody changed.
+
+Choose how easily it flags, press **Try it on the last 31 days** to see
+what it would have flagged, each with what it read and what was usual,
+and save it. What it finds is listed on Clean like anything else.
+
+Things to know:
+
+- None of these is on until you add one.
+- They only add to the list. Plenum cleans nothing because of them.
+- A point is left alone until it has enough history (three days to two
+  weeks, by the rule), so a new building is quiet at first.
+- They look once an hour is over (a day, for a point that moved), so a
+  finding appears up to an hour, or a day, after the readings.
+- Weather moves some points to a new level for days. Try a rule before
+  saving it.
+
+By asking, or from the shell: `set_data_quality_check` and
+`look_for_data_quality` take `method` and `level` in place of a
+condition; `plenum quality custom` and `plenum quality look` take
+`--learn` and `--level`.
+
+### Upgrading
+
+Install the wheel, run `plenum migrate` (migration 0081 adds two columns
+to `quality_check`; nothing stored changes), restart `plenum-web`.
+Reconnect an AI client to see the new parameters. The node packages are
+unchanged but for the version number.
+
 ## 0.35.0
 
 ### More ways to clean, and rules you write yourself

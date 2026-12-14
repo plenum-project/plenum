@@ -274,6 +274,66 @@ As built in 0.35.0:
   and the same language could be used to write it, which is the owner's
   to keep apart.
 
+### Checks that learn
+
+Built in 0.37.0 (`plenum.ops.quality_learn`). A written check needs its
+owner to say what is wrong. A reading can be inside every limit and still
+not be what this point reads. Three checks take what is usual from the
+point's own history:
+
+| `method` | On the page | What it flags | Compared with | History it needs |
+|---|---|---|---|---|
+| `unusual` | readings far from what the point has read lately | an hour outside the middle half of the comparison, by k of its width | the hours of the two weeks before | 72 hours |
+| `pattern` | readings that are wrong for the time of the week | an hour more than k spreads from the middle of the comparison | the same hour of the week, and the hour either side, in the four weeks before | 6 such hours (two weeks) |
+| `shift` | a point that moved to a new level and stayed | a day and the day before, both more than k spreads the same side of the middle | the fourteen days before those two | 7 days |
+
+- **How.** A point's good samples (`quality IS NULL`) are put into hours
+  (UTC days for `shift`), each by its median, so one odd sample is
+  nothing. A spread is the interquartile range of what is compared with.
+  `pattern` compares with a dozen hours at most, so its spread is twice
+  the median distance from their median: one bad afternoon among them
+  does not hide the same thing a week later.
+  `pattern` never takes a spread smaller than a tenth of the point's
+  spread over the four weeks, so a fan that reads exactly zero every
+  night is still caught the night it runs. k is the `level`: `low`,
+  `normal`, `high` are 5, 3, 2 for `unusual`; 6, 4, 2.5 for `pattern`;
+  4, 3, 2 for `shift`. Everything is medians and quartiles the store
+  works out in one query for a check and a building; no model is trained
+  and nothing is kept between runs.
+- **A learned check is a saved check.** A row of `quality_check` with a
+  `method` and a `level` and an empty condition (migration 0081). It is
+  listed, changed, turned off and removed with the written ones, and
+  what it finds is a finding of kind `custom` with `method`, `usual_low`
+  and `usual_high` in its detail: "read 95 °F where 60 to 78 is usual,
+  over 3 h". It is cleaned as any finding is.
+- **None when installed.** An owner adds one for a kind of point, after
+  trying it (`look`, the page's **Try it on the last 31 days**).
+- **A Brick class or one point, not a kind of value.** Each look reads
+  the group's history of two to four weeks. For every number in a
+  building, every hour, that is more than it is worth.
+- **Numbers that are not counters.** A counter is never where it was.
+- **When it looks.** When an hour (a day) has ended since the last run:
+  findings are up to an hour (a day) behind the samples, and always have
+  an end. An hour just inside between two flagged hours is part of the
+  same finding. `minutes` is how long it must last, in whole hours (two
+  when not said); `shift` takes none.
+- **What is usual moves.** The comparison slides with the point, so what
+  stays wrong for weeks becomes usual and the finding ends. That is
+  wanted for a setpoint somebody changed on purpose, and is the limit of
+  the method for a sensor that failed slowly.
+- **Limits.** Hours and days are UTC: the same time of the week is an
+  hour off for four weeks after a clock change, which the hour either
+  side mostly takes up. Weather moves outside air, and what follows it,
+  to a new level for days: `shift` on those finds the weather. A point
+  whose comparison has no spread at all (a setpoint that never moved) is
+  not checked by `unusual` or `shift`.
+- Routes, tools and the shell are the written check's, with `method` and
+  `level` in place of a condition: `POST /api/quality/checks`,
+  `POST /api/quality/checks/look`; `set_data_quality_check`,
+  `look_for_data_quality`; `plenum quality custom NAME GROUP --learn
+  unusual --level normal`, `plenum quality look BUILDING GROUP '' START
+  END --learn pattern`.
+
 ## What happens to a finding
 
 **A person chooses.** As installed Plenum fixes nothing by itself, for the
@@ -726,6 +786,9 @@ description says which is which.
   similar point**, **From a file**; see Ways to fill) and, on the Rules
   tab, **Write a formula** beside Add a rule (see What Plenum misses, As
   built in 0.35.0).
+
+- **0.37.0** adds **Learn what is usual** to the Rules tab, beside Write
+  a formula (see Checks that learn).
 
 Everything on the page is also an MCP tool, as everywhere in Plenum.
 

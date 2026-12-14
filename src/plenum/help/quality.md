@@ -112,6 +112,8 @@ A rule of your own changes one check for a group of points: every point of a kin
 
 **Write a formula** is for what that sentence cannot say: two points at once, a time of day, an average. See Custom checks below.
 
+**Learn what is usual** is for what nobody can put a number on. See Rules that learn below.
+
 An operator sets rules; anyone can read them. You can also ask the agent, for example "flag supply air temperature that is stuck for 30 minutes", "boiler water can reach 250 °F" or "stop checking that meter for spikes". It says how many points the rule covers before it sets it.
 
 A rule is used from the next run of the checks, a few minutes later, on new samples. Something that is going on and that the rule no longer makes a problem ends there. What was found before stays as it was found.
@@ -182,6 +184,32 @@ A formula that names `hour` or `weekday` needs to know where the clock is read. 
 The saved checks are listed on the **Rules** tab, with your rules, each with **Change** and **Remove**. It is used from the next run, on new samples. One that is changed or removed stops finding; what it found stays listed.
 
 Keep to the line this page holds: a check is for a reading that is not a faithful record. Whether equipment behaves well is fault detection.
+
+## Rules that learn
+
+Every rule above needs you to say what is wrong: a limit, a length of time, a formula. Much of what goes wrong cannot be said that way. A room sensor that reads 80 is inside every limit, and is still wrong for a room that sits at 71. A rule that learns takes what is usual from each point's own history, so you do not have to say it.
+
+**Learn what is usual**, on the Rules tab, opens a form:
+
+1. Give it a name, and choose the kind of point it watches. It is for a kind of point (every zone temperature sensor) or one point, not for every number in the building.
+2. Choose what to flag. There are three:
+   - *Readings far from what the point has read lately.* An hour far outside what the point read in the two weeks before.
+   - *Readings that are wrong for the time of the week.* An hour far from what the point reads at that time of the week, taken from the four weeks before. A fan that runs at night is inside every limit and is caught by this one.
+   - *A point that moved to a new level and stayed.* Two days running that are both higher, or both lower, than the two weeks before. A sensor that drifted, or a setpoint somebody changed.
+3. Choose how easily it flags (only when it is far off, normally, or easily) and, for the first two, how many hours it must last. Two hours is the start.
+4. **Try it on the last 31 days** lists what it would have flagged on the building chosen at the top of the page, each with what it read and what was usual. Click one to see it on a graph. Nothing is saved. Try the three levels and keep the one that flags what you would want to look at.
+5. **Save rule** keeps it. It is listed with your other rules, with **Change** and **Remove**.
+
+None of these is there until you add one. Things to know:
+
+- It only adds to the list on Clean. It cleans nothing by itself.
+- A point is left alone until it has enough history: about three days for the first, two weeks for the second, nine days for the third. A new building is quiet at first.
+- It looks once an hour is over (once a day is over, for a point that moved), so what it finds appears up to an hour, or a day, after the readings.
+- What is usual moves with the point. Something that stays wrong for weeks becomes what is usual, and the finding ends.
+- Weather moves some points to a new level for days. On those, a point that moved and stayed is the weather, not a fault. Try a rule before you save it.
+- It reads numbers only, and not meters' running totals.
+
+You can also ask the agent: "watch the zone temperature sensors for anything unusual, and show me what that would have flagged last month".
 
 ## Device health
 

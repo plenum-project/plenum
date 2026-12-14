@@ -789,10 +789,12 @@ class QualityCheckSetIn(BaseModel):
 
     name: str
     group: str
-    condition: str
+    condition: str = ""
     minutes: float | None = None
     unit: str | None = None
     time_zone: str | None = None  # where hour and weekday are read
+    method: str | None = None  # 0.37.0: a check that learns, in place of a condition
+    level: str | None = None
     off: bool = False
     commit: bool = False
 
@@ -802,11 +804,13 @@ class QualityLookIn(BaseModel):
 
     building: str
     group: str
-    condition: str
+    condition: str = ""
     days: int = 31
     minutes: float | None = None
     unit: str | None = None
     time_zone: str | None = None
+    method: str | None = None
+    level: str | None = None
 
 
 class QualityCheckIn(BaseModel):
@@ -3054,6 +3058,8 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 by=_who(request),
                 commit=body.commit,
                 time_zone=body.time_zone,
+                method=body.method,
+                level=body.level,
             ).to_dict()
         )
 
@@ -3072,6 +3078,8 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 minutes=body.minutes,
                 unit=body.unit,
                 time_zone=body.time_zone,
+                method=body.method,
+                level=body.level,
             ).to_dict()
         )
 

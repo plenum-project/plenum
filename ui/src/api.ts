@@ -2110,8 +2110,12 @@ export type QualityCheck = {
   minutes: number;
   unit: string | null;
   time_zone: string | null; // where its hour and weekday are read
+  method: QualityLearn | null; // a check that learns what is usual: it has no condition
+  level: QualityLevel | null;
 };
-export type QualityCheckIn = { name: string; group: string; condition: string; minutes?: number; unit?: string | null; time_zone?: string | null; off?: boolean; commit?: boolean };
+export type QualityLearn = "unusual" | "pattern" | "shift";
+export type QualityLevel = "low" | "normal" | "high";
+export type QualityCheckIn = { name: string; group: string; condition?: string; minutes?: number; unit?: string | null; time_zone?: string | null; method?: QualityLearn; level?: QualityLevel; off?: boolean; commit?: boolean };
 export type QualityCheckSet = { check: QualityCheck | null; before: string | null; note: string; committed: boolean; problems: string[] };
 export type QualityLook = {
   condition: string;
@@ -2119,7 +2123,7 @@ export type QualityLook = {
   points: number;
   checked: number;
   total: number;
-  found: { point_id: string; point: string; owner: string; unit: string | null; started_at: string; ended_at: string; samples: number; low: number | null; high: number | null }[];
+  found: { point_id: string; point: string; owner: string; unit: string | null; started_at: string; ended_at: string; samples: number; low: number | null; high: number | null; usual_low: number | null; usual_high: number | null }[];
   truncated: boolean;
   note: string;
   problems: string[];
@@ -2168,7 +2172,7 @@ export const qualityApi = {
   // as it is typed and says how many points it would check; a look tries it
   // over the building's last days and saves nothing.
   setCheck: (body: QualityCheckIn) => call<QualityCheckSet>("/api/quality/checks", { method: "POST", body: JSON.stringify(body) }),
-  lookCheck: (body: { building: string; group: string; condition: string; minutes?: number; unit?: string | null; time_zone?: string | null; days?: number }) =>
+  lookCheck: (body: { building: string; group: string; condition?: string; minutes?: number; unit?: string | null; time_zone?: string | null; method?: QualityLearn; level?: QualityLevel; days?: number }) =>
     call<QualityLook>("/api/quality/checks/look", { method: "POST", body: JSON.stringify(body) }),
   checkNames: (group: string, unit?: string | null) => call<QualityCheckNames>(`/api/quality/checks/names${q({ group, unit: unit ?? undefined })}`),
   undo: (correction: string) =>

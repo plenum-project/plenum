@@ -4359,6 +4359,36 @@ got there.
   - **Counts say what happened before how many points it touched.** The
     automatic cleaning count names outages and events first.
 
+- **2026-12-14, 0.37.0: checks that learn what is usual for a point.**
+  The third part of the cleaning work planned with 0.35.0 (there called
+  "the next release"; 0.36.0 went to another piece of work).
+  - **Medians and quartiles, not a model.** Unusual for the point, wrong
+    for the time of the week, moved and stayed: each is a comparison of
+    an hour's (a day's) median with the quartiles of the point's own
+    recent hours. A person can be told it in a sentence and shown the
+    usual range beside the reading. The store's own series functions
+    were considered and left: they differ between versions of the store,
+    and Plenum does not choose the version an owner runs.
+  - **A learned check is a saved check with a method in place of a
+    condition.** One list on the Rules tab, one kind of finding, the
+    same Change, Remove, look and cleaning. A sixth kind of finding
+    would have needed its own filter, words, suggestions and tools for
+    no gain to the person reading the list.
+  - **None when installed, and tried before it is saved.** These flag by
+    statistics, so some of what they flag is not wrong. The owner picks
+    the kind of point and the level after seeing 31 days of what it
+    would have flagged.
+  - **For a Brick class or one point.** Not for a kind of value: the
+    cost is the group's history read every hour.
+  - **They add to the list and clean nothing.** Automatic cleaning acts
+    only on findings Plenum has a suggestion for, and it has none for
+    these.
+  - **Not built:** a time zone for the pattern (UTC hours, with the hour
+    either side compared too); telling the weather from a fault;
+    keeping the hourly medians so a look does not read the samples
+    again, which is the first thing to do if these prove slow on a
+    large store.
+
 - **2026-12-14, 0.35.0: three more ways to fill, and a rule written as a
   formula on the page.** Automatic cleaning and the outage fill dealt
   with the short gap. What was left was the gap of hours, for which
