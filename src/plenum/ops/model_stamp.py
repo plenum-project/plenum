@@ -33,6 +33,7 @@ MAX_AGE_S = 600.0
 # table: `select watch_model('the_table')`).
 NOT_WATCHED = {
     "model_change": "this table",
+    "s223_check": "written by Plenum itself (the 223 check); no published area reads it",
     "activity": "written beside the change it names",
     "alert": "written by Plenum itself (alerts)",
     "diag_sample": "written by Plenum itself (diagnostics), each minute",

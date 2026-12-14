@@ -3956,3 +3956,11 @@ button.primary:disabled {
 .q-crit {
   display: block;
 }
+
+/* what flows along a feeds link (0.36.0): small, beside the link it is about */
+select.medium {
+  font-size: 12px;
+  padding: 1px 4px;
+  max-width: 170px;
+  vertical-align: baseline;
+}

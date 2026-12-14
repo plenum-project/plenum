@@ -201,9 +201,98 @@ def cmd_load_attributes(args: argparse.Namespace) -> int:
 
 def cmd_export_brick(args: argparse.Namespace) -> int:
     with connect(args.database_url) as conn:
-        r = ops.export_brick(conn, args.out, base=args.base)
+        r = ops.export_brick(conn, args.out, base=args.base, s223=args.s223)
     _emit(args, r, f"wrote {r.triples} triples to {r.path}")
     return 0
+
+
+def cmd_s223(args: argparse.Namespace) -> int:
+    """ASHRAE 223 beside Brick: the release, the Brick-to-223 classes, the
+    mediums, the check of a building and the export."""
+    a = args.action
+    with connect(args.database_url) as conn:
+        if a == "release":
+            r = ops.s223_release(conn)
+            fam = ", ".join(f"{n} {f}" for f, n in r.by_family.items())
+            text = (
+                f"{r.release}\n  {r.classes} classes: {fam}\n"
+                f"  {r.crosswalk} Brick classes have a 223 class ({r.own} set here)\n  the 223 "
+                + ("check can run" if r.validator else "check needs the s223 extra installed")
+            )
+            _emit(args, r, text)
+            return 0
+        if a == "load":
+            r = ops.s223_load(conn, file=args.file, by=_cli_actor(), commit=args.commit)
+            lines = []
+            if r.summary:
+                m = r.summary
+                lines.append(f"{m['release']} against {m['was']}")
+                lines.append(
+                    f"  {m['classes']} classes ({len(m['added'])} added, "
+                    f"{len(m['removed'])} removed)"
+                )
+                for x in m["mediums_in_use_removed"]:
+                    lines.append(f"  removed, on {x['links']} link(s): medium {x['medium']}")
+                for x in m["classes_in_use_removed"]:
+                    lines.append(f"  removed, in use: {x['brick']} is written as {x['s223']}")
+                lines.append(
+                    "loaded" if r.committed else "read, not loaded (load it with --commit)"
+                )
+            _emit(args, r, "\n".join(lines + r.notes), r.problems)
+            return 0 if r.ok else 1
+        if a == "crosswalk":
+            r = ops.s223_crosswalk(conn, args.q)
+            lines = [f"against {r.release}"]
+            for x in r.rows:
+                how = " (set here)" if x.own else f" (as {x.via})" if x.via else ""
+                to = f"s223:{x.s223}" if x.s223 else "no 223 class"
+                lines.append(f"  {x.entities:>6}  {x.brick} -> {to}{how}")
+            _emit(args, r, "\n".join(lines))
+            return 0
+        if a == "set-class":
+            r = ops.set_s223_class(
+                conn,
+                args.brick_class,
+                args.s223_class,
+                clear=args.clear,
+                by=_cli_actor(),
+                note=args.note,
+                commit=not args.dry_run,
+            )
+            text = (
+                f"{r.brick}: {r.before or 'no 223 class'} -> {r.after or 'no 223 class'} "
+                f"({r.entities} things) [{'written' if r.committed else 'dry run'}]"
+            )
+            _emit(args, r, text, r.problems)
+            return 0 if r.ok else 1
+        if a == "mediums":
+            r = ops.s223_mediums(conn, args.q)
+            lines = [f"{m.id:<34} {m.label}" for m in r.mediums]
+            _emit(args, r, "\n".join(lines))
+            return 0
+        if a == "check":
+            r = ops.s223_check(conn, args.building, by=_cli_actor(), keep=not args.no_keep)
+            if r.problems:
+                _emit(args, r, "", r.problems)
+                return 1
+            lines = [
+                f"{r.building} against {r.release}: {r.statements} statements, {r.seconds} s",
+                f"  {r.broken} against the standard, {r.missing} not recorded yet, "
+                f"{r.warnings} warning(s); {r.untyped} thing(s) with no 223 class",
+            ]
+            for g in r.groups:
+                what = "not recorded" if g["kind"] == "missing" else g["severity"]
+                lines.append(f"  {g['count']:>6}  {what}: {g['message']}")
+            _emit(args, r, "\n".join(lines))
+            return 0 if r.ok else 1
+        r = ops.export_223(conn, args.out, base=args.base, building=args.building)
+        _emit(
+            args,
+            r,
+            f"wrote {r.triples} triples to {r.path} ({r.typed} things with a 223 class, "
+            f"{r.untyped} without)",
+        )
+        return 0
 
 
 def cmd_validate_brick(args: argparse.Namespace) -> int:
@@ -2614,9 +2703,16 @@ def cmd_mech(args: argparse.Namespace) -> int:
             text = f"changed {args.target}: {r.after}"
         elif a in ("link", "unlink"):
             fn = ops.relate if a == "link" else ops.unrelate
-            r = fn(conn, args.subject, "hasPart" if args.part else "feeds", args.object, **kw)
+            more = {"medium": args.medium} if a == "link" and args.medium else {}
+            r = fn(
+                conn, args.subject, "hasPart" if args.part else "feeds", args.object, **kw, **more
+            )
             verb = "has as a part" if args.part else "feeds"
             text = f"{args.subject} {'' if a == 'link' else 'no longer '}{verb} {args.object}"
+        elif a == "medium":
+            r = ops.set_medium(conn, args.subject, args.object, args.medium, **kw)
+            now = (r.after.get("feeds") or {}).get("medium")
+            text = f"{args.subject} feeds {args.object}: " + (now or "no medium recorded")
         else:  # pragma: no cover - argparse refuses anything else
             raise ValueError(a)
         _emit(args, r, f"{text} [{'written' if r.committed else 'dry run'}]", r.problems)
@@ -3116,7 +3212,44 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("export-brick", help="write the model as a Brick Turtle file")
     s.add_argument("out")
     s.add_argument("--base", default="urn:plenum:", help="IRI base for entities")
+    s.add_argument(
+        "--s223",
+        action="store_true",
+        help="say it in ASHRAE 223 as well, on the same things: one file, both standards",
+    )
     s.set_defaults(func=cmd_export_brick)
+
+    s = sub.add_parser(
+        "s223",
+        help="ASHRAE 223 beside Brick: the release in use, loading another, which 223 class "
+        "each Brick class is written as, the mediums, the check of a building, the export",
+    )
+    xs = s.add_subparsers(dest="action", required=True)
+    xs.add_parser("release", help="the 223 release in use")
+    c = xs.add_parser(
+        "load",
+        help="read another 223 release file and say what it changes; --commit loads it",
+    )
+    c.add_argument("--file", help="223p.ttl from data.ashrae.org; omit for the packaged copy")
+    c.add_argument("--commit", action="store_true")
+    c = xs.add_parser("crosswalk", help="each Brick class in use and its 223 class")
+    c.add_argument("q", nargs="?", help="filter by name")
+    c = xs.add_parser("set-class", help="say which 223 class a Brick class is written as")
+    c.add_argument("brick_class")
+    c.add_argument("s223_class", nargs="?", help="omit for: this class has no 223 class here")
+    c.add_argument("--clear", action="store_true", help="back to what Plenum ships")
+    c.add_argument("--note")
+    c.add_argument("--dry-run", action="store_true")
+    c = xs.add_parser("mediums", help="what can flow along a feeds link")
+    c.add_argument("q", nargs="?", help="filter by name")
+    c = xs.add_parser("check", help="check one building against 223's rules")
+    c.add_argument("building")
+    c.add_argument("--no-keep", action="store_true", help="do not replace the last kept check")
+    c = xs.add_parser("export", help="write the model, or one building, as 223 Turtle")
+    c.add_argument("out")
+    c.add_argument("--building")
+    c.add_argument("--base", default="urn:plenum:", help="IRI base for entities")
+    s.set_defaults(func=cmd_s223)
 
     s = sub.add_parser("validate-brick", help="SHACL-validate the model, or a Turtle export")
     s.add_argument("file", nargs="?", help="a Turtle file; omit to validate the database")
@@ -4179,7 +4312,22 @@ def main(argv: list[str] | None = None) -> int:
             action="store_true",
             help="OBJECT is a part of SUBJECT, or is on the loop SUBJECT, or is a loop of it",
         )
+        if name == "link":
+            c.add_argument(
+                "--medium",
+                help="what flows along a feeds link, a medium of ASHRAE 223: air, "
+                "Water-ChilledWater (`plenum s223 mediums` lists them)",
+            )
         c.add_argument("--dry-run", action="store_true")
+    c = ms.add_parser(
+        "medium",
+        help="say what flows along SUBJECT feeds OBJECT (a medium of ASHRAE 223); "
+        "with no MEDIUM, take it away",
+    )
+    c.add_argument("subject")
+    c.add_argument("object")
+    c.add_argument("medium", nargs="?")
+    c.add_argument("--dry-run", action="store_true")
     c = ms.add_parser(
         "import",
         help="build equipment from a table (CSV or .xlsx): a dry run unless --commit",

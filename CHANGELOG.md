@@ -51,6 +51,55 @@ Install the wheel, run `plenum migrate` (migration 0081 adds two columns
 to `quality_check`; nothing stored changes), restart `plenum-web`.
 Reconnect an AI client to see the new parameters. The node packages are
 unchanged but for the version number.
+## 0.36.0
+
+### ASHRAE Standard 223, beside Brick
+
+ASHRAE published Standard 223 as 223-2026. Plenum now holds it beside
+Brick: the same model is written and checked in both standards. Brick stays
+the ontology you build in, and nothing you have built changes.
+
+- **The standard ships with Plenum.** Its ontology is loaded from the
+  standard's own file, and a copy is inside the install, so there is
+  nothing to download. Every class and medium Plenum knows of 223 comes
+  from that file.
+- **Each thing has a 223 class.** An air handler is also an
+  `s223:AirHandlingUnit`, a room an `s223:PhysicalSpace`, a point a 223
+  property. Plenum ships the table that says which; an owner can answer
+  differently for a class.
+- **Say what flows along a link.** On Mechanical, every link under Feeds
+  and Fed by now has a list: air, chilled water, hot water, steam, natural
+  gas and the rest of 223's mediums. Pick it where you know it. Plenum
+  never guesses one.
+- **Export in 223, or in both.** `plenum s223 export` writes the model in
+  223. `plenum export-brick --s223` writes one file with Brick and 223 on
+  the same things.
+- **Check a building against 223's rules**, on the Ontology check page.
+  The result keeps two things apart: what the model says that 223 does not
+  accept, and what 223 asks for that is not recorded yet.
+- **The published tables say it too.** A feeds link carries its medium, a
+  chain carries it when every link of it has the same one, and each type
+  names its 223 class. No table was added and none changed shape, so what
+  reads the store today reads it tomorrow.
+- **A later release of the standard is a file.** An admin checks it on the
+  Ontology check page, sees what it would change, and loads it.
+
+**What it does not do yet.** 223 also describes each equipment's inlets and
+outlets and the ducts and pipes between them. Plenum does not record those
+yet and never makes them up, so the 223 check lists them as "not recorded
+yet" for every equipment. Reading a complete 223 file in, with all of that,
+is the next 223 release. [`docs/ashrae-223.md`](docs/ashrae-223.md) says
+exactly what is covered.
+
+For an assistant: new tools `s223_release`, `s223_load`, `s223_crosswalk`,
+`set_s223_class`, `s223_mediums`, `set_medium`, `s223_check` and
+`export_223`; `relate` takes a `medium` and `export_brick` takes `s223`.
+
+Upgrading: install the wheel, `plenum migrate`, restart `plenum-web`.
+Migration 0080 adds the 223 tables and one column to `relationship`;
+`migrate` also loads the packaged 223 release. To run the 223 check, install
+the wheel with the `s223` extra. Publish a building again to fill the new
+columns. The node packages are unchanged but for the version number.
 
 ## 0.35.0
 

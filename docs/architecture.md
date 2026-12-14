@@ -118,10 +118,18 @@ Haystack data and adapt it to Brick. A system that speaks Haystack is a
 data source, its
 points and history are read and placed in the Brick model, and its tags
 are not kept as the model. An attribute
-records the Haystack name it corresponds to, where there is one. ASHRAE
-Standard 223 (published as 223-2026; its ontology is free under Apache 2.0)
-is the standard we watch but don't export to yet: `decisions.md`, 2026-12-09,
-says what Plenum already holds for it and what it lacks.
+records the Haystack name it corresponds to, where there is one.
+
+ASHRAE Standard 223 (published as 223-2026; its ontology is free under
+Apache 2.0) is held beside Brick since 0.36.0. Its ontology is loaded from
+the standard's own file, the way Brick's is, and a copy ships inside Plenum.
+Each Brick class has the 223 class it is written as, a `feeds` link can say
+what flows along it in 223's mediums, the model exports in 223 alone or in
+both standards on the same things, and a building is checked against 223's
+rules. What 223 describes and Plenum does not hold yet (each equipment's
+inlets and outlets, and the ducts and pipes between them) is never made up:
+the check reports it as not recorded. [`ashrae-223.md`](ashrae-223.md) has
+the whole of it.
 
 "Brick-modeled" is structural, not a column name: the tables export to an RDF
 graph (`plenum export-brick`) that validates against Brick's SHACL shapes

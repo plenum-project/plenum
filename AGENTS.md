@@ -36,7 +36,9 @@ your task needs; you do not need all of it.
   model. VOLTTRON nodes (live data) and ClickHouse (publishing, Data
   quality, Trends) are added when wanted; `docs/deploy.md` says which
   pages need which.
-- **Extras.** `plenum brick-load` needs the `brick` extra; learning BACnet
+- **Extras.** `plenum brick-load` needs the `brick` extra; the ASHRAE 223
+  check needs `s223` (223 itself ships inside Plenum: `docs/ashrae-223.md`);
+  learning BACnet
   devices needs `bacnet`. Runbook section 2 has the table.
 - **Every page and API call needs a signed-in user.** No account ships.
   The first admin is made on the host: `plenum user add NAME --role admin`.

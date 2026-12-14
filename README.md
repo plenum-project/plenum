@@ -66,8 +66,8 @@ another platform. Plenum is the owner-side alternative: a small, open ingest and
 modeling layer that an owner runs on their own hardware. Postgres is where the
 model is built and the data is cleaned; an OLAP store (ClickHouse first) is the
 only thing downstream consumers read. The model is Brick, an open ontology with
-formal classes and relationships that can be validated, and ASHRAE Standard 223
-is the direction it grows in. Plenum is built to read many data sources and
+formal classes and relationships that can be validated, with ASHRAE Standard 223
+held beside it: the same model is written and checked in both. Plenum is built to read many data sources and
 the vocabularies they come in, Haystack among them, and translate them into
 that one model. Every fact carries its provenance so gaps are a query, not a
 guess. See

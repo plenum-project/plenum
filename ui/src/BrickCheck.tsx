@@ -9,6 +9,7 @@ import {
   type BrickUpgradeSummary,
 } from "./api";
 import { can, useMe } from "./auth";
+import Standard223 from "./S223Check";
 
 // The ontology check (named so in 0.17.7, on its own page: it covers the
 // whole model, and the ontology may not always be Brick alone), and the
@@ -503,6 +504,7 @@ export default function BrickCheck() {
           </table>
         </div>
       ) : null}
+      <Standard223 />
     </>
   );
 }

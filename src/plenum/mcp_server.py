@@ -379,6 +379,7 @@ ADMIN_TOOLS = frozenset(
         "migrate",
         "brick_load",
         "brick_upgrade",
+        "s223_load",
         "diagnostics",
         "add_sync_source",
         "renew_sync_token",
@@ -716,12 +717,18 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
 
     @server.tool(
         annotations=READ,
-        description="Export the model as Brick Turtle to `out` (or just count triples).",
+        description=(
+            "Export the model as Brick Turtle to `out` (or just count triples). s223=true says "
+            "it in ASHRAE 223 as well, on the same things: one file for a reader of either "
+            "standard."
+        ),
     )
     @guard
-    def export_brick(out: str | None = None, base: str = "urn:plenum:") -> dict[str, Any]:
+    def export_brick(
+        out: str | None = None, base: str = "urn:plenum:", s223: bool = False
+    ) -> dict[str, Any]:
         with db() as conn:
-            return ops.export_brick(conn, out, base=base).to_dict()
+            return ops.export_brick(conn, out, base=base, s223=s223).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -789,6 +796,132 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             return ops.brick_upgrade_check(
                 conn, Path(file).read_bytes(), Path(file).name, by
             ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Which ASHRAE Standard 223 release the model is written and checked against: the "
+            "copy packaged with Plenum or a file that was loaded (`release` says it in words), "
+            "how many classes it has by family (Equipment, Medium, Connection ...), how many "
+            "Brick classes have a 223 class, and `validator`: whether the 223 check can run on "
+            "this host (the s223 extra). Brick stays the model's ontology; 223 is a second "
+            "standard the same model is said in."
+        ),
+    )
+    @guard
+    def s223_release() -> dict[str, Any]:
+        with db() as conn:
+            return ops.s223_release(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Load another ASHRAE 223 release: `file` is the standard's ontology (223p.ttl from "
+            "data.ashrae.org, in the uploads folder); with no file, go back to the copy packaged "
+            "with Plenum. The dry run reads the file and `summary` says what it changes for this "
+            "model: classes `added` and `removed`, and of the removed ones, mediums recorded on "
+            "links (`mediums_in_use_removed`) and 223 classes things are written as "
+            "(`classes_in_use_removed`). commit=true, on the person's go, makes it the release "
+            "in use. Nothing of the model changes; run s223_check after."
+        ),
+    )
+    @guard
+    def s223_load(file: str | None = None, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.s223_load(conn, file=file, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Each Brick class the model uses and the ASHRAE 223 class it is written as in the "
+            "223 export and check: the nearest class it is, or is a kind of, that has one (`via` "
+            "names that class when it is one above). `own` marks an owner's answer; `without` "
+            "counts classes in use with no 223 class. `q` filters by name."
+        ),
+    )
+    @guard
+    def s223_crosswalk(q: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.s223_crosswalk(conn, q).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Say which ASHRAE 223 class one Brick class is written as (and the classes under it "
+            "with no answer of their own): `s223_class` by name (Fan, s223:SingleDuctTerminal), "
+            "or leave it out for 'this class has no 223 class here'. clear=true takes the "
+            "owner's answer away, back to what Plenum ships. A Brick equipment class takes a 223 "
+            "Equipment class, a point class a Property, a location a PhysicalSpace or Zone, a "
+            "loop or system a System. `entities` is how many things it touches. Dry run unless "
+            "commit=true."
+        ),
+    )
+    @guard
+    def set_s223_class(
+        brick_class: str,
+        s223_class: str | None = None,
+        clear: bool = False,
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_s223_class(
+                conn, brick_class, s223_class, clear=clear, by="agent", note=note, commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "What can flow along a feeds link: the mediums of the ASHRAE 223 release in use "
+            "(air, chilled water, hot water, steam, natural gas, electricity, refrigerants ...), "
+            "the common ones first (`common`). `id` is what set_medium and relate take. `q` "
+            "filters by name."
+        ),
+    )
+    @guard
+    def s223_mediums(q: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.s223_mediums(conn, q).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Check one building against the rules of the ASHRAE 223 release in use. `broken`: "
+            "what the model says that the standard refuses; these are worth fixing. `missing`: "
+            "what the standard requires that the model does not hold. Most are what Plenum does "
+            "not record yet (each equipment's inlets and outlets, the ducts and pipes between "
+            "them, a quantity kind on each point): report them as not recorded, never as "
+            "failures. `groups` has each kind of finding with a count and a few of the things "
+            "it is about. `typed` and `untyped` count things with and without a 223 class "
+            "(s223_crosswalk). The check runs either way and takes seconds; commit=true keeps "
+            "the result as the building's last check, shown on the Ontology check page. With "
+            "no `building`: the release in use and every building's last kept check."
+        ),
+    )
+    @guard
+    def s223_check(building: str | None = None, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            if building is None:
+                return ops.s223_checks(conn).to_dict()
+            return ops.s223_check(conn, building, by="agent", keep=commit).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Export the model, or one `building` of it, as ASHRAE 223 Turtle to `out` (or just "
+            "count triples): each thing with its 223 class, spaces and parts by containment, "
+            "where equipment is, what is on each loop and system, points as 223 properties with "
+            "units and BACnet references, equipment that feeds equipment as connected. Nothing "
+            "Plenum does not hold is written (no inlets, outlets or ducts). For Brick and 223 "
+            "in one file use export_brick with s223=true."
+        ),
+    )
+    @guard
+    def export_223(
+        out: str | None = None, base: str = "urn:plenum:", building: str | None = None
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.export_223(conn, out, base=base, building=building).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -3753,7 +3886,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "never space to space. `subject hasPart object`: an equipment and its part (one "
             "whole), a loop and an equipment on it (an equipment may be on several loops), or a "
             "system and its loop — always say hasPart: what a plant, a loop or a system groups "
-            "is stored as rec:includes, which is how Brick says it. Dry run unless commit=true."
+            "is stored as rec:includes, which is how Brick says it. `medium`, on a feeds link "
+            "only and only when the person or a document says it: what flows along the link, a "
+            "medium of ASHRAE 223 (Fluid-Air, or its label air; s223_mediums lists them). Dry "
+            "run unless commit=true."
         ),
     )
     @guard
@@ -3763,10 +3899,42 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         predicate: str = "feeds",
         note: str | None = None,
         commit: bool = False,
+        medium: str | None = None,
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.relate(
-                conn, subject, predicate, object, by="agent", note=note, commit=commit
+                conn,
+                subject,
+                predicate,
+                object,
+                by="agent",
+                note=note,
+                commit=commit,
+                medium=medium,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Say what flows along one existing `subject feeds object` link: `medium` is a medium "
+            "of ASHRAE 223 by its name (Fluid-Air, Water-ChilledWater, Water-HotWater, "
+            "Water-Steam) or its label (air, chilled water); s223_mediums lists them. Leave "
+            "`medium` out to take it away. Record only what the person or a document says: "
+            "never work a medium out from names or classes. The published serves table carries "
+            "it where every link of a chain has the same one. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_medium(
+        subject: str,
+        object: str,
+        medium: str | None = None,
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_medium(
+                conn, subject, object, medium, by="agent", note=note, commit=commit
             ).to_dict()
 
     @server.tool(

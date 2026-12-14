@@ -530,7 +530,7 @@ halves, because they catch different things.
 ## Out of scope for 1.0
 
 COV subscription (R-11), controller writes (R-12), virtual points beyond
-meter totals (R-18 partial), ASHRAE 223 export.
+meter totals (R-18 partial), reading a complete ASHRAE 223 file in (223 beside Brick, its export and check are in 0.36.0: `ashrae-223.md`).
 
 ## Open questions
 

@@ -343,11 +343,15 @@ SERVES = Table(
         _c(
             "medium",
             "text",
-            "The medium of the loop every equipment on the chain is on, when there is "
-            "exactly one such medium (all on a chilled water loop: chilled water). It says "
-            "they share that loop, not that the chain is its piping. Null when they share "
-            "none or more than one (an air handler and a reheat box share air and hot "
-            "water): read loop_member then.",
+            "What flows along the chain, when that is known. Where a person recorded a "
+            "medium on every link of the chain and it is the same one on all of them, that "
+            "medium (air, chilled water, hot water, steam ...; the words of ASHRAE 223's "
+            "mediums). Otherwise the medium of the loop every equipment on the chain is on, "
+            "when there is exactly one such medium (all on a chilled water loop: chilled "
+            "water), which says they share that loop, not that the chain is its piping. Null "
+            "when neither gives one answer (a plant feeds an air handler chilled water and "
+            "the air handler feeds a box air): read relationship.medium for each link, or "
+            "loop_member.",
         ),
         _c("hops", "int", "Links in the shortest chain. 1 is a direct link.", True),
         _c(
@@ -624,6 +628,14 @@ CLASS = Table(
         ),
         _c("parent_class_id", "text", "The type it is a kind of. Null at the top."),
         _c("origin", "text", "brick, rec or owner.", True),
+        _c(
+            "s223_class_id",
+            "text",
+            "The ASHRAE Standard 223 class things of this type are written as "
+            "(s223:AirHandlingUnit, s223:TerminalUnit, s223:PhysicalSpace), from the nearest "
+            "type it is or is a kind of that has one. Null when none does. The same thing "
+            "said in a second standard: filter and group by class_id as before.",
+        ),
         _PUBLISH_NO,
     ),
     order=("class_id",),
@@ -676,6 +688,14 @@ RELATIONSHIP = Table(
         ),
         _c("object_id", "id", "The thing the link points at.", True),
         _c("object_name", "text", "Its display name.", True),
+        _c(
+            "medium",
+            "text",
+            "On a feeds link only: what flows along it (air, chilled water, hot water, steam, "
+            "natural gas ...), where a person recorded it, in the words of ASHRAE 223's "
+            "mediums. Null on every other link, and on a feeds link nobody has said it for: "
+            "null means not recorded, never 'nothing flows'.",
+        ),
         _c("subject_building_id", "id", "The subject's building. Null for a site."),
         _c("subject_building_code", "text", "That building's code."),
         _c("object_building_id", "id", "The object's building. Null for a site."),
