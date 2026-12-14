@@ -55,7 +55,7 @@ The box names the 223 release in use. A copy ships with Plenum, so there is noth
 
 1. In the table, find the building and click **Check**. It takes a few seconds; a very large building takes longer.
 2. Read the three numbers:
-   - **Against the standard**: what the model says that 223 does not accept. These are worth fixing, where the model was built.
+   - **Against the standard**: what the model says that 223 does not accept. These are worth fixing, where the model was built. Where a finding is about more than one thing, X is the thing listed under it and Y and Z are the other things the rule names.
    - **Not recorded yet**: what 223 asks for that is not in the model. 223 describes each equipment's inlets and outlets and the ducts and pipes between them. Plenum does not record those yet and does not make them up, so every air handler, box and chiller is listed here. This is expected and is not a fault of your model.
    - **No 223 class**: things whose Brick class has no 223 class.
 3. Click **Show** for each kind of finding, with a count and a few of the things it is about.

@@ -609,6 +609,7 @@ def _detect(
     floor: dt.datetime,
     live: bool,
     cur: psycopg.Cursor | None = None,
+    since: dt.datetime | None = None,
 ) -> tuple[list[_Found], set[str], dict[str, float]]:
     """What the five checks find in (scan_from, to]. `live`: the window ends
     at the newest samples, so what reaches its end is still going on. Also
@@ -715,7 +716,7 @@ def _detect(
         from plenum.ops import quality_checks
 
         newest = {pid: last for pid, (_first, last) in seen.items()} if live else None
-        found += quality_checks.detect(cur, store, points, scan_from, to, newest)
+        found += quality_checks.detect(cur, store, points, scan_from, to, newest, since)
     return found, set(seen), rolls
 
 
@@ -969,7 +970,7 @@ def _check_building(
         live = to == newest
         scan_from = max(floor, at - overlap)
         with conn.cursor() as cur:
-            found, _seen, rolls = _detect(store, points, scan_from, to, floor, live, cur)
+            found, _seen, rolls = _detect(store, points, scan_from, to, floor, live, cur, at)
             new, gone = _merge(cur, one.id, points, found, scan_from, live, asked=False, to=to)
             _tally(cur, store, one.id, points, at, to, floor)
             _rolls(cur, rolls)
@@ -1152,7 +1153,7 @@ def check_range(
             scan_from = at - overlap
             with conn.cursor() as cur:
                 found, _, rolls = _detect(
-                    store, points, scan_from, to, scan_from, live=False, cur=cur
+                    store, points, scan_from, to, scan_from, live=False, cur=cur, since=at
                 )
                 # only what touches the range asked for
                 found = [f for f in found if (f.end or to) > result.start]
@@ -1454,6 +1455,12 @@ def _words(kind: str, unit: str | None, samples: int, detail: dict, seconds: flo
     if kind == "custom":
         low, high = detail.get("min"), detail.get("max")
         read = f"read {_g(low)}{u}" if low == high else f"read {_g(low)} to {_g(high)}{u}"
+        if detail.get("method"):
+            # a check that learns: the hours it flagged, against what was usual
+            usual = (detail.get("usual_low"), detail.get("usual_high"))
+            where = "" if None in usual else f" where {_g(usual[0])} to {_g(usual[1])} is usual"
+            name = detail.get("name") or "a check since removed"
+            return f"{name}: {read}{where}, over {_span(seconds)}"
         over = f"{samples:,} samples over {_span(seconds)}" if samples > 1 else "one sample"
         return f"{detail.get('name') or 'a check since removed'}: {read}, {over}"
     if kind == "spike":

@@ -28,6 +28,12 @@ standard is taken.
 - **Writes the model in 223.** `plenum s223 export` writes 223 alone;
   `plenum export-brick --s223` writes one file in which each thing has its
   Brick class and its 223 class, Brick's relations and 223's.
+  One thing is said differently in 223 than in Brick. 223 does not let a
+  part inside a unit be connected straight to equipment outside that unit:
+  the unit is what is connected. So where the model says a fan inside an
+  air handler feeds a box, the 223 file says the air handler is connected
+  to the box. The Brick side of the file keeps the link on the fan, as
+  recorded.
 - **Checks a building against 223's own rules**, on the Ontology check
   page or with `plenum s223 check`.
 - **Publishes what it knows.** In the analytics store, `relationship` has a

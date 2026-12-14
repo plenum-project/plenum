@@ -320,3 +320,46 @@ def test_223_over_http_and_the_command_line(demo, capsys):
     assert code == 0 and "Fluid-Air" in out and "dry run" in out
     code, out = run("s223", "mediums", "steam")
     assert code == 0 and "Water-Steam" in out
+
+
+# last in the file: it leaves a fan in the module's sample building
+def test_a_part_that_feeds_outside_its_unit_is_said_on_the_unit(demo):
+    """223 does not let a part inside a unit be connected straight to what is outside it."""
+    from plenum.s223.export import _outside, export_graph
+
+    inside = {"fan": "ahu", "motor": "fan", "coil": "ahu", "damper": "box"}
+    assert _outside("fan", "box", inside) == ("ahu", "box")
+    assert _outside("motor", "damper", inside) == ("ahu", "box")
+    assert _outside("fan", "coil", inside) == ("fan", "coil")  # both inside the same unit
+    assert _outside("motor", "coil", inside) == ("fan", "coil")
+    assert _outside("ahu", "fan", inside) is None  # a unit and its own part
+    assert _outside("ahu", "box", {}) == ("ahu", "box")
+
+    from plenum.s223.validate import _lettered
+
+    told = (
+        "<urn:t:0a-1> should not be fed by <urn:t:0b-2> because <urn:t:0c-3> contains <urn:t:0a-1>."
+    )
+    assert (
+        _lettered(told, "urn:t:", "urn:t:0a-1") == "X should not be fed by Y because Z contains X."
+    )
+
+    pytest.importorskip("shifty")
+    s223_load.ensure_loaded(demo)
+    demo.commit()
+    ahu, box = _link(demo)
+    fan = ops.add_equipment(
+        demo, "Fan In The Unit", "brick:Supply_Fan", part_of=ahu, by="t", commit=True
+    )
+    assert fan.committed, fan.problems
+    fan_id = next(e.id for e in ops.mechanical(demo).equipment if e.name == "Fan In The Unit")
+    assert ops.relate(demo, fan_id, "feeds", box, by="t", commit=True).committed
+    try:
+        g, _ = export_graph(demo, "urn:t:")
+        said = {(str(s), str(o)) for s, o in g.subject_objects(s223_load.S223.connectedTo)}
+        assert (f"urn:t:{ahu}", f"urn:t:{box}") in said
+        assert not any(fan_id in pair[0] or fan_id in pair[1] for pair in said)
+        building = ops.s223_checks(demo).buildings[0]
+        assert ops.s223_check(demo, building.building_id, by="t", keep=False).broken == 0
+    finally:
+        ops.unrelate(demo, fan_id, "feeds", box, by="t", commit=True)

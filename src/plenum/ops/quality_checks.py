@@ -29,6 +29,10 @@ keeps no time zone for a building. `average(n)` is over the samples of
 the n minutes up to each one; a run reads that much further back so the
 first samples it checks have their whole average.
 
+A check may instead be one of the three that learn what is usual for a
+point (0.37.0, `plenum.ops.quality_learn`): it has a `method` and a
+`level` and no condition, and is otherwise a check like any other.
+
 A check is used from the next run, on new samples, as a sensitivity rule
 is. One turned off or removed stops finding; what it found stays, and a
 finding still going on ends there.
@@ -46,7 +50,7 @@ import psycopg
 
 from plenum import formula
 from plenum.ops import publish as core
-from plenum.ops import quality, sampling
+from plenum.ops import quality, quality_learn, sampling
 from plenum.ops import quality_rules as rules_ops
 from plenum.ops.results import Result
 from plenum.publish.clickhouse import Given, Store, StoreError
@@ -111,6 +115,8 @@ class Check:
     set_by: str | None = None
     set_at: dt.datetime | None = None
     time_zone: str | None = None  # where its hour and weekday are read
+    method: str | None = None  # a check that learns (`quality_learn.METHODS`): no condition
+    level: str | None = None  # low | normal | high: how readily it flags
     group: str = ""  # as it is asked for
     group_words: str = ""
     words: str = ""  # the condition, and how long, as a sentence
@@ -131,6 +137,8 @@ def _span(minutes: float) -> str:
 
 
 def check_words(c: Check) -> str:
+    if c.method:
+        return quality_learn.words(c.method, c.level or "normal", c.minutes)
     return (
         c.condition
         + (f", for {_span(c.minutes)} or more" if c.minutes else "")
@@ -157,7 +165,7 @@ def zone(name: str | None) -> str | None:
 
 _COLUMNS = (
     "id::text, name, target, class_curie, value_kind, point_id::text, unit, condition, "
-    "for_s, off, set_by, set_at, time_zone"
+    "for_s, off, set_by, set_at, time_zone, method, level"
 )
 
 
@@ -187,9 +195,11 @@ def _group_words(cur: psycopg.Cursor, c: Check) -> tuple[str, str]:
 
 def _check(cur: psycopg.Cursor, row: tuple) -> Check:
     c = Check(*row[:8], minutes=row[8] / 60, off=row[9], set_by=row[10], set_at=row[11])
-    c.time_zone = row[12]
+    c.time_zone, c.method, c.level = row[12], row[13], row[14]
     c.group, c.group_words = _group_words(cur, c)
     c.words = check_words(c)
+    if c.method:
+        return c
     try:
         formula.parse(c.condition)
     except formula.FormulaError as exc:
@@ -266,6 +276,13 @@ def members(
     return out, len(group)
 
 
+def learners(c: Check, points: list[quality._Point], above: dict[str, dict[str, int]]) -> list[str]:
+    """The points of `points` a check that learns runs on."""
+    return [
+        p.id for p in points if quality_learn.checks(p) and _in_group(c, p, above.get(p.cls, {}))
+    ]
+
+
 def _sql(f: formula.Formula, time_zone: str | None = None) -> str:
     n = len(f.refs)
     keys = "".join(f", p.k{i} AS k{i}" for i in range(n))
@@ -330,16 +347,23 @@ def detect(
     scan_from: dt.datetime,
     to: dt.datetime,
     newest: dict[str, dt.datetime] | None,
+    since: dt.datetime | None = None,
 ) -> list[quality._Found]:
     """What the saved checks find in a window, as the five checks' findings
     are given. `newest`: each point's newest sample when the window reaches
-    them, so what holds there is still going on."""
+    them, so what holds there is still going on. `since`: where the samples
+    not yet checked begin (a run reads further back than that, to join what
+    it finds to what came before); a check that learns looks only when an
+    hour, or a day, has ended since then."""
     checks = [c for c in load(cur) if not c.off and not c.problem]
     if not checks:
         return []
     above = quality._above(cur, {p.cls for p in points})
     out: list[quality._Found] = []
     for c in checks:
+        if c.method:
+            out += _learned(store, c, learners(c, points, above), since or scan_from, to)
+            continue
         f = formula.parse(c.condition)
         who, _ = members(cur, c, f, points, above)
         runs: dict[str, list[quality._Found]] = {}
@@ -362,6 +386,32 @@ def detect(
                 if newest and pid in newest and newest[pid] - one.end <= quality._AGAIN:
                     one.end = None
                 out.append(one)
+    return out
+
+
+def _learned(
+    store: Store, c: Check, who: list[str], since: dt.datetime, to: dt.datetime
+) -> list[quality._Found]:
+    """What a check that learns finds in the hours (days) that ended in
+    (since, to]. It reads the hours before as well, so a stretch that has
+    only now lasted long enough is seen whole."""
+    if not who or not quality_learn.steps(c.method, since, to):
+        return []
+    back = dt.timedelta(seconds=c.for_s + 2 * quality_learn._STEP[c.method])
+    out = []
+    for r in quality_learn.found(store, c.method, c.level, who, since - back, to, c.for_s):
+        if r.end <= since:
+            continue  # all of it was looked at before
+        detail = {
+            "check": c.id,
+            "name": c.name,
+            "min": r.low,
+            "max": r.high,
+            "method": c.method,
+            "usual_low": r.usual_low,
+            "usual_high": r.usual_high,
+        }
+        out.append(quality._Found(r.point, "custom", r.start, r.end, r.samples, detail, check=c.id))
     return out
 
 
@@ -388,6 +438,9 @@ def _covered(cur: psycopg.Cursor, checks: list[Check]) -> None:
     above = quality._above(cur, {p.cls for p in points})
     for c in checks:
         if c.problem:
+            continue
+        if c.method:
+            c.points = c.checked = len(learners(c, points, above))
             continue
         who, c.points = members(cur, c, formula.parse(c.condition), points, above)
         c.checked = len(who)
@@ -501,6 +554,13 @@ _NOTE = (
 )
 
 
+_NOTE_LEARNED = (
+    "Used from the next hour that ends (the next day, for a shift), on new samples. A "
+    "point is left alone until it has enough history to say what is usual. To see what "
+    "it would have found in samples already checked, look with it over a range first."
+)
+
+
 def _draft(
     cur: psycopg.Cursor,
     name: str,
@@ -510,8 +570,12 @@ def _draft(
     unit: str | None,
     problems: list[str],
     time_zone: str | None = None,
+    method: str | None = None,
+    level: str | None = None,
 ) -> tuple[Check | None, formula.Formula | None]:
     """A check as asked for, not saved; what is wrong with it goes on `problems`."""
+    if (method or "").strip():
+        return _draft_learned(cur, name, group, condition, minutes, unit, problems, method, level)
     f = None
     try:
         f = formula.parse(condition)
@@ -548,6 +612,52 @@ def _draft(
     return c, f
 
 
+def _draft_learned(
+    cur: psycopg.Cursor,
+    name: str,
+    group: str,
+    condition: str,
+    minutes: float | None,
+    unit: str | None,
+    problems: list[str],
+    method: str,
+    level: str | None,
+) -> tuple[Check | None, None]:
+    """A check that learns, as asked for."""
+    method, level = method.strip().lower(), (level or "normal").strip().lower()
+    if method not in quality_learn.METHODS:
+        problems.append("method is one of " + ", ".join(quality_learn.METHODS))
+        return None, None
+    if level not in quality_learn.LEVELS:
+        problems.append("level is one of " + ", ".join(quality_learn.LEVELS))
+    if (condition or "").strip():
+        problems.append("a check that learns takes no condition: give a method or a condition")
+    if method == "shift":
+        minutes = 0  # it is always of two days
+    elif minutes is None:
+        minutes = quality_learn.DEFAULT_MINUTES[method]
+    minutes = float(minutes)
+    if not 0 <= minutes <= MAX_MINUTES or minutes % 60:
+        problems.append(f"minutes is whole hours here, from 0 to {MAX_MINUTES:,} (a week)")
+    try:
+        target, curie, kind, pid = rules_ops._group(cur, group)
+    except ValueError as exc:
+        problems.append(str(exc))
+        return None, None
+    if target == "kind":
+        problems.append(
+            "a check that learns is for a Brick point class or one point: reading every "
+            "number in the building's history each hour is more than it is worth"
+        )
+    if target == "point" and unit:
+        problems.append("a check for one point takes no unit")
+    if problems:
+        return None, None
+    c = Check("", name, target, curie, kind, pid, (unit or "").strip() or None, "", minutes)
+    c.method, c.level = method, level
+    return c, None
+
+
 def set_quality_check(
     conn: psycopg.Connection,
     name: str,
@@ -559,6 +669,8 @@ def set_quality_check(
     by: str | None = None,
     commit: bool = False,
     time_zone: str | None = None,
+    method: str | None = None,
+    level: str | None = None,
 ) -> CheckResult:
     """Save a custom check, or change the one of that name. `group` is a
     kind of value (`number`, `bool`), a Brick point class (its points and
@@ -567,13 +679,21 @@ def set_quality_check(
     of a bad sample (`plenum.formula`); `minutes` is how long it must hold.
     `time_zone` (an IANA name) is needed when the condition names `hour`
     or `weekday`. `off=True` keeps the check and stops it finding. The dry run says how
-    many points it would check. Dry run unless `commit`."""
+    many points it would check. Dry run unless `commit`.
+
+    A check that learns what is usual for each point has no condition:
+    give `method` (`unusual`, `pattern` or `shift`; `quality_learn`) and
+    `level` (`low`, `normal`, `high`: how readily it flags) and leave
+    `condition` empty. Its group is a Brick point class or one point, and
+    its `minutes` are whole hours (two hours when not said)."""
     result = CheckResult()
     name = " ".join((name or "").split())
     if not 1 <= len(name) <= 80:
         result.problems.append("give the check a name, of at most 80 characters")
     with conn.cursor() as cur:
-        c, f = _draft(cur, name, group, condition, minutes, unit, result.problems, time_zone)
+        c, f = _draft(
+            cur, name, group, condition, minutes, unit, result.problems, time_zone, method, level
+        )
         if c is None:
             conn.rollback()
             return result
@@ -585,7 +705,8 @@ def set_quality_check(
             cur.execute(
                 "update quality_check set name = %s, target = %s, class_curie = %s, "
                 "value_kind = %s, point_id = %s, unit = %s, condition = %s, for_s = %s, "
-                "off = %s, set_by = %s, set_at = now(), time_zone = %s where id = %s",
+                "off = %s, set_by = %s, set_at = now(), time_zone = %s, method = %s, level = %s "
+                "where id = %s",
                 (
                     name,
                     c.target,
@@ -598,6 +719,8 @@ def set_quality_check(
                     off,
                     by,
                     c.time_zone,
+                    c.method,
+                    c.level,
                     was.id,
                 ),
             )
@@ -606,8 +729,8 @@ def set_quality_check(
             cid = str(uuid.uuid4())
             cur.execute(
                 "insert into quality_check (id, name, target, class_curie, value_kind, "
-                "point_id, unit, condition, for_s, off, set_by, time_zone) "
-                "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                "point_id, unit, condition, for_s, off, set_by, time_zone, method, level) "
+                "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (
                     cid,
                     name,
@@ -621,6 +744,8 @@ def set_quality_check(
                     off,
                     by,
                     c.time_zone,
+                    c.method,
+                    c.level,
                 ),
             )
         cur.execute(f"select {_COLUMNS} from quality_check where id = %s", (cid,))  # noqa: S608
@@ -629,6 +754,11 @@ def set_quality_check(
         k = result.check
         if not k.points:
             result.problems.append(f"no point in the store is in the group {k.group_words}")
+        elif not k.checked and k.method:
+            result.problems.append(
+                f"none of the {k.points} points in {k.group_words} is a number that "
+                "is not a counter"
+            )
         elif not k.checked:
             result.problems.append(
                 f"none of the {k.points} points in {k.group_words} has exactly one "
@@ -638,7 +768,7 @@ def set_quality_check(
         if result.problems:
             conn.rollback()
             return result
-        result.note = _NOTE
+        result.note = _NOTE_LEARNED if k.method else _NOTE
         if k.checked < k.points:
             result.note = (
                 f"{k.points - k.checked} of the {k.points} points in the group are not "
@@ -694,6 +824,8 @@ class Seen:
     samples: int
     low: float | None
     high: float | None
+    usual_low: float | None = None  # a check that learns: what was usual as it began
+    usual_high: float | None = None
 
 
 @dataclass
@@ -726,12 +858,16 @@ def look(
     unit: str | None = None,
     store: Store | None = None,
     time_zone: str | None = None,
+    method: str | None = None,
+    level: str | None = None,
 ) -> LookResult:
     """Where a condition held in a building's samples over a range, without
     saving anything: the one-time look, and the way to try a check before
     it is saved. `group`, `condition`, `minutes` and `unit` as in
-    `set_quality_check`. At most 31 days. Nothing is changed and no
-    finding is made."""
+    `set_quality_check`, and `method` and `level` in place of a condition
+    for a check that learns (its `low` and `high` are then of the hours it
+    flagged, with what was usual beside them). At most 31 days. Nothing is
+    changed and no finding is made."""
     from plenum.ops.edit import Ambiguous, _resolve
 
     result = LookResult()
@@ -750,7 +886,18 @@ def look(
         except (ValueError, Ambiguous) as exc:
             result.problems.append(str(exc))
             bid = None
-        c, f = _draft(cur, "a look", group, condition, minutes, unit, result.problems, time_zone)
+        c, f = _draft(
+            cur,
+            "a look",
+            group,
+            condition,
+            minutes,
+            unit,
+            result.problems,
+            time_zone,
+            method,
+            level,
+        )
         if bid is None or c is None or result.problems:
             conn.rollback()
             return result
@@ -758,7 +905,11 @@ def look(
         result.condition = check_words(c)
         points = quality._points(cur, bid)
         above = quality._above(cur, {p.cls for p in points})
-        who, result.points = members(cur, c, f, points, above)
+        if c.method:
+            who = learners(c, points, above)
+            result.points = len(who)
+        else:
+            who, result.points = members(cur, c, f, points, above)
         result.checked = len(who)
     conn.rollback()
     if not who:
@@ -775,7 +926,15 @@ def look(
             result.problems.append(str(exc))
             return result
     try:
-        rows = found(store, c, f, who, result.start, result.end)
+        if c.method:
+            runs = quality_learn.found(
+                store, c.method, c.level, who, result.start, result.end, c.for_s
+            )
+            usual = {(r.point, r.start): (r.usual_low, r.usual_high) for r in runs}
+            rows = [(r.point, r.start, r.end, r.samples, r.low, r.high) for r in runs]
+        else:
+            usual = {}
+            rows = found(store, c, f, who, result.start, result.end)
     except StoreError as exc:
         result.problems.append(str(exc))
         return result
@@ -787,7 +946,9 @@ def look(
     result.truncated = len(rows) > MAX_FOUND
     for pid, s, e, n, low, high in rows[:MAX_FOUND]:
         p = by_id[pid]
-        result.found.append(Seen(pid, p.name, p.owner, p.unit, s, e, n, low, high))
+        result.found.append(
+            Seen(pid, p.name, p.owner, p.unit, s, e, n, low, high, *usual.get((pid, s), ()))
+        )
     result.note = (
         f"{result.checked} of {result.points} points checked. Nothing was saved, and "
         "these are not findings."

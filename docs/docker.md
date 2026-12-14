@@ -166,6 +166,7 @@ at [`deploy.md`](deploy.md); a model built here can be carried over with
 
 | What you see | What to do |
 |---|---|
+| `Cannot connect to the Docker daemon` | Docker is installed and not running. Open the Docker app (on a Mac, `open -a Docker`), wait until it says the engine is running, then `docker compose up` again. |
 | `port is already allocated` | Something else uses 8420. `PLENUM_TRY_PORT=8421 docker compose up`, and open that port. |
 | The sign-in was printed and has scrolled away | `docker compose logs plenum` shows it again. |
 | The password is lost | `docker compose exec plenum plenum user password admin` asks for a new one (12 characters or more). |

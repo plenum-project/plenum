@@ -1322,19 +1322,24 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "any one sample counts. Each result is a point, the range, how many samples, and "
             "the lowest and highest value read. `checked` of `points` says how many of the "
             "group could be checked: a point whose equipment has no such [name], or more "
-            "than one, is not. Times are UTC."
+            "than one, is not. Times are UTC. With `method` and `level` in place of a "
+            "condition it tries a check that learns what is usual for each point (see "
+            "set_data_quality_check): `low` and `high` are then of the hours it flagged, "
+            "and `usual_low` and `usual_high` what would not have been."
         ),
     )
     @guard
     def look_for_data_quality(
         building: str,
         group: str,
-        condition: str,
         start: str,
         end: str,
+        condition: str = "",
         minutes: float | None = None,
         unit: str | None = None,
         time_zone: str | None = None,
+        method: str | None = None,
+        level: str | None = None,
     ) -> dict[str, Any]:
         with db() as conn:
             return quality_checks_ops.look(
@@ -1347,13 +1352,16 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 minutes=minutes,
                 unit=unit,
                 time_zone=time_zone,
+                method=method,
+                level=level,
             ).to_dict()
 
     @server.tool(
         annotations=READ,
         description=(
             "The saved custom data quality checks: each one's name, its group of points, "
-            "its condition, how long it must hold, whether it is off, and how many points "
+            "its condition (or, for a check that learns what is usual, its `method` and "
+            "`level`), how long it must hold, whether it is off, and how many points "
             "in the store it checks. The operator sees them on the Data quality page's "
             "Rules tab, with the rules, and can write, try, change and remove one there "
             "(Write a formula); by asking, a check is added or changed with "
@@ -1392,18 +1400,31 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "it would check; say that before commit=true. Used from the next run, on new "
             "samples. Whether equipment behaves well is fault detection, not data quality: "
             "a check is for a reading that is not a faithful record."
+            " A check that LEARNS what is usual for each point takes no condition: give "
+            "`method` and `level` instead. `method`: `unusual` (an hour far from what the "
+            "point read in the two weeks before), `pattern` (an hour far from what it reads "
+            "at that time of the week: a fan running at night) or `shift` (two days running "
+            "at a new level: a sensor that drifted, a setpoint changed). `level`: `low`, "
+            "`normal` or `high`, how readily it flags. Its group is a Brick point class or "
+            "one point, never a kind of value; `minutes` are whole hours (120 when not said; "
+            "`shift` takes none). It reads only numbers that are not counters, looks once an "
+            "hour is over (a day, for `shift`), and leaves a point alone until it has days of"
+            " history. Try one with look_for_data_quality before saving: none is there until "
+            "someone adds it."
         ),
     )
     @guard
     def set_data_quality_check(
         name: str,
         group: str,
-        condition: str,
+        condition: str = "",
         minutes: float | None = None,
         unit: str | None = None,
         off: bool = False,
         commit: bool = False,
         time_zone: str | None = None,
+        method: str | None = None,
+        level: str | None = None,
     ) -> dict[str, Any]:
         with db() as conn:
             return quality_checks_ops.set_quality_check(
@@ -1417,6 +1438,8 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 by="agent",
                 commit=commit,
                 time_zone=time_zone,
+                method=method,
+                level=level,
             ).to_dict()
 
     @server.tool(
