@@ -5,6 +5,20 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.33.1
+
+### Automatic cleaning counts on a large building
+
+On a building with a few thousand points, the Rules tab could not say
+what automatic cleaning would clean ("What it would clean was not
+counted", with an error from the analytics store), and the cleaning
+itself would have stopped the same way. Plenum asked the store about
+every point of the building in one question, which the store refuses
+above a certain length. It now asks a few hundred points at a time.
+
+Upgrading: install, restart `plenum-web`. No migration. The node
+packages are unchanged but for the version number.
+
 ## 0.33.0
 
 ### Automatic cleaning, and critical points
