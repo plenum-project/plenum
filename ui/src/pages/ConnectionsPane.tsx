@@ -20,6 +20,7 @@ const KIND_LABELS: Record<string, string> = {
   "distech-rest": "Distech REST",
   sync: "Sync sources",
   mqtt: "MQTT",
+  haystack: "Haystack",
 };
 
 export type DragPayload = { type: "point"; ids: string[]; connection: string };
@@ -81,7 +82,7 @@ export default function ConnectionsPane({
       .catch(() => setPoints([]));
   }, [openId, conns]);
 
-  const kinds = [...new Set([...conns.map((c) => c.kind), ...sources.map((s) => (s.via === "mqtt" ? "mqtt" : "sync"))])].sort();
+  const kinds = [...new Set([...conns.map((c) => c.kind), ...sources.map((s) => (s.via === "sender" ? "sync" : s.via))])].sort();
   const useKind = kinds.includes(kind) ? kind : ""; // a kind with no devices left shows all
   const f = filter.trim().toLowerCase();
   const shown = conns.filter(
@@ -90,7 +91,7 @@ export default function ConnectionsPane({
       (!f || c.label.toLowerCase().includes(f) || (c.group ?? "").toLowerCase().includes(f) || c.address.includes(f)),
   );
 
-  const shownSources = sources.filter((s) => (!useKind || useKind === (s.via === "mqtt" ? "mqtt" : "sync")) && (!f || s.label.toLowerCase().includes(f) || s.code.includes(f)));
+  const shownSources = sources.filter((s) => (!useKind || useKind === (s.via === "sender" ? "sync" : s.via)) && (!f || s.label.toLowerCase().includes(f) || s.code.includes(f)));
 
   return (
     <div className="panel conn-pane">

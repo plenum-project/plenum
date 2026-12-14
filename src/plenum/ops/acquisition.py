@@ -984,6 +984,7 @@ def connections(
                    cs.model, cs.learned_points, cs.bound_points, cs.learned_at,
                    cs.pushed_at, cs.last_sample_at, cs.route_unknown, cr.name,
                    k.check_ok, k.check_detail, k.checked_at, now(), sc.seen_at, sc.sender,
+                   hs.node_id is not null, ht.heard_at, ht.connected, ht.last_error,
                    mq.node_id is not null, ms.heard_at, ms.connected, ms.last_error
             from connection_status cs
             join acquisition_node a on a.id = cs.node_id
@@ -992,6 +993,8 @@ def connections(
             left join sync_contact sc on sc.node_id = cs.node_id
             left join mqtt_source mq on mq.node_id = cs.node_id
             left join mqtt_status ms on ms.node_id = cs.node_id
+            left join haystack_source hs on hs.node_id = cs.node_id
+            left join haystack_status ht on ht.node_id = cs.node_id
             where (%(node)s::uuid is null or cs.node_id = %(node)s::uuid)
               and (%(group)s::text is null or cs."group" = %(group)s)
             order by a.code, cs."group" nulls last, cs.label
@@ -1000,9 +1003,16 @@ def connections(
         )
         out = ConnectionsResult()
         for row in cur.fetchall():
-            *fields, check_ok, check_detail, checked_at, now, seen_at, sender = row[:-4]
+            *fields, check_ok, check_detail, checked_at, now, seen_at, sender = row[:-8]
+            haystack, read_at, signed_in, server_error = row[-8:-4]
             mqtt, heard_at, connected, broker_error = row[-4:]
             c = Connection(*fields)
+            if haystack:
+                c.status, c.status_detail, c.status_at = haystack_status(
+                    c.enabled, c.bound_points, read_at, bool(signed_in), server_error, now
+                )
+                out.connections.append(c)
+                continue
             if mqtt:
                 c.status, c.status_detail, c.status_at = mqtt_status(
                     c.enabled,
@@ -1112,6 +1122,31 @@ def sync_status(
 
 
 MQTT_SILENT_S = 120  # the listener reports every few seconds
+
+
+def haystack_status(
+    enabled: bool,
+    bound_points: int,
+    heard_at: datetime | None,
+    connected: bool,
+    server_error: str | None,
+    now: datetime,
+) -> tuple[str, str | None, datetime | None]:
+    """The status of one group of a Haystack source's points (0.34.0). Its
+    samples carry the server's own times and arrive a round behind, so a
+    group is not judged by its newest sample: it has failed when Plenum is
+    not reading (its reader is not running, or cannot sign in to the
+    server)."""
+    if not enabled:
+        return "disabled", "disabled in Plenum: its history is not read", None
+    if heard_at is None or (now - heard_at).total_seconds() > MQTT_SILENT_S:
+        return "fail", "the Haystack reader is not running on the Plenum host", heard_at
+    if not connected:
+        why = f": {server_error}" if server_error else ""
+        return "fail", f"not signed in to the server{why}", heard_at
+    if not bound_points:
+        return "ok", "signed in; none of its points is bound, so no history is read", heard_at
+    return "ok", "signed in; the history of its bound points is read on the source's pace", heard_at
 
 
 def mqtt_status(

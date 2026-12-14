@@ -2200,7 +2200,8 @@ export type SyncSource = {
   scope: string | null; // the one project at the source it is for; null: any
   points_asked_at: string | null; // a learn was asked and no whole list has ended since
   listed: number | null; // how many points its last whole list had
-  via: "sender" | "mqtt"; // who sends: a sender outside Plenum, or Plenum's own MQTT listener
+  // who sends: a sender outside Plenum, Plenum's own MQTT listener, or Plenum's own Haystack reader
+  via: "sender" | "mqtt" | "haystack";
 };
 export type SyncSourceWrite = {
   code: string;
@@ -2321,6 +2322,77 @@ export const mqttApi = {
     call<MqttSourceWrite>("/api/mqtt-sources", { method: "POST", body: JSON.stringify({ code, host, ...body, commit }) }),
   set: (code: string, body: MqttSourceBody, commit: boolean) =>
     call<MqttSourceWrite>(`/api/mqtt-sources/${encodeURIComponent(code)}`, { method: "POST", body: JSON.stringify({ ...body, commit }) }),
+};
+
+// Haystack sources (0.34.0; docs/data-integration.md): servers that keep
+// history and answer the open Haystack protocol. Plenum signs in and reads
+// the stored history of bound points; it never subscribes and never writes.
+export type HaystackSource = {
+  code: string;
+  label: string;
+  uri: string;
+  sign_in: "auto" | "haystack" | "station" | "basic";
+  credential: string | null; // the login's name, never the login
+  ca_file: string | null;
+  learn_filter: string;
+  group_tag: string;
+  every_s: number;
+  pause_ms: number;
+  enabled: boolean;
+  groups: number;
+  points: number;
+  bound_points: number;
+  samples: number;
+  refused: number;
+  last_refusal: string | null;
+  learned_at: string | null;
+  learn_asked_at: string | null;
+  status: "off" | "no reader" | "connected" | "not connected";
+  since: string | null;
+  last_error: string | null;
+  signed_in_as: string | null;
+  server: string | null;
+  cycle_at: string | null;
+  cycle_s: number | null;
+  cycle_points: number | null;
+  behind: number;
+  requests: number;
+  failed: number;
+  pause_in_use_ms: number | null;
+  learning: boolean;
+  learn_error: string | null;
+  last_sample_at: string | null;
+};
+export type HaystackSourceWrite = { code: string; label: string; committed: boolean; problems: string[] };
+export type HaystackSourceBody = {
+  label?: string | null;
+  uri?: string;
+  credential?: string;
+  sign_in?: string;
+  ca_file?: string;
+  learn_filter?: string;
+  group_tag?: string;
+  every_s?: number;
+  pause_ms?: number;
+  enabled?: boolean;
+};
+export type HaystackCheck = {
+  code: string;
+  uri: string;
+  connected: boolean;
+  signed_in_as: string | null;
+  server: Record<string, string>;
+  points: { id: string; name: string; group: string; kind: string; unit: string | null; attributes: Record<string, unknown> }[];
+  history: { point: string; samples: number; first: string | null; last: string | null } | null;
+  problems: string[];
+};
+export const haystackApi = {
+  sources: () => call<{ sources: HaystackSource[] }>("/api/haystack-sources"),
+  add: (code: string, uri: string, body: HaystackSourceBody, commit: boolean) =>
+    call<HaystackSourceWrite>("/api/haystack-sources", { method: "POST", body: JSON.stringify({ code, ...body, uri, commit }) }),
+  set: (code: string, body: HaystackSourceBody, commit: boolean) =>
+    call<HaystackSourceWrite>(`/api/haystack-sources/${encodeURIComponent(code)}`, { method: "POST", body: JSON.stringify({ ...body, commit }) }),
+  check: (code: string) => call<HaystackCheck>(`/api/haystack-sources/${encodeURIComponent(code)}/check`, { method: "POST" }),
 };
 
 // Plenum's own MQTT broker (0.32.0; docs/data-integration.md, Plenum's

@@ -5,6 +5,53 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.34.0
+
+### Haystack sources: Plenum reads a server's stored history
+
+A fourth kind of data source, beside devices, sync sources and MQTT. A
+server that already keeps history and answers the open Haystack protocol,
+such as a building controller with a Haystack service installed (nHaystack
+is the open one), is read by Plenum. Nothing is installed or changed on
+the server.
+
+- **Stored history, not live values.** Plenum reads what the server has
+  already stored, from where it last read. Each sample keeps the time the
+  server gave it, so an outage on either side loses nothing. Plenum does
+  not subscribe to live values and has no code that writes to a server.
+- **Add one on Data sources**, under the new **Haystack** kind: the
+  address of the server's Haystack service and a login from the
+  credential store. **Test** signs in, reads a little and writes nothing.
+- **Three ways to sign in**, found by asking the server: the protocol's
+  own sign-in, a controller station's web sign-in, and HTTP Basic. A
+  server with a private certificate is given its CA file.
+- **Learn lists the points** with one read, when a person asks. A filter
+  says which (every point that keeps history unless changed), and a tag
+  says how they are grouped. A server that tags neither site nor
+  equipment is grouped by where it keeps each point.
+- **Bind on Data integration**, where the source opens as a tree. Only a
+  bound point is read.
+- **Gentle on the server.** One request at a time, one point and at most
+  one day of history a request, and a pause between requests that grows
+  by itself when the server answers slowly. A round over the bound points
+  every 15 minutes unless changed. The row shows whether Plenum is signed
+  in, the last round, the points still behind and the pause in use.
+- **Everywhere the same.** `plenum haystack list|add|set|check|learn|run`
+  in a shell, and four tools for an AI client: `haystack_sources`,
+  `add_haystack_source`, `set_haystack_source`, `check_haystack_source`.
+  `sync_sources` lists one with `via = "haystack"`, and
+  `learn_sync_source` asks one for its points.
+
+Not in this release: a backfill of history older than what Postgres
+keeps, proposing the rebind when a point moved on the server, and live
+values of points the server keeps no history for. The sign-in of a
+controller station was tried against a real one; the protocol's own
+sign-in was tried against a stand-in only.
+
+Migration 0076. No new dependency. The design is in
+`docs/data-integration.md` (Haystack sources), the setup in
+`docs/runbook.md` (8.14), and Help has a section for it.
+
 ## 0.32.2
 
 ### The Data quality page is laid out for cleaning

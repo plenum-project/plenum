@@ -441,6 +441,12 @@ it. Plenum as a subscriber to a site's broker is built (0.31.0,
 for a site that has none (0.32.0: a standard Mosquitto that Plenum runs;
 `data-integration.md`, Plenum's broker).
 
+A station that already runs a Haystack service is a second route
+(0.34.0, `data-integration.md`, Haystack sources): Plenum signs in and
+reads its stored history, with nothing installed or set up to publish on
+the station. It is for sites that have that service today; publishing
+stays the route recommended for new setups.
+
 **Done when:** the soak runs 30 days on one building with no controller
 degradation and no unplanned restart; values and status match the existing
 historian; the acquisition path is documented well enough for a second site

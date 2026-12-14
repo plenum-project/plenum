@@ -17,6 +17,8 @@ TEST_URL = os.environ.get("PLENUM_TEST_DATABASE_URL")
 # the web app starts the MQTT listener by itself (0.31.1): not in an app a test
 # builds, where it would outlive the test. tests/test_mqtt.py starts its own.
 os.environ.setdefault("PLENUM_MQTT", "off")
+# the same for the Haystack reader (0.34.0); tests/test_haystack.py starts its own
+os.environ.setdefault("PLENUM_HAYSTACK", "off")
 
 
 def _fresh_connection():

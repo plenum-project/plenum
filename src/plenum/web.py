@@ -45,6 +45,7 @@ from plenum.ops import alerts as alerts_ops
 from plenum.ops import broker as broker_ops
 from plenum.ops import credentials as credential_ops
 from plenum.ops import diagnostics as diagnostics_ops
+from plenum.ops import haystack as haystack_ops
 from plenum.ops import mqtt as mqtt_ops
 from plenum.ops import node_sync
 from plenum.ops import publish as publish_ops
@@ -202,6 +203,34 @@ class MqttSourceSetIn(BaseModel):
     ca_file: str | None = None
     client_id: str | None = None
     discover: bool | None = None
+    enabled: bool | None = None
+    commit: bool = False
+
+
+class HaystackSourceIn(BaseModel):
+    code: str
+    uri: str
+    label: str | None = None
+    credential: str | None = None
+    sign_in: str = "auto"
+    ca_file: str | None = None
+    learn_filter: str | None = None
+    group_tag: str | None = None
+    every_s: int | None = None
+    pause_ms: int | None = None
+    commit: bool = False
+
+
+class HaystackSourceSetIn(BaseModel):
+    label: str | None = None
+    uri: str | None = None
+    credential: str | None = None
+    sign_in: str | None = None
+    ca_file: str | None = None
+    learn_filter: str | None = None
+    group_tag: str | None = None
+    every_s: int | None = None
+    pause_ms: int | None = None
     enabled: bool | None = None
     commit: bool = False
 
@@ -558,6 +587,7 @@ ADMIN_WRITE = (
     "/api/sync-sources",
     "/api/mqtt-sources",
     "/api/mqtt-broker",
+    "/api/haystack-sources",
 )
 OPERATOR_ANY = ("/api/credentials/events",)
 
@@ -911,11 +941,22 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             from plenum import mqtt_broker
 
             stop_broker = mqtt_broker.start_in_background(database_url)
+        # The Haystack reader (0.34.0): Plenum reads its Haystack sources by
+        # itself. One reader reads for a database (haystack_reader.LOCK), so
+        # `plenum haystack run` or a second worker waits. PLENUM_HAYSTACK=off
+        # leaves it to the service.
+        stop_reading = None
+        if os.environ.get("PLENUM_HAYSTACK", "on").strip().lower() != "off":
+            from plenum import haystack_reader
+
+            stop_reading = haystack_reader.start_in_background(database_url)
         try:
             async with mcp_server.session_manager.run():
                 yield
         finally:
             stop_collecting.set()
+            if stop_reading is not None:
+                stop_reading.set()
             if stop_listening is not None:
                 stop_listening.set()
             if stop_broker is not None:
@@ -2491,6 +2532,65 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 commit=body.commit,
             ).to_dict()
         )
+
+    # --- Haystack sources (0.34.0) -------------------------------------------
+    #
+    # A server Plenum signs in to and reads stored history from
+    # (docs/data-integration.md, Haystack sources). Any signed-in user reads
+    # them; adding, changing or trying one is an admin's (ADMIN_WRITE), since
+    # it says where Plenum connects out to and with which login. The login is
+    # in the credential store and is never returned. Learn is the sync
+    # source's route (/api/sync-sources/{code}/learn).
+
+    @app.get("/api/haystack-sources")
+    def haystack_sources():
+        return run(lambda c: haystack_ops.haystack_sources(c).to_dict())
+
+    @app.post("/api/haystack-sources")
+    def haystack_sources_post(body: HaystackSourceIn, request: Request):
+        return run(
+            lambda c: haystack_ops.add_haystack_source(
+                c,
+                body.code,
+                body.uri,
+                body.label,
+                body.credential,
+                body.sign_in,
+                body.ca_file,
+                body.learn_filter,
+                body.group_tag,
+                body.every_s,
+                body.pause_ms,
+                by=_who(request),
+                commit=body.commit,
+            ).to_dict()
+        )
+
+    @app.post("/api/haystack-sources/{code}")
+    def haystack_sources_set(code: str, body: HaystackSourceSetIn, request: Request):
+        return run(
+            lambda c: haystack_ops.set_haystack_source(
+                c,
+                code,
+                body.label,
+                body.uri,
+                body.credential,
+                body.sign_in,
+                body.ca_file,
+                body.learn_filter,
+                body.group_tag,
+                body.every_s,
+                body.pause_ms,
+                body.enabled,
+                by=_who(request),
+                commit=body.commit,
+            ).to_dict()
+        )
+
+    @app.post("/api/haystack-sources/{code}/check")
+    def haystack_sources_check(code: str):
+        """Sign in and read a little, and write nothing: five requests."""
+        return run(lambda c: haystack_ops.check(c, code).to_dict())
 
     # Plenum's own broker (0.32.0). Anyone signed in sees it and who is
     # connected; an admin switches it on and gives out logins (ADMIN_WRITE),

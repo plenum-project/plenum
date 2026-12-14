@@ -4236,3 +4236,43 @@ got there.
   - **Each graph is scaled to what it draws.** With a reading of 900 °F
     taken out, the graph after shows the room's few degrees again; on one
     shared scale it would be a flat line.
+
+- **2026-12-14, 0.34.0: a Haystack server is read for its stored history,
+  not its live values.** Plenum's one live path is to poll and stamp the
+  time itself. A server that keeps history is the exception, and the rule
+  is now said outright: **sync where the source keeps stamped history,
+  poll where it does not.**
+  - **Why read at all, after choosing MQTT (2026-12-11).** Publishing is
+    still the route recommended for a new setup. But many stations
+    already run a Haystack service, and reading it needs nothing
+    installed, licensed or restarted there. It is an extra source for
+    those sites, not a change of direction.
+  - **History only, no watches.** The server stamped each sample, so an
+    outage loses nothing, and small reads of stored rows are the lightest
+    load there is. Subscribing to live values is what makes these
+    services heavy at hundreds or thousands of points. Live sampling is
+    left out until a site cannot do without it.
+  - **Plenum pulls.** The other route, the server pushing its history,
+    would make Plenum a Haystack server with that protocol's sign-in to
+    keep safe, and needs a newer service on every station.
+  - **A general Haystack reader, named Haystack.** Nothing in it is for
+    one product. A controller station's own web sign-in is one of three
+    ways to sign in, because that is what such a station asks of a caller
+    that is not a browser.
+  - **Stored as a sync source**, as MQTT sources are, so Learn, the tree,
+    binding and late samples are the code already there.
+  - **The pace is fixed in the reader, not left to the caller.** One
+    request at a time, one point and one day a request, a pause that
+    grows on slow answers. A person can make it gentler; nothing makes it
+    parallel.
+  - **Learn is one read, on demand.** The protocol has no paging, so a
+    large server is narrowed by its filter, which a person sets.
+  - **A recent empty answer does not move a point's mark.** History often
+    reaches a supervisor late and in batches; moving on would skip it.
+  - **No code that writes to a server**, so a login that could write is
+    not a risk Plenum adds to. A read-only user of Plenum's own is still
+    what the runbook asks for.
+  - **Left for a second release:** a backfill of older history, and
+    proposing the rebind when a point's path changed. A point's id on a
+    station is its path, and the point record carries no history id to
+    follow it by.

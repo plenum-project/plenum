@@ -225,6 +225,26 @@ A site whose devices can publish over MQTT, and that has no broker for them to p
 - **Change…** sets the port devices connect to, and a certificate file and its key file on the Plenum host. With both, devices connect encrypted. Without them the row reads **not encrypted**: logins and messages cross the network in the clear, which is for a network you trust.
 - **Switch off** stops the broker. Logins and what devices sent stay.
 
+## Haystack sources: a server whose stored history Plenum reads
+
+Some systems already keep history for their points and answer the open Haystack protocol: a building controller or supervisor with a Haystack service installed, or another Haystack server. Plenum signs in to one and reads the history it has stored. Nothing is installed on the server, Plenum never subscribes to live values there, and it never writes to it.
+
+- On Data sources, the **Haystack** kind has three tools: **Sources**, **Groups** and **Credentials**.
+- Add the server's login under **Credentials** first. Ask for a user of Plenum's own on the server that may only read, and that sees only what Plenum should bring in. A person's login stops working when their password changes.
+- **Sources** lists each server. An admin adds one with **Add a Haystack source…**: the address of the server's Haystack service (it usually ends in `/haystack` or `/api/` and a project name) and the login.
+- **Sign-in** is how the server signs a caller in. Leave it on *find out*: Plenum asks the server. A server with a certificate of its own needs its certificate authority file named.
+- **Test** signs in and reads the server's name, three points and one day of one point's history, and shows what each step returned. It writes nothing. Use it before anything else.
+- **Learn** lists the server's points. It is one request, made only when you press it. **Points to list** is the filter it uses: `point and his` is every point that keeps history. On a server with a great many points, narrow it to one site before pressing Learn.
+- **Group by** is the tag that says what a point belongs to, `siteRef` on most servers. Each of its values is one group. A server that does not tag its points is grouped by where it keeps them: the equipment a point sits under, and what is above that.
+- To bind, go to Data integration. Under **Devices** the source is one entry that opens as a tree: its groups, then the equipment, then the points, each marked **Bound** or **Unbound**. Drag a point onto what it belongs to.
+- **Only a bound point is read.** Plenum asks for its history since the last read, one point and at most one day a request, one request at a time. A newly bound point catches up from as far back as Plenum keeps point data, a day a request, so the first hours show a count of points **behind** that falls to zero.
+- A sample carries the time the server stored it, not the time Plenum read it. So nothing is lost while Plenum or the network is down: the next read picks up where the last one ended.
+- **A point the server keeps no history for has nothing to read.** Switch on history for it on the server, or bring it in another way.
+- **Pace** under **Edit…** is how gently the server is read: how often Plenum looks for new history (15 minutes unless changed) and the pause between two requests. Plenum lengthens the pause by itself when the server answers slowly, and the row shows the pause in use.
+- A source's row shows whether Plenum is **signed in**, the server's own name and version, the last round, and how many points are behind. *not signed in* carries the reason. **no reader** means Plenum has not read for two minutes: it starts reading by itself when it starts, so restart Plenum on its host.
+- A point's id is the one the server gives it. On a controller that is the point's path, so a point renamed or moved there appears as a new, unbound point after the next Learn, and the old one is marked missing. Bind the new one.
+- History older than what Plenum keeps in point data is not brought in by this source yet.
+
 ## Many points at once: a table
 
 Controllers of one kind run one program, so their points are the same objects under the same numbers. You do not bind two hundred boxes by hand, and you do not have to learn each one first. Work the first controller out, then give the agent a table with one row for each point:

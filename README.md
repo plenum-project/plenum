@@ -49,7 +49,7 @@ flowchart LR
   subgraph sources["Data sources"]
     direction TB
     dev["Building devices<br/>BACnet · Distech REST · Modbus"]
-    held["Systems that hold or publish data<br/>sync sources · MQTT brokers · history files"]
+    held["Systems that hold or publish data<br/>sync sources · MQTT brokers · Haystack servers · history files"]
     rec["Space and equipment records<br/>exports from the systems you run"]
   end
   nodes["VOLTTRON nodes<br/>poll the devices"]
