@@ -586,6 +586,7 @@ def set_auto(
 # --- the run ---------------------------------------------------------------------
 
 _T = "toDateTime64({%s:String}, 3, 'UTC')"
+_IDS = 400  # point ids in one question to the store
 
 
 def _trust(
@@ -602,13 +603,15 @@ def _trust(
     out: dict[str, dt.datetime] = {}
     new = [pid for pid, _, had, _ in rows if had is None]
     first: dict[str, dt.datetime] = {}
-    if new:
+    # a few hundred ids a question: the store refuses one that names a whole
+    # building's points (its limit on the length of one value)
+    for at in range(0, len(new), _IDS):
         got = store.query(
             "SELECT toString(point_id), min(ts) FROM {db}.point_data "  # noqa: S608
             "WHERE point_id IN {ids:Array(UUID)} GROUP BY point_id",
-            {"ids": new},
+            {"ids": new[at : at + _IDS]},
         )
-        first = {pid: quality._naive(t) for pid, t in got}
+        first.update({pid: quality._naive(t) for pid, t in got})
     for pid, setup, had, since in rows:
         if had is None:
             since = min(first.get(pid, now), now)

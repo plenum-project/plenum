@@ -64,9 +64,15 @@ def test_nothing_is_cleaned_until_an_owner_turns_it_on(real):  # noqa: F811
 
 
 @needs_store
-def test_a_small_finding_on_an_established_point_is_cleaned_by_rule(real):  # noqa: F811
+def test_a_small_finding_on_an_established_point_is_cleaned_by_rule(
+    real,  # noqa: F811
+    monkeypatch,
+):
     db, store, b = real["db"], real["store"], real["building"]
     _building(real)
+    # the store is asked about a building's points a few at a time: a real
+    # building has thousands, and one question naming them all is refused
+    monkeypatch.setattr(qa, "_IDS", 1)
     on = {"on": True, "missing": True, "spike": True}
     # a point 10 days old is not established: the dry run says why each is left
     young = qa.set_auto(db, **on, store=store, now=START + 10 * DAY)
