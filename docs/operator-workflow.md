@@ -124,7 +124,7 @@ there and how sure it is. Kinds:
 | kind | about | proposed value | typical method |
 |---|---|---|---|
 | `entity_class` | inbox device, or equipment entity | Brick class | naming, source tag, alias |
-| `point_class` | inbox point, or point entity | Brick point class + Haystack tags | alias dictionary (exact → normalized → fuzzy) |
+| `point_class` | inbox point, or point entity | Brick point class | alias dictionary (exact → normalized → fuzzy) |
 | `identity` | inbox item | link to existing entity | identifier match, name match checked against the source |
 | `relationship` | entity | (predicate, object entity) | source refs, naming, network topology |
 | `space_type` | location | ASHRAE 170 space type | mapping table, naming |

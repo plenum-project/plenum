@@ -4322,3 +4322,17 @@ got there.
     proposing the rebind when a point's path changed. A point's id on a
     station is its path, and the point record carries no history id to
     follow it by.
+
+- **2026-12-14: the model is Brick; Haystack is read and adapted, not
+  modeled.** The opening docs said "Brick is the ontology, Haystack tags
+  are the field vocabulary" (first entry above, 2026-11). That read as if
+  Plenum kept two models. It does not: classes, relationships, validation
+  and the export are Brick's, the `tag` table made in the first migration
+  was never written to, and no Haystack export was built. The README, the
+  architecture page, R-13 and the operator workflow now say what is there:
+  Plenum can read Haystack data and adapt it to Brick, and the goal is the
+  same for other sources and vocabularies: read them, translate them into
+  the one model. ASHRAE Standard 223 is the direction the model grows in. Left as they are for now: the empty
+  `tag` table and the Haystack name recorded on an attribute
+  (`attribute_def.haystack_tag`); taking them out is a migration and is
+  its own change. Docs only, no release.

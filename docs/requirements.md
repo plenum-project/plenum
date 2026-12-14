@@ -71,7 +71,7 @@ The vendor platform becomes one replaceable source among several.
 ### Model
 
 - **R-13 (M)** Every modeled thing — location, equipment, point, meter — is
-  an entity with a Brick class, Haystack tags, and relationships drawn from
+  an entity with a Brick class and relationships drawn from
   Brick's predicate set.
 - **R-14 (M)** An entity can carry identifiers from several source systems
   at once (space-management code, BMS id, BIM GUID, CMMS location).

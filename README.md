@@ -65,9 +65,13 @@ vendor platforms, each with its own model, and getting it out means buying
 another platform. Plenum is the owner-side alternative: a small, open ingest and
 modeling layer that an owner runs on their own hardware. Postgres is where the
 model is built and the data is cleaned; an OLAP store (ClickHouse first) is the
-only thing downstream consumers read. The model is Brick, with Haystack tags as
-the field vocabulary, and every fact carries its provenance so gaps are a query,
-not a guess. See [`docs/architecture.md`](docs/architecture.md).
+only thing downstream consumers read. The model is Brick, an open ontology with
+formal classes and relationships that can be validated, and ASHRAE Standard 223
+is the direction it grows in. Plenum is built to read many data sources and
+the vocabularies they come in, Haystack among them, and translate them into
+that one model. Every fact carries its provenance so gaps are a query, not a
+guess. See
+[`docs/architecture.md`](docs/architecture.md).
 
 ## How data flows
 
@@ -201,8 +205,9 @@ The screens below are the made-up building that `plenum demo` builds.
 ## What you get
 
 - **A model you own.** Spaces, equipment, meters and points in Postgres,
-  with Brick and RealEstateCore classes and Haystack tags, and the source of
-  every fact kept.
+  with Brick and RealEstateCore classes, and the source of every fact
+  kept. Data that arrives in another vocabulary, such as Haystack, is read
+  and translated to Brick.
 - **Live data.** BACnet, Distech ECLYPSE (REST) and Modbus devices, polled
   by VOLTTRON nodes you run.
 - **Data you can trust.** Missing data, flatlines, spikes and your own
