@@ -2674,11 +2674,21 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
         equip: str | None = None,
         find: str | None = None,
         unbound: bool = False,
+        place: str | None = None,
     ):
         """One level of a source's points: its sites, a site's equipment, or
         an equipment's points (`equip=` with nothing after it is the points
-        on no equipment)."""
-        return run(lambda c: sync_ops.sync_tree(c, code, site, equip, find, unbound).to_dict())
+        on no equipment). `place` is an equipment's path as the equipment
+        level gave it, as JSON: the points of that one where two share a name."""
+        at = None
+        if place is not None:
+            try:
+                at = json.loads(place)
+            except ValueError:
+                at = None
+            if not isinstance(at, list):
+                raise HTTPException(status_code=400, detail="place is a JSON list of names")
+        return run(lambda c: sync_ops.sync_tree(c, code, site, equip, find, unbound, at).to_dict())
 
     @app.get("/api/sync-sources/{code}/points")
     def sync_sources_points(code: str):

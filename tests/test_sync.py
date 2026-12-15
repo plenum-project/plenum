@@ -683,3 +683,69 @@ def test_a_sender_may_say_where_a_group_is_level_by_level(world):  # noqa: F811
     db.commit()
     paths = {s["name"]: s["path"] for s in sync.sync_tree(db, "levels").sites}
     assert paths["Campus / East / Floor 1"] == ["Campus", "East Wing", "Floor 1"]
+
+
+def test_a_sender_may_say_where_an_equipment_is_inside_its_group(world):  # noqa: F811
+    """0.40.1: `equip_path` on a listed point is where its equipment is inside
+    the group, outermost first. The tree gives it with each equipment; two of
+    one name at two places are two entries, each with its own points; a
+    sender cannot set it as a plain attribute, and one too deep is dropped."""
+    db = world["db"]
+    assert sync.add_sync_source(db, "inside", "Inside", commit=True).ok
+
+    def point(i, equip, path=None, **more):
+        p = {"id": i, "name": i, "group": "East", "attributes": {"equip": equip}, **more}
+        if path is not None:
+            p["equip_path"] = path
+        return p
+
+    with db.cursor() as cur:
+        cur.execute("select id::text from acquisition_node where code = 'inside'")
+        nid = cur.fetchone()[0]
+        sync.take_points(
+            cur,
+            nid,
+            "inside",
+            [
+                point("a", "VAV-1", ["Floor 1", "Room 101"]),
+                point("b", "VAV-1", ["Floor 2", "Room 201"]),
+                point("c", "Fan", ["Floor 1", "AHU-1"]),
+                point("d", "AHU-1", ["Floor 1"]),
+                point("e", "Meter"),
+                point("f", "Deep", ["x"] * 9),
+                {"id": "g", "group": "East", "attributes": {"equip": "Sly", "equip_path": ["no"]}},
+            ],
+            "run1",
+            True,
+            True,
+        )
+    db.commit()
+    site = sync.sync_tree(db, "inside").sites[0]["id"]
+    equips = sync.sync_tree(db, "inside", site).equips
+    assert sorted((e["path"], e["name"]) for e in equips) == [
+        ([], "Deep"),
+        ([], "Meter"),
+        ([], "Sly"),
+        (["Floor 1"], "AHU-1"),
+        (["Floor 1", "AHU-1"], "Fan"),
+        (["Floor 1", "Room 101"], "VAV-1"),
+        (["Floor 2", "Room 201"], "VAV-1"),
+    ]
+
+    def ids(**kw):
+        return [p.external_id for p in sync.sync_tree(db, "inside", site, **kw).points]
+
+    assert ids(equip="VAV-1", place=["Floor 1", "Room 101"]) == ["a"]
+    assert ids(equip="VAV-1", place=["Floor 2", "Room 201"]) == ["b"]
+    assert ids(equip="VAV-1") == ["a", "b"]  # with no place said: all of that name
+    assert ids(equip="Meter", place=[]) == ["e"]
+    # a place is found by its name
+    found = sync.sync_tree(db, "inside", site, find="Room 201").equips
+    assert [(e["path"], e["name"]) for e in found] == [(["Floor 2", "Room 201"], "VAV-1")]
+    # a later list moves it
+    with db.cursor() as cur:
+        sync.take_points(
+            cur, nid, "inside", [point("a", "VAV-1", ["Floor 3"])], "run2", False, True
+        )
+    db.commit()
+    assert ids(equip="VAV-1", place=["Floor 3"]) == ["a"]

@@ -4681,3 +4681,24 @@ got there.
   - **In Docker, a loop in the container and not a timer.** A real
     install runs `plenum publish stream` from a timer; the first look has
     none, so the script that writes the values runs it each minute.
+
+- **2026-12-15, 0.40.1: a source's arrangement inside a site is kept
+  beside the equipment, not made into groups.** A site of a sync source
+  opened as one list of all its equipment; the source's floors and rooms
+  were lost.
+  - **A path on the point, not more groups.** 0.34.2 let a group say where
+    it is (`group_path`), and a source could have made each floor or room a
+    group. That renames groups, and a bound point is known by its group and
+    its id: everything bound would have gone missing. `equip_path` says
+    where the equipment is inside the group and leaves the group alone.
+  - **Said by the list, for any source.** It is a list of names, outermost
+    first, on the point as listed. Plenum does not ask what a level is (a
+    floor, a room, an equipment): it shows what the source says.
+  - **An equipment that others are part of is one line.** It opens to its
+    own points and to its parts, rather than appearing once as a folder
+    and once as an equipment.
+  - **The place is part of which equipment it is.** Two of one name at two
+    places are two entries, and the points of one are asked for by name
+    and place.
+  - **The side menu's group titles are headings.** They were smaller and
+    lighter than the pages under them, and read as lesser pages.

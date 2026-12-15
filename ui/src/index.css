@@ -3484,16 +3484,23 @@ table.points-all th {
   background: var(--panel);
   border-right: 1px solid var(--line);
 }
+/* a group's title reads as a heading, not as a small page (0.40.1): a line
+   and room above it, darker and heavier than the pages, which sit in from it */
 .side-group + .side-group {
-  margin-top: 14px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 .side-title {
-  padding: 0 10px 4px;
-  color: var(--muted);
+  padding: 0 10px 6px;
+  color: var(--ink);
   font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  font-weight: 700;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+.side .side-title ~ a {
+  padding-left: 20px;
 }
 .side a {
   display: block;
