@@ -121,6 +121,8 @@ create table s223_point (
 -- A link (part of, feeds) that reading a file made, so that taking the
 -- import out takes the link out. The link itself is a `relationship` like
 -- any other, with the source system below.
+-- `medium_only`: the link was there already with no medium, and the file
+-- said what flows along it; taking the import out takes only that back.
 insert into source_system (code, label, kind) values ('s223', 'ASHRAE 223 file', 'document')
 on conflict (code) do nothing;
 
@@ -129,6 +131,7 @@ create table s223_link (
     subject_id uuid not null,
     predicate  text not null,
     object_id  uuid not null,
+    medium_only boolean not null default false,
     primary key (import_id, subject_id, predicate, object_id),
     foreign key (subject_id, predicate, object_id)
         references relationship (subject_id, predicate, object_id) on delete cascade

@@ -527,13 +527,19 @@ def export_223(
     out: str | Path | None = None,
     base: str = "urn:plenum:",
     building: str | None = None,
+    as_read: bool = False,
 ) -> Export223Result:
     """The model, or one building of it, as ASHRAE 223 Turtle: each thing with
     its 223 class, spaces and parts by containment, where equipment is, what
     is on each loop and system, points as 223 properties with units and
     BACnet references, and equipment that feeds equipment as connected. To a
     file if `out` is given. For Brick and 223 on the same things in one file,
-    use `export_brick` with `s223=True`."""
+    use `export_brick` with `s223=True`.
+
+    What a 223 file read in gave (connection points, connections, junctions,
+    domain spaces, sensors, and every statement kept as said) is written too.
+    `as_read=True` writes each thing that came from a file under the IRI it
+    had there, so the file that comes out holds every statement that went in."""
     from plenum.s223.export import export_graph
 
     _ensure(conn)
@@ -544,7 +550,7 @@ def export_223(
             bid, result.building = _building(cur, building)
         cur.execute("select version, source, loaded_at::date from s223_release")
         result.release = _load.in_words(*cur.fetchone())
-    graph, counts = export_graph(conn, base, bid)
+    graph, counts = export_graph(conn, base, bid, iris="file" if as_read else "plenum")
     conn.rollback()
     result.triples, result.typed, result.untyped = len(graph), counts["typed"], counts["untyped"]
     if out is not None:
@@ -807,6 +813,9 @@ def s223_imports(conn: psycopg.Connection, building: str | None = None) -> S223I
     return result
 
 
+SAMPLE = Path(__file__).resolve().parent.parent / "s223" / "data" / "demo-air-system.ttl"
+
+
 def s223_import(
     conn: psycopg.Connection,
     building: str,
@@ -817,6 +826,7 @@ def s223_import(
     commit: bool = False,
     check: bool = False,
     base: str = "urn:plenum:",
+    sample: bool = False,
 ) -> S223Import:
     """Read a 223 model (a project's Turtle file) into one building.
 
@@ -829,14 +839,19 @@ def s223_import(
     Nothing in the file is dropped: the 223 export writes all of it back.
 
     `check=True` also checks the file itself against 223's rules, as handed
-    over, before anything of Plenum's is mixed in (needs the `s223` extra)."""
+    over, before anything of Plenum's is mixed in (needs the `s223` extra).
+
+    `sample=True` reads the file that comes with Plenum in place of one given:
+    the air system of the sample building of `plenum demo`, in full 223."""
     from plenum.s223 import absorb, validate
     from plenum.s223.export import export_graph
 
     _ensure(conn)
     by = by if by not in (None, "agent") else (ACTOR.get() or by)
     result = S223Import()
-    if file is not None:
+    if sample:
+        raw, source = SAMPLE.read_bytes(), SAMPLE.name
+    elif file is not None:
         path = Path(file)
         if not path.is_file():
             result.problems.append(f"no file at {file}")
@@ -963,6 +978,13 @@ def s223_import_remove(
                 (import_id,),
             )
             counts[table[5:] + "s"] = cur.fetchone()[0]
+        cur.execute(
+            "update relationship r set medium = null from s223_link l where l.import_id = %s "
+            "and l.medium_only and (r.subject_id, r.predicate, r.object_id) = "
+            "(l.subject_id, l.predicate, l.object_id)",
+            (import_id,),
+        )
+        cur.execute("delete from s223_link where import_id = %s and medium_only", (import_id,))
         cur.execute(
             "delete from relationship r using s223_link l where l.import_id = %s "
             "and (r.subject_id, r.predicate, r.object_id) = "
@@ -1095,3 +1117,43 @@ def s223_connections(conn: psycopg.Connection, target: str) -> S223Connections:
             )
     conn.rollback()
     return result
+
+
+def import_in_words(r: S223Import) -> list[str]:
+    """A dry run or an import, as the lines a person reads."""
+    m = r.summary
+    if not m:
+        return []
+
+    def listed(counts: dict[str, int]) -> str:
+        order = ("spaces", "zones", "equipment", "points")
+        return ", ".join(f"{counts[k]} {k}" for k in order if counts.get(k)) or "nothing"
+
+    verb = "read" if r.committed else "would read"
+    lines = [
+        f"{r.source}: {m['statements']} statements, {verb} into {r.building}",
+        f"  new: {listed(m['made'])}",
+        f"  matched to what is there: {listed(m['matched'])}",
+        f"  {m['ports']} connection points, {m['connections']} connections, "
+        f"{m['junctions']} junction(s), {m['domain_spaces']} domain spaces",
+        f"  {m['feeds']} feeds links follow from the connections"
+        + (f" ({m['feeds_already']} were there already)" if m["feeds_already"] else "")
+        + (
+            f"; {m['loops']} way(s) back (return ducts and pipes) are held as connections only"
+            if m.get("loops")
+            else ""
+        ),
+        f"  {m['kept']} statements kept as said (no table of Plenum's holds them; "
+        "the 223 export writes them back)",
+    ]
+    lines += [f"  {s}" for s in m["skipped"]]
+    if r.check:
+        k = r.check
+        lines.append(
+            f"  the file against 223's rules: {k['broken']} against the standard, "
+            f"{k['missing']} required and not said, {k['warnings']} warning(s)"
+        )
+        for g in k["groups"][:12]:
+            if g["severity"] == "violation":
+                lines.append(f"    {g['count']:>5}  {g['message']}")
+    return lines

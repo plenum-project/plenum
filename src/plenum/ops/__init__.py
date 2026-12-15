@@ -175,6 +175,7 @@ from plenum.ops.quick import QuickLoadResult, quick_load
 from plenum.ops.results import Count, Result, RunResult, Sample
 from plenum.ops.s223 import (
     export_223,
+    import_in_words,
     s223_check,
     s223_checks,
     s223_connections,
@@ -464,6 +465,7 @@ __all__ = [
     "brick_load",
     "brick_release",
     "export_223",
+    "import_in_words",
     "s223_check",
     "s223_checks",
     "s223_connections",

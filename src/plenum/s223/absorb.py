@@ -62,6 +62,22 @@ _DIRECTION = (
     ("OutletConnectionPoint", "out"),
     ("BidirectionalConnectionPoint", "both"),
 )
+# 223 classes a walk of what feeds what starts from, in a loop with no start
+_SOURCES = frozenset(
+    {
+        "Chiller",
+        "Boiler",
+        "HeatPump",
+        "Furnace",
+        "CoolingTower",
+        "AirHandlingUnit",
+        "SolarThermalCollector",
+        "PhotovoltaicModule",
+        "Generator",
+        "ElectricityMeter",
+        "Transformer",
+    }
+)
 SOURCE = "s223"  # `relationship.source_system` of a link read or worked out from a file
 
 
@@ -215,6 +231,7 @@ class Absorbed:
     domain_spaces: int = 0
     feeds: int = 0  # links worked out from the connections
     feeds_already: int = 0
+    loops: int = 0  # ways back (a return duct): held as connections, no link made
     parts: int = 0
     kept: int = 0  # statements kept as said
     kept_kinds: dict[str, int] = field(default_factory=dict)
@@ -232,6 +249,7 @@ class Absorbed:
             "domain_spaces": self.domain_spaces,
             "feeds": self.feeds,
             "feeds_already": self.feeds_already,
+            "loops": self.loops,
             "parts": self.parts,
             "kept": self.kept,
             "kept_kinds": self.kept_kinds,
@@ -503,6 +521,7 @@ def absorb(
         links = _pairs(g, "cnx")
         links += [(o, s) for s, o in links]
         links += _pairs(g, "hasConnectionPoint") + _pairs(g, "connectsAt")
+        links += _pairs(g, "hasOptionalConnectionPoint") + _pairs(g, "hasBoundaryConnectionPoint")
         links += [(o, s) for s, o in _pairs(g, "isConnectionPointOf")]
         links += [(o, s) for s, o in _pairs(g, "connectsThrough")]
         for a, b in sorted(links):
@@ -714,7 +733,7 @@ def absorb(
             )
 
         # --- what feeds what, worked out from the connections --------------
-        result.feeds, result.feeds_already = _feeds(
+        result.feeds, result.feeds_already, result.loops = _feeds(
             cur, imp, things, ids, nodes, owner, on, port_dir, conn_medium, zone_has, encloses
         )
 
@@ -741,7 +760,15 @@ def _link(cur, imp: str, s: str, predicate: str, o: str, medium: str | None = No
 def _feeds(cur, imp, things, ids, nodes, owner, on, port_dir, conn_medium, zone_has, encloses):
     """An outlet joined to an inlet by a connection is a feeds link, with the
     connection's medium; a junction between passes the flow on. A two-way
-    connection point says no direction, and no link is made from it."""
+    connection point says no direction, and no link is made from it.
+
+    Plenum's feeds run one way, from the plant down to the rooms, and that is
+    what the fed-by chains and the published `serves` rows read. A building's
+    air and water come back, though: the return duct, the return pipe. A link
+    that would lead back to where it started is therefore not made -> it is
+    counted (`loops`); the connections still hold it."""
+    from plenum.ops.mechanical import _reaches
+
     at: dict[str, list[str]] = defaultdict(list)  # connection -> its points
     of: dict[str, list[str]] = defaultdict(list)  # owner -> its points
     for cp in port_dir:
@@ -778,8 +805,9 @@ def _feeds(cur, imp, things, ids, nodes, owner, on, port_dir, conn_medium, zone_
                     found.add((who, conn_medium.get(c)))
         return found
 
-    made = already = 0
-    kinds = {}
+    # every link the connections say, then made in an order that keeps what
+    # feeds what running one way
+    wanted: dict[tuple[str, str], str | None] = {}
     for cp, direction in sorted(port_dir.items()):
         src = owner[cp]
         if direction != "out" or things[src].family == "Junction":
@@ -787,19 +815,67 @@ def _feeds(cur, imp, things, ids, nodes, owner, on, port_dir, conn_medium, zone_
         s = target(src)
         for who, medium in sorted(downstream(cp), key=lambda x: (x[0], x[1] or "")):
             o = target(who)
-            if s is None or o is None or s == o:
+            if s is not None and o is not None and s != o:
+                wanted.setdefault((s, o), medium)
+    kinds: dict[str, str] = {}
+    rank: dict[str, tuple] = {}
+    ends = sorted({e for pair in wanted for e in pair})
+    cur.execute(
+        "select e.id::text, e.kind, e.name, t.s223_class from entity e "
+        "left join s223_thing t on t.entity_id = e.id where e.id = any(%s::uuid[])",
+        (ends,),
+    )
+    fed = {o for _s, o in wanted}
+    for eid, kind, name, cls in cur.fetchall():
+        kinds[eid] = kind
+        local = (cls or "").rpartition("#")[2]
+        # where a walk starts: what nothing feeds, then what makes heat or cold,
+        # then equipment before spaces
+        rank[eid] = (eid in fed, local not in _SOURCES, kind == "location", name, eid)
+    out: dict[str, list[str]] = defaultdict(list)
+    for s, o in sorted(wanted):
+        out[s].append(o)
+    order: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for start in sorted(ends, key=lambda e: rank[e]):
+        todo = [start]
+        while todo:
+            at = todo.pop(0)
+            if at in seen:
                 continue
-            for e in (s, o):
-                if e not in kinds:
-                    cur.execute("select kind from entity where id = %s", (e,))
-                    kinds[e] = cur.fetchone()[0]
-            if kinds[s] == kinds[o] == "location":
-                continue  # a space never feeds a space
-            if _link(cur, imp, s, "feeds", o, medium):
-                made += 1
-            else:
-                already += 1
-    return made, already
+            seen.add(at)
+            for nxt in sorted(out[at], key=lambda e: rank[e]):
+                order.append((at, nxt))
+                todo.append(nxt)
+    made = already = loops = 0
+    for s, o in order:
+        if kinds[s] == kinds[o] == "location":
+            continue  # a space never feeds a space
+        cur.execute(
+            "select 1 from relationship where subject_id = %s and predicate = 'feeds' "
+            "and object_id = %s",
+            (s, o),
+        )
+        if cur.fetchone():
+            already += 1
+            if wanted[(s, o)]:
+                # the link is a person's; what flows along it, where nobody said, is the file's
+                cur.execute(
+                    "update relationship set medium = %s where subject_id = %s "
+                    "and predicate = 'feeds' and object_id = %s and medium is null",
+                    (wanted[(s, o)], s, o),
+                )
+                if cur.rowcount:
+                    cur.execute(
+                        "insert into s223_link (import_id, subject_id, predicate, object_id, "
+                        "medium_only) values (%s, %s, 'feeds', %s, true)",
+                        (imp, s, o),
+                    )
+        elif _reaches(cur, o, s, "feeds"):
+            loops += 1  # the way back: a return duct, the return side of a water loop
+        else:
+            made += _link(cur, imp, s, "feeds", o, wanted[(s, o)])
+    return made, already, loops
 
 
 def rest_of(source: Graph, said: Graph) -> tuple[bytes, int, dict[str, int]]:
