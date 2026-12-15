@@ -5,6 +5,23 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.40.2
+
+### History in a unit spelled another way is copied
+
+A copy of history leaves a point out when its history is in a unit that
+cannot be converted to the point's. Two cases were left out that are the
+same measure under two spellings.
+
+- **Air changes per hour.** "ACH", "AC/h" and "air changes per hour" now
+  mean the unit Plenum keeps as `/h`. A point whose source writes the unit
+  that way also stops showing it as unmapped.
+- **Percent and percent relative humidity.** History in `%RH` is copied
+  onto a point in `%`, and the other way, with the numbers as they are.
+  **Convert** on a point's Adjust accepts the pair too.
+- Points that were left out for either reason are filled by copying the
+  same months again: a copy only adds what is missing.
+
 ## 0.40.1
 
 ### A sync source keeps its own arrangement inside a site

@@ -828,7 +828,8 @@ The rules:
   the point's, a number is converted by Plenum's unit table. A point whose
   history is in a unit that cannot be converted, or in more than one unit,
   is left out and the result says why. Rows with no unit are taken to be
-  in the point's.
+  in the point's. Percent and percent relative humidity are one measure:
+  history in either is copied onto a point in the other as it is.
 - **Safe to repeat.** Only a time the point does not already have is
   added, so copying a month twice, or after more of it arrived, adds what
   is missing and nothing else. A copy never replaces a row.

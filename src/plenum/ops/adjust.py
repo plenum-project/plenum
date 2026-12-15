@@ -77,6 +77,15 @@ def _num(v: float) -> str:
     return f"{v:g}"
 
 
+# Quantities whose units name one and the same measure: a relative humidity is
+# a percentage, whichever of the two a system wrote beside the number.
+SAME_MEASURE = (frozenset({"ratio", "humidity"}),)
+
+
+def _same_measure(a: str, b: str) -> bool:
+    return a == b or any(a in group and b in group for group in SAME_MEASURE)
+
+
 def convertible(cur: psycopg.Cursor, from_unit: str, to_unit: str) -> str | None:
     """None when a value in `from_unit` can be converted to `to_unit`, else why not."""
     cur.execute(
@@ -91,7 +100,8 @@ def convertible(cur: psycopg.Cursor, from_unit: str, to_unit: str) -> str | None
             return f"Plenum has no conversion for {u}"
     if from_unit == to_unit:
         return f"it is already in {to_unit}: nothing to convert"
-    if got[from_unit][:2] != got[to_unit][:2]:
+    same = _same_measure(got[from_unit][0], got[to_unit][0])
+    if not same or got[from_unit][1] != got[to_unit][1]:
         return (
             f"{from_unit} ({got[from_unit][0]}) and {to_unit} ({got[to_unit][0]}) "
             "do not measure the same thing"
