@@ -2567,7 +2567,8 @@ export type SyncSourceWrite = {
 // an equipment's points. "" is the points on no equipment.
 // path (0.34.2): the group's levels at the source, outermost first; [name] where it gave none
 export type SyncSite = { id: string; name: string; enabled: boolean; points: number; bound: number; equips: number; path?: string[] };
-export type SyncEquip = { name: string; points: number; bound: number };
+// path: where it is inside its site as the source arranges it (0.40.1)
+export type SyncEquip = { name: string; points: number; bound: number; path?: string[] };
 export type SyncTree = {
   source: string;
   label: string;
@@ -2592,10 +2593,11 @@ export type SyncBoundPoint = {
   missing: boolean;
 };
 export const syncApi = {
-  tree: (code: string, p: { site?: string; equip?: string; find?: string; unbound?: boolean } = {}) => {
+  tree: (code: string, p: { site?: string; equip?: string; place?: string[]; find?: string; unbound?: boolean } = {}) => {
     const qs = new URLSearchParams();
     if (p.site) qs.set("site", p.site);
     if (p.equip !== undefined) qs.set("equip", p.equip);
+    if (p.place !== undefined) qs.set("place", JSON.stringify(p.place));
     if (p.find) qs.set("find", p.find);
     if (p.unbound) qs.set("unbound", "true");
     const tail = qs.toString();

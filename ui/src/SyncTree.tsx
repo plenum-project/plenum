@@ -26,6 +26,7 @@ function EquipNode({
   code,
   site,
   eq,
+  label,
   narrow,
   picked,
   setPicked,
@@ -34,6 +35,7 @@ function EquipNode({
   code: string;
   site: string;
   eq: SyncEquip;
+  label?: string; // what it is called where its own name is already the line above
   narrow: Narrow;
   picked: Set<string>;
   setPicked: (s: Set<string>) => void;
@@ -46,7 +48,7 @@ function EquipNode({
     if (!open) return;
     let live = true;
     syncApi
-      .tree(code, { site, equip: eq.name, find: narrow.find, unbound: narrow.unbound })
+      .tree(code, { site, equip: eq.name, place: eq.path ?? [], find: narrow.find, unbound: narrow.unbound })
       .then((r) => {
         if (!live) return;
         setPoints(r.points);
@@ -56,7 +58,8 @@ function EquipNode({
     return () => {
       live = false;
     };
-  }, [open, code, site, eq.name, narrow.find, narrow.unbound, narrow.tick]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, code, site, eq.name, (eq.path ?? []).join("\u0000"), narrow.find, narrow.unbound, narrow.tick]);
   const free = (points ?? []).filter((p) => !p.bound_to);
   return (
     <div>
@@ -69,7 +72,7 @@ function EquipNode({
       >
         <span className="twist">{open ? "▾" : "▸"}</span>
         <ClassIcon curie="brick:Equipment" kind="equipment" />
-        <span>{eq.name || "No equipment"}</span>
+        <span>{label ?? (eq.name || "No equipment")}</span>
         <Count bound={eq.bound} points={eq.points} />
       </div>
       {open ? (
@@ -155,6 +158,82 @@ function total(f: Folder): { points: number; bound: number } {
   return t;
 }
 
+// Inside a site (0.40.1): a source that says where each equipment is (a
+// floor, a room, the equipment it is part of) is shown that way. A place is
+// only a name the equipment under it share, built here from each one's path.
+type Place = { name: string; equips: SyncEquip[]; kids: Map<string, Place> };
+
+function places(equips: SyncEquip[]): Place {
+  const root: Place = { name: "", equips: [], kids: new Map() };
+  for (const eq of equips) {
+    let at = root;
+    for (const part of eq.path ?? []) {
+      let next = at.kids.get(part);
+      if (!next) at.kids.set(part, (next = { name: part, equips: [], kids: new Map() }));
+      at = next;
+    }
+    at.equips.push(eq);
+  }
+  return root;
+}
+
+function placeTotal(p: Place): { points: number; bound: number } {
+  const t = { points: 0, bound: 0 };
+  for (const e of p.equips) {
+    t.points += e.points;
+    t.bound += e.bound;
+  }
+  for (const k of p.kids.values()) {
+    const x = placeTotal(k);
+    t.points += x.points;
+    t.bound += x.bound;
+  }
+  return t;
+}
+
+function PlaceBody({ place, site, ...rest }: NodeProps & { place: Place; site: string }) {
+  // an equipment that others are part of is one line: it opens to its own
+  // points and to its parts
+  const own = (name: string) => place.equips.find((e) => e.name === name);
+  return (
+    <>
+      {[...place.kids.values()]
+        .sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }))
+        .map((k) => (
+        <PlaceNode key={"p:" + k.name} place={k} own={own(k.name)} site={site} {...rest} />
+      ))}
+      {place.equips
+        .filter((eq) => !place.kids.has(eq.name))
+        .map((eq) => (
+          <EquipNode key={"e:" + eq.name} site={site} eq={eq} {...rest} />
+        ))}
+    </>
+  );
+}
+
+function PlaceNode({ place, own, site, ...rest }: NodeProps & { place: Place; own?: SyncEquip; site: string }) {
+  // while someone is finding, what matches is shown open
+  const [open, setOpen] = useState(false);
+  const shown = open || !!rest.narrow.find;
+  const t = placeTotal(place);
+  return (
+    <div>
+      <div className="tnode" onClick={() => setOpen(!shown)} title="as the source arranges it: open to see what is in it">
+        <span className="twist">{shown ? "▾" : "▸"}</span>
+        <ClassIcon curie={own ? "brick:Equipment" : "brick:Location"} kind={own ? "equipment" : "location"} />
+        <span>{place.name}</span>
+        <Count bound={t.bound + (own?.bound ?? 0)} points={t.points + (own?.points ?? 0)} />
+      </div>
+      {shown ? (
+        <div className="conn-points">
+          {own ? <EquipNode site={site} eq={own} label="Its own points" {...rest} /> : null}
+          <PlaceBody place={place} site={site} {...rest} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 type NodeProps = {
   code: string;
   narrow: Narrow;
@@ -231,9 +310,7 @@ function SiteNode({
           {equips === null ? (
             <Loading inline />
           ) : (
-            equips.map((eq) => (
-              <EquipNode key={eq.name} code={code} site={site.id} eq={eq} narrow={narrow} picked={picked} setPicked={setPicked} drag={drag} />
-            ))
+            <PlaceBody place={places(equips)} site={site.id} code={code} narrow={narrow} picked={picked} setPicked={setPicked} drag={drag} />
           )}
         </div>
       ) : null}

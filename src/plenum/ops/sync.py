@@ -58,6 +58,7 @@ MAX_POINTS = 5000
 MAX_SAMPLES = 50_000
 MAX_GROUPS = 2000
 MAX_LEVELS = 6  # how deep a group's place at the source may be said (`group_path`)
+PLACE = "equip_path"  # the attribute that holds an equipment's place inside its group
 MAX_ID = 300
 MAX_NAME = 300
 MAX_TEXT = 200  # a text value
@@ -400,6 +401,11 @@ def _like(find: str) -> str:
     return f"%{text}%"
 
 
+def _place(place: list[str] | None) -> str | None:
+    """An equipment's place as the tree's own answer gave it, to compare."""
+    return None if place is None else json.dumps([str(x) for x in place][:MAX_LEVELS])
+
+
 def sync_tree(
     conn: psycopg.Connection,
     source: str,
@@ -407,6 +413,7 @@ def sync_tree(
     equip: str | None = None,
     find: str | None = None,
     unbound: bool = False,
+    place: list[str] | None = None,
 ) -> SyncTreeResult:
     """A source's points as a tree, one level a call, so that a source with a
     hundred thousand points opens at once. With nothing: its sites (the
@@ -417,16 +424,22 @@ def sync_tree(
     and `equip`: the points, as `learned_points` gives a device's, ready for
     `bind_points`. `find` keeps the points whose name, id or equipment
     contains the text, at every level; `unbound` keeps those not yet in the
-    model. Points the source no longer lists are left out."""
+    model. Points the source no longer lists are left out. An equipment
+    comes with its `path`: where it is inside the site as the source
+    arranges it (a floor, a room, the equipment it is part of), empty when
+    the source does not say. Two equipment of one name at two places are two
+    entries; `place` (an entry's path) with `equip` gives the points of that
+    one only."""
     out = SyncTreeResult()
     where = ["cp.missing_since is null"]
     args: list[Any] = []
     if find and find.strip():
         where.append(
             "(cp.name ilike %s or cp.external_id ilike %s "
-            "or coalesce(cp.attributes ->> 'equip', '') ilike %s)"
+            "or coalesce(cp.attributes ->> 'equip', '') ilike %s "
+            f"or coalesce(cp.attributes ->> '{PLACE}', '') ilike %s)"
         )
-        args += [_like(find)] * 3
+        args += [_like(find)] * 4
     if unbound:
         where.append("p.id is null")
     cond = " and ".join(where)
@@ -474,17 +487,24 @@ def sync_tree(
                 out.level = "equips"
                 cur.execute(
                     f"""
-                    select coalesce(cp.attributes ->> 'equip', ''), count(*), count(p.id)
+                    select coalesce(cp.attributes ->> 'equip', ''), count(*), count(p.id),
+                           coalesce(cp.attributes -> '{PLACE}', '[]'::jsonb)
                     from connection_point cp
                     left join point p on p.connection_point_id = cp.id
                     where cp.connection_id = %s and {cond}
-                    group by 1
-                    order by 1
+                    group by 1, 4
+                    order by 4, 1
                     """,  # noqa: S608
                     (site, *args),
                 )
                 out.equips = [
-                    {"name": n, "points": pts, "bound": b} for n, pts, b in cur.fetchall()
+                    {
+                        "name": n,
+                        "points": pts,
+                        "bound": b,
+                        "path": [str(x) for x in path] if isinstance(path, list) else [],
+                    }
+                    for n, pts, b, path in cur.fetchall()
                 ]
             else:
                 from plenum.ops.acquisition import LearnedPoint
@@ -498,10 +518,12 @@ def sync_tree(
                     left join point p on p.connection_point_id = cp.id
                     where cp.connection_id = %s and {cond}
                       and coalesce(cp.attributes ->> 'equip', '') = %s
+                      and (%s::jsonb is null
+                           or coalesce(cp.attributes -> '{PLACE}', '[]'::jsonb) = %s::jsonb)
                     order by cp.name, cp.external_id
                     limit %s
                     """,  # noqa: S608
-                    (site, *args, equip, TREE_POINTS + 1),
+                    (site, *args, equip, *[_place(place)] * 2, TREE_POINTS + 1),
                 )
                 rows = cur.fetchall()
                 out.truncated = len(rows) > TREE_POINTS
@@ -728,7 +750,10 @@ def receive_points(
     sent in parts under one `run`, the last with `"last": true`: then a
     point of the source that was in no part is marked missing (never
     deleted: a bound point may refer to it). A list sent whole in one call
-    needs no `run`.
+    needs no `run`. A point may also say where its group is at the source
+    (`group_path`) and where its equipment is inside the group
+    (`equip_path`: a floor, a room, the equipment it is part of), each a
+    list of up to six names, outermost first.
 
     Raises `Denied` for a token that is not a sync source's, `ValueError`
     for a body that is not this shape."""
@@ -793,6 +818,11 @@ def take_points(
         attributes = p.get("attributes") if isinstance(p.get("attributes"), dict) else {}
         if len(json.dumps(attributes)) > MAX_ATTRIBUTES:
             attributes = {}
+        # where its equipment is inside its group, as the source arranges it
+        # (0.40.1): kept with the point, under a name a sender cannot set by hand
+        attributes = {k: v for k, v in attributes.items() if k != PLACE}
+        if place := _levels(p.get("equip_path")):
+            attributes[PLACE] = place
         kind = p.get("kind") if p.get("kind") in KINDS else "number"
         group = _text(p.get("group"), MAX_NAME) or ""
         if group not in places and (levels := _levels(p.get("group_path"))):

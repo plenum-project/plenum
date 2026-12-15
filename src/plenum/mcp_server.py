@@ -3313,7 +3313,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             'it; "" is the points on no equipment. With `site` and `equip`: the points, each '
             "with the id `bind_points` takes and bound_to when it is in the model. `find` "
             "keeps the points whose name, id or equipment contains the text, at every level; "
-            "`unbound` keeps those not yet in the model."
+            "`unbound` keeps those not yet in the model. An equipment comes with `path`: "
+            "where it is inside the site as the source arranges it (a floor, a room, the "
+            "equipment it is part of). Give that path back as `place` with `equip` for the "
+            "points of that one where two equipment share a name."
         ),
     )
     @guard
@@ -3323,11 +3326,12 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         equip: str | None = None,
         find: str | None = None,
         unbound: bool = False,
+        place: list[str] | None = None,
     ) -> dict[str, Any]:
         from plenum.ops import sync
 
         with db() as conn:
-            return sync.sync_tree(conn, source, site, equip, find, unbound).to_dict()
+            return sync.sync_tree(conn, source, site, equip, find, unbound, place).to_dict()
 
     @server.tool(
         annotations=READ,

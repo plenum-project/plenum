@@ -1590,7 +1590,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
                 ]
             elif r.level == "equips":
                 lines = [
-                    f"{x['name'] or '(no equipment)'}: {x['points']:,} points, {x['bound']:,} bound"
+                    f"{' / '.join([*x['path'], x['name'] or '(no equipment)'])}: "
+                    f"{x['points']:,} points, {x['bound']:,} bound"
                     for x in r.equips
                 ]
             else:

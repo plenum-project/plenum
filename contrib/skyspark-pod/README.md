@@ -62,6 +62,13 @@ has stored history is sent: its id, name, kind, unit, the name of its equip, and
 as its group. Bind the ones that are wanted on Data integration in Plenum,
 where the source opens as a tree of its sites, equipment and points.
 
+From 0.40.1 the list also says where each equip is inside its site, so the
+tree in Plenum keeps the project's own arrangement: the spaces the equip is
+in (its `spaceRef`, and that space's own, or `floorRef`), then the equips
+it is part of (`equipRef` on the equip). A project that sets neither is
+shown as before, a site's equipment in one list. Plenum 0.40.1 or later
+shows it; an older Plenum ignores it.
+
 You do not have to run this by hand. The scheduled task below sends the
 list when it first runs and about once a day, and whenever someone clicks
 **Learn** on the source in Plenum (Data sources, Sync sources): the task's

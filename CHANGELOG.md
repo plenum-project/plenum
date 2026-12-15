@@ -5,6 +5,32 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.40.1
+
+### A sync source keeps its own arrangement inside a site
+
+A sync source opened as its sites, then every equipment of a site in one
+long list. A source that arranges its equipment by floor and room lost
+that on the way in.
+
+- **Floors, rooms and parts inside a site.** A point in a source's list may
+  say where its equipment is inside its group (`equip_path`). On Data
+  integration the site then opens the way the source arranges it: a floor,
+  its rooms, their equipment, and an equipment that others are part of
+  opening to its own points and its parts.
+- **Nothing bound moves.** A site is still one group, with the same name,
+  so points already bound stay bound. A source that says nothing is shown
+  as before.
+- **Two equipment of one name in two rooms** are two entries, each with
+  its own points. The find box also finds a floor or a room by name.
+- **The pod for SkySpark sends it** (`contrib/skyspark-pod`, 0.40.1): the
+  spaces an equip is in, then the equips it is part of. Install the new
+  pod and send the point list again to see it.
+- **The side menu's group titles read as headings.** Model and Point data
+  are darker and heavier, with a line above, and their pages sit in from
+  them.
+- No migration.
+
 ## 0.40.0
 
 ### The sample building has values: Trends and Data quality on a first look
