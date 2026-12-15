@@ -34,6 +34,68 @@ changes between releases; [`CHANGELOG.md`](CHANGELOG.md) says what each one
 brings, and the runbook's Upgrading section what each one needs. A new
 kind of source implements [`docs/connector-interface.md`](docs/connector-interface.md).
 
+## Why a building data foundation
+
+Most buildings already produce plenty of data: controllers, meters, space
+records, work orders, utility bills. The trouble is that it lives in many
+separate systems, each naming things its own way. A point called
+`AHU1_SAT` in one system and `SupplyTemp` in another may be the same
+thing, and nothing says which air handler serves which rooms or which
+meter covers which building. So every new project (fault detection, an
+energy report, a dashboard, an AI assistant) starts by gathering and
+untangling the same data again, and that work is thrown away when the
+vendor or the project changes.
+
+A data foundation does that work once. Every space, piece of equipment,
+meter and point is named the same way, tied to what it belongs to and what
+it serves, and its readings are checked and cleaned. Everything else is
+built on top of it.
+
+**Operations**
+
+- Dashboards and reports built once that work for every modeled building.
+- Fault detection and diagnostics that run across the whole portfolio,
+  not set up site by site.
+- Faster troubleshooting: see what feeds what (chiller, air handler,
+  terminal unit, room) with the trends side by side.
+- Alarms and alerts that make sense, because each point knows its
+  equipment and its space.
+
+**Energy and cost**
+
+- Utility bills joined to meters and spaces: cost per building, per floor,
+  per department.
+- Measurement and verification of retrofits, before and after, on data
+  you can trust.
+- Carbon, benchmarking and disclosure reports from the same data.
+- Demand response and load studies, with meters and equipment already
+  related.
+
+**Planning and capital**
+
+- An equipment inventory with what each unit serves, for capital planning.
+- Space and occupancy next to energy use, to right-size systems and space.
+- Faster commissioning and retro-commissioning, with the points already
+  sorted.
+
+**Data and technology**
+
+- Clean history for analysis and machine learning: gaps filled, bad
+  readings flagged, every correction recorded.
+- AI assistants that give answers grounded in real records, with a source
+  for each fact, instead of guesses.
+- New tools and vendors plug into the foundation instead of starting over.
+- A head start on a digital twin: the model is the hard part of one, and
+  it is done.
+- Open standards (Brick and ASHRAE 223), so the model outlives any one
+  product.
+
+**Owner control**
+
+- The data stays on the owner's own hardware, in open formats.
+- Less lock-in, and a lower cost of changing or adding vendors.
+- One source of truth instead of numbers that disagree between systems.
+
 ## Use it with an AI assistant
 
 Plenum is designed to be driven by an AI assistant, and that is how you
@@ -58,7 +120,7 @@ the message where you tell it to, and an assistant connected from outside
 can read and dry-run only until an admin allows it to build. Every fact
 records who or what made it, and Activity lists every change.
 
-## The idea in one paragraph
+## How Plenum does it
 
 Owners of large buildings do not control their own operational data. It sits in
 vendor platforms, each with its own model, and getting it out means buying
