@@ -2231,7 +2231,23 @@ export type QualityRules = {
 // a time the API gives without a zone is UTC
 export const utc = (t: string) => new Date(/[zZ]|[+-]\d\d:\d\d$/.test(t) ? t : t + "Z");
 
+// 0.38.1: every building with how much is waiting for a person in it
+export type QualityBuilding = {
+  id: string;
+  name: string;
+  site: string | null;
+  streaming: boolean;
+  checked_through: string | null;
+  last_error: string | null;
+  waiting: number; // what the building's own list opens on, counted the same way
+  now: number; // of them, still going on
+  critical: number; // of them, on a critical point
+  outages: number;
+};
+export type QualityBuildings = { since: string; waiting: number; critical: number; with_some: number; buildings: QualityBuilding[] };
+
 export const qualityApi = {
+  buildings: () => call<QualityBuildings>("/api/quality/buildings"),
   findings: (building: string, opts: { kind?: string; state?: string; since?: string; area?: string; outcome?: string } = {}) =>
     call<QualityFindings>(`/api/quality${q({ building, ...opts })}`),
   health: (building?: string) =>

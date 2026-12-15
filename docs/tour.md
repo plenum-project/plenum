@@ -54,7 +54,9 @@ One app; its workflows are listed down the left side:
   their values adjusted or converted. Virtual points, worked out from other
   points by a formula, and their templates are here
   ([`docs/data-integration.md`](data-integration.md)).
-- **Data quality** — what Plenum found in the stored samples: missing
+- **Data quality** — opens on every building with how much is waiting
+  in each, the worst first; choose one to see what Plenum found in its
+  stored samples: missing
   data, flatlines, values out of range, spikes, counter faults, and your
   own checks. You decide what happens to each finding; a fill or an
   exclusion keeps what was measured and can be undone. Once you trust

@@ -499,7 +499,7 @@ def test_tools_fit_the_limit_and_the_rest_are_reachable(db):
     assert anyio.run(plain.offered_tools) == tools
     # a small limit, for a small model
     small = Agent(server=server, client=StandIn([]).client(), cfg=_cfg())
-    small.cfg.max_tools = 12
+    small.cfg.max_tools = len(FIRST_TOOLS) + 2
     few = [t["name"] for t in anyio.run(small.offered_tools)]
     assert few == [*FIRST_TOOLS, FIND_TOOL, USE_TOOL]
 

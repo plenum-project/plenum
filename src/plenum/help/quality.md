@@ -24,7 +24,20 @@ The page has three tabs, at the top right:
 - **Rules**: what counts as a problem, and where you add or change a rule.
 - **History**: every time the building's data was cleaned, each with its **Undo**.
 
-**Building**, beside the page's name, says which building Clean and History show: data is cleaned one building at a time. Rules are for every building.
+**Building**, beside the page's name, says which building Clean and History show: data is cleaned one building at a time. Rules are for every building. In that list a number after a building's name is how much is waiting in it.
+
+## Every building at once
+
+Set **Building** to **All buildings** and Clean lists every building whose samples are checked, each with how much is waiting for you in it. You do not have to open each building to learn where the problems are.
+
+- The number is what that building's own list opens on: what was found in the last 7 days that nobody has dealt with yet, and what is waiting on a repair and still going on. An outage counts once, as it does there.
+- The worst are first: buildings with something on a critical point, marked with how many, then by how much is waiting.
+- A line also says how many are still going on and how many are outages.
+- Buildings with nothing waiting are folded under one button at the end.
+- A building that is not checked yet, or whose last run of the checks failed, says so. Nothing waiting there does not mean its data is good.
+- A building whose point data has never streamed is not listed: there are no samples to check.
+
+Click a building to open its list.
 
 ## The list (Clean, on the left)
 

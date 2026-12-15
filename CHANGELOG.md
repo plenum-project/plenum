@@ -38,6 +38,35 @@ command refuses. No migration, and nothing changes for an install with
 real buildings. The node packages are unchanged but for the version
 number. The design is in `docs/demo.md`.
 
+## 0.38.1
+
+### Data quality: see every building at once
+
+The Data quality page showed nothing until you chose a building, so with
+several buildings you could not tell which one had a problem without
+opening each.
+
+- **All buildings.** With **Building** set to **All buildings**, the Clean
+  tab lists every building whose samples are checked, each with how much
+  is waiting for you in it. The worst are first: buildings with something
+  on a critical point, marked with how many, then by how much is waiting.
+  A line also says how many are still going on and how many are outages.
+  Click a building to open its list.
+- **The same number in the building list.** Each building in the
+  **Building** list has its count after its name.
+- **The number is the one the building opens on.** It is counted the way
+  the building's own list is: the last 7 days, what nobody has dealt with
+  and what is waiting on a repair and still going on, an outage once.
+- **It says when it does not know.** A building that is not checked yet,
+  is not streaming, or whose last run of the checks failed says so on its
+  line.
+- **For an assistant and the shell too.** The MCP tool
+  `data_quality_buildings` and `plenum quality buildings` give the same
+  list, so an assistant asked "where are the data problems?" no longer has
+  to read each building in turn.
+
+No migration. The node packages changed in version number only.
+
 ## 0.38.0
 
 ### The agent works with other AI providers
