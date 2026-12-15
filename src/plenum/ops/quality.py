@@ -1811,6 +1811,105 @@ def findings(
 
 
 @dataclass
+class BuildingWaiting:
+    """One building's line in the list of every building (0.38.1)."""
+
+    id: str
+    name: str
+    site: str | None = None  # the site it is on, when it is on one
+    streaming: bool = False
+    checked_through: dt.datetime | None = None
+    last_error: str | None = None
+    waiting: int = 0  # what the building's own list opens on, counted the same way
+    now: int = 0  # of them, still going on
+    critical: int = 0  # of them, on a critical point (an outage with one counts once)
+    outages: int = 0  # of them, devices of one node that went quiet together
+
+
+@dataclass
+class WaitingResult(Result):
+    since: dt.datetime | None = None
+    waiting: int = 0  # every building's together
+    critical: int = 0
+    with_some: int = 0  # buildings with something waiting
+    buildings: list[BuildingWaiting] = field(default_factory=list)
+
+
+def _worst_first(b: BuildingWaiting) -> tuple:
+    """Buildings with something on a critical point, then by how much waits."""
+    return (b.critical == 0, -b.waiting, (b.site or "").lower(), b.name.lower())
+
+
+def waiting(conn: psycopg.Connection, now: dt.datetime | None = None) -> WaitingResult:
+    """Every building whose samples are checked, with how much is waiting
+    for a person in each: the same count its own list opens on (`findings`
+    with nothing asked for: the last 7 days, what nobody has decided and
+    what is to be fixed at the source and still going on, devices that went
+    quiet together counted once). The worst come first: those with something
+    on a critical point, then by how much is waiting. A building that never
+    streamed has no samples to check and is not listed."""
+    result = WaitingResult()
+    now = _naive(now or dt.datetime.now(dt.UTC))
+    result.since = _since(now)
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select b.building_id::text, e.name, s.name, b.streaming, q.checked_through,
+                   q.last_error
+            from point_stream_building b
+            join entity e on e.id = b.building_id
+            left join location l on l.id = b.building_id
+            left join entity s on s.id = l.parent_id
+            left join quality_building q on q.building_id = b.building_id
+            """
+        )
+        lines = {
+            bid: BuildingWaiting(bid, name, site, bool(on), through, error)
+            for bid, name, site, on, through, error in cur.fetchall()
+        }
+        # the columns `_outages` reads, in the places `findings` has them
+        cur.execute(
+            """
+            select f.id::text, f.kind, f.point_id::text, null, null, null, f.started_at,
+                   f.ended_at, f.samples, null,
+                   coalesce(cp.connection_id, f.connection_id)::text, null, n.label,
+                   f.outcome, f.building_id::text
+            from quality_finding f
+            left join point p on p.id = f.point_id
+            left join connection_point cp on cp.id = p.connection_point_id
+            left join connection k on k.id = coalesce(cp.connection_id, f.connection_id)
+            left join acquisition_node n on n.id = k.node_id
+            where coalesce(f.ended_at, 'infinity') >= %s
+              and (f.outcome is null or (f.outcome = 'source' and f.ended_at is null))
+            """,
+            (result.since,),
+        )
+        by: dict[str, list[tuple]] = {}
+        for row in cur.fetchall():
+            if row[14] in lines:
+                by.setdefault(row[14], []).append(row)
+        crit: set[str] = set()
+        if by:
+            from plenum.ops import quality_auto
+
+            crit = quality_auto.critical_points(cur)
+    conn.rollback()
+    for bid, rows in by.items():
+        one = lines[bid]
+        outages, folded = _outages(rows, {}, {}, now, crit)
+        rest = [r for r in rows if r[0] not in folded]
+        one.outages = len(outages)
+        one.waiting = len(outages) + len(rest)
+        one.now = sum(o.ended_at is None for o in outages) + sum(r[7] is None for r in rest)
+        one.critical = sum(o.critical > 0 for o in outages) + sum(r[2] in crit for r in rest)
+    result.buildings = sorted(lines.values(), key=_worst_first)
+    result.waiting = sum(b.waiting for b in result.buildings)
+    result.critical = sum(b.critical for b in result.buildings)
+    result.with_some = sum(b.waiting > 0 for b in result.buildings)
+    return result
+
+
+@dataclass
 class DecideResult(Result):
     action: str = "decide_data_quality"
     outcome: str | None = None  # None: put back to undecided

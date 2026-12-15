@@ -612,6 +612,82 @@ def test_devices_that_went_quiet_together_are_one_outage():
     assert o.labels[0] == "VAV-1"
 
 
+def _finding(db, w, point, kind, start, end, outcome=None):
+    with db.cursor() as cur:
+        cur.execute(
+            "insert into quality_finding (building_id, point_id, kind, started_at, ended_at, "
+            "samples, outcome) values (%s, %s, %s, %s, %s, 3, %s)",
+            (w["building"], point, kind, start, end, outcome),
+        )
+    db.commit()
+
+
+def test_every_building_says_how_much_is_waiting_in_it(bound, capsys, monkeypatch):  # noqa: F811
+    """0.38.1: the list of every building counts what each building's own
+    list opens on, so nobody has to open each one to learn where to look."""
+    import anyio
+    from mcp import Client
+
+    from plenum import cli
+    from plenum.mcp_server import build_server
+    from plenum.ops import quality_auto
+    from tests.test_point_data import _start
+
+    db, b, zat, zsp = bound["db"], bound["building"], bound["zat"], bound["zsp"]
+    now = dt.datetime.now(dt.UTC).replace(tzinfo=None)
+    # a building that never streamed has no samples to check: it is not listed
+    assert quality.waiting(db).buildings == []
+    _start(bound)
+    got = quality.waiting(db)
+    assert [(x.id, x.waiting, x.streaming) for x in got.buildings] == [(b, 0, True)]
+    assert got.buildings[0].checked_through is None and got.with_some == 0
+    _finding(db, bound, zat, "spike", now - 3 * _HOUR, now - 2 * _HOUR)
+    _finding(db, bound, zat, "flatline", now - _HOUR, None)  # still going on
+    _finding(db, bound, zsp, "range", now - 5 * _HOUR, now - 4 * _HOUR, "dismiss")  # dealt with
+    _finding(db, bound, zsp, "flatline", now - 2 * _HOUR, None, "source")  # waits on a repair
+    _finding(db, bound, zsp, "spike", now - 9 * 24 * _HOUR, now - 8 * 24 * _HOUR)  # too old
+    got = quality.waiting(db)
+    one = got.buildings[0]
+    assert (one.waiting, one.now, one.critical, one.outages) == (3, 2, 0, 0)
+    assert (got.waiting, got.critical, got.with_some) == (3, 0, 1)
+    # the same number the building's own list opens on
+    assert quality.findings(db, b).total == one.waiting
+    # a critical point's are called out
+    assert quality_auto.set_critical(db, point=zat, commit=True).ok
+    got = quality.waiting(db)
+    assert (got.buildings[0].critical, got.critical) == (2, 2)
+    assert quality.findings(db, b).critical == 2
+
+    with signed_in(build_app(TEST_URL), "viewer") as viewer:
+        said = viewer.get("/api/quality/buildings").json()
+        assert said["buildings"][0]["waiting"] == 3 and said["buildings"][0]["critical"] == 2
+
+    async def tools():
+        async with Client(build_server(TEST_URL)) as c:
+            listed = {t.name: t for t in (await c.list_tools()).tools}
+            assert listed["data_quality_buildings"].annotations.read_only_hint is True
+            r = await c.call_tool("data_quality_buildings", {})
+            assert r.structured_content["waiting"] == 3
+
+    anyio.run(tools)
+    monkeypatch.setenv("PLENUM_DATABASE_URL", TEST_URL)
+    assert cli.main(["quality", "buildings"]) == 0
+    out = capsys.readouterr().out
+    assert "3 waiting" in out and "[2 critical]" in out and "(not checked yet)" in out
+
+
+def test_buildings_are_listed_worst_first():
+    w = [
+        quality.BuildingWaiting("1", "Quiet", waiting=0),
+        quality.BuildingWaiting("2", "Busy", waiting=40),
+        quality.BuildingWaiting("3", "Critical", waiting=2, critical=1),
+        quality.BuildingWaiting("4", "Also busy", waiting=40),
+    ]
+    assert [b.name for b in sorted(w, key=quality._worst_first)] == [
+        "Critical", "Also busy", "Busy", "Quiet",
+    ]  # fmt: skip
+
+
 @needs_store
 def test_findings_say_utility_or_mechanical_and_those_going_on_come_first(real):
     db, zat, zsp = real["db"], real["zat"], real["zsp"]

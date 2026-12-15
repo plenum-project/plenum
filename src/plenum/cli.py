@@ -554,6 +554,26 @@ def cmd_quality(args: argparse.Namespace) -> int:
             q = quality_ops.run(conn, budget_s=args.seconds)
             _emit(args, q, _quality_lines(q), q.problems)
             return 0 if q.ok else 1
+        if a == "buildings":
+            w = quality_ops.waiting(conn)
+            lines = [
+                f"{b.waiting:>6,} waiting  "
+                + (f"{b.site} > " if b.site else "")
+                + b.name
+                + (f"  [{b.critical:,} critical]" if b.critical else "")
+                + (f"  [{b.now:,} still going on]" if b.now else "")
+                + ("" if b.checked_through else "  (not checked yet)")
+                + ("" if b.streaming else "  (not streaming)")
+                + (f"  (last run failed: {b.last_error})" if b.last_error else "")
+                for b in w.buildings
+            ]
+            if lines:
+                lines.append(
+                    f"{w.waiting:,} waiting in {w.with_some:,} of {len(w.buildings):,} buildings"
+                    " (the last 7 days); plenum quality list BUILDING for one of them"
+                )
+            _emit(args, w, "\n".join(lines) or "no building's point data has streamed yet")
+            return 0
         if a == "health":
             h = quality_ops.device_health(conn, args.building)
             lines = [
@@ -3669,6 +3689,10 @@ def main(argv: list[str] | None = None) -> int:
         help="data quality: what the checks found in the samples, and device health",
     )
     qs = s.add_subparsers(dest="action", required=True)
+    qs.add_parser(
+        "buildings",
+        help="every building with how much is waiting for a person in it, the worst first",
+    )
     x = qs.add_parser("list", help="a building's findings, by device (the last 7 days)")
     x.add_argument("building", help="the building: name, code or id")
     x.add_argument("--kind", choices=quality_ops.KINDS, help="one check only")

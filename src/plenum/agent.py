@@ -92,6 +92,7 @@ FIRST_TOOLS: tuple[str, ...] = (
     "equipment",
     "points",
     "point_trend",
+    "data_quality_buildings",
     "data_quality",
     "utilities",
 )

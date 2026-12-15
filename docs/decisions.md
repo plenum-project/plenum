@@ -4580,3 +4580,22 @@ got there.
     the API's shape with no key, so it runs anywhere. It proves the
     translation and the rules, not how each provider's service behaves;
     the changelog says so.
+
+- **2026-12-15, 0.38.1: Data quality opens on every building when none is
+  chosen.** The page was built for one building at a time, and said
+  "Choose a building" until one was. The first owner with more than one
+  building could not tell which had a problem without opening each.
+  - **A list, not a merged list of findings.** Cleaning stays one building
+    at a time; what was missing was where to look. So the page lists
+    buildings with a count, and a click opens the building.
+  - **The count is the building's own.** It is worked out the way the
+    building's list is (the same window, the same "needs attention", an
+    outage once), so the two numbers cannot disagree. A different, cheaper
+    count would have been a second number to explain.
+  - **Worst first means critical first.** A building with one finding on a
+    critical point is above a building with a hundred on others: that is
+    what critical was defined for.
+  - **A zero has to be earned.** A building not checked yet, not
+    streaming, or whose checks failed says so, and is not shown as clean.
+  - **The same answer for an assistant.** `data_quality_buildings` exists
+    so that an assistant starts there when no building is named.
