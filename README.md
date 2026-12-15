@@ -239,7 +239,7 @@ The screens below are the made-up building that `plenum demo` builds.
   with Brick and RealEstateCore classes, and the source of every fact
   kept. Data that arrives in another vocabulary, such as Haystack, is read
   and translated to Brick.
-- **Live data.** BACnet, Distech ECLYPSE (REST) and Modbus devices, polled
+- **Live and Sync data.** BACnet, Modbus, nHaystack, MQTT, Skyspark and Distech ECLYPSE (REST) devices, polled
   by VOLTTRON nodes you run.
 - **Data you can trust.** Missing data, flatlines, spikes and your own
   checks are found; a fill or an exclusion keeps what was measured and can
