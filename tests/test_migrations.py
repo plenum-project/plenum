@@ -20,6 +20,7 @@ def test_seeds_present(db):
             "manual",
             "meter-id",
             "operator",
+            "s223",  # 0.39.0: a link read or worked out from an ASHRAE 223 file
             "utility-account",
         ]
 

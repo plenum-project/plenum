@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+import psycopg.sql
 
 from plenum.ops.edit import ACTOR, _resolve
 from plenum.ops.results import Result, _plain
@@ -526,13 +527,19 @@ def export_223(
     out: str | Path | None = None,
     base: str = "urn:plenum:",
     building: str | None = None,
+    as_read: bool = False,
 ) -> Export223Result:
     """The model, or one building of it, as ASHRAE 223 Turtle: each thing with
     its 223 class, spaces and parts by containment, where equipment is, what
     is on each loop and system, points as 223 properties with units and
     BACnet references, and equipment that feeds equipment as connected. To a
     file if `out` is given. For Brick and 223 on the same things in one file,
-    use `export_brick` with `s223=True`."""
+    use `export_brick` with `s223=True`.
+
+    What a 223 file read in gave (connection points, connections, junctions,
+    domain spaces, sensors, and every statement kept as said) is written too.
+    `as_read=True` writes each thing that came from a file under the IRI it
+    had there, so the file that comes out holds every statement that went in."""
     from plenum.s223.export import export_graph
 
     _ensure(conn)
@@ -543,7 +550,7 @@ def export_223(
             bid, result.building = _building(cur, building)
         cur.execute("select version, source, loaded_at::date from s223_release")
         result.release = _load.in_words(*cur.fetchone())
-    graph, counts = export_graph(conn, base, bid)
+    graph, counts = export_graph(conn, base, bid, iris="file" if as_read else "plenum")
     conn.rollback()
     result.triples, result.typed, result.untyped = len(graph), counts["typed"], counts["untyped"]
     if out is not None:
@@ -658,7 +665,22 @@ def s223_check(
     with conn.cursor() as cur:
         # the examples as names: a group shows a few of the things it is about
         ids = sorted({i for g in result.groups for i in g["examples"]})
-        cur.execute("select id::text, name from entity where id::text = any(%s)", (ids,))
+        cur.execute(
+            """
+            select id::text, name from entity where id::text = any(%(i)s)
+            union all
+            select p.id::text, coalesce(e.name, n.name) || ', ' || p.name from s223_port p
+            left join entity e on e.id = p.entity_id left join s223_node n on n.id = p.node_id
+            where p.id::text = any(%(i)s)
+            union all select id::text, name from s223_connection where id::text = any(%(i)s)
+            union all select id::text, name from s223_node where id::text = any(%(i)s)
+            union all
+            select sp.point_id::text || '-sensor', coalesce(sp.sensor_name, e.name)
+            from s223_point sp join entity e on e.id = sp.point_id
+            where sp.point_id::text || '-sensor' = any(%(i)s)
+            """,
+            {"i": ids},
+        )
         names = dict(cur.fetchall())
         for g in result.groups:
             g["examples"] = [{"id": i, "name": names.get(i, i)} for i in g["examples"]]
@@ -707,3 +729,439 @@ def s223_checks(conn: psycopg.Connection) -> S223Checks:
             )
     conn.rollback()
     return result
+
+
+# --- reading a 223 model in (0.39.0) --------------------------------------------
+
+
+@dataclass
+class S223Import(Result):
+    """One 223 file read into a building, or the dry run of reading it."""
+
+    import_id: str | None = None
+    building_id: str | None = None
+    building: str | None = None
+    source: str | None = None
+    sha256: str | None = None
+    loaded_at: dt.datetime | None = None
+    loaded_by: str | None = None
+    # what it made, matched and kept: see `plenum.s223.absorb.Absorbed`
+    summary: dict[str, Any] = field(default_factory=dict)
+    # the file itself against 223's rules, when asked for
+    check: dict[str, Any] | None = None
+    committed: bool = False
+    problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "ok": self.ok}
+
+
+@dataclass
+class S223Imports(Result):
+    imports: list[S223Import] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "ok": self.ok}
+
+
+def _import_row(row: tuple) -> S223Import:
+    iid, bid, bname, source, sha, at, by, summary = row
+    return S223Import(
+        import_id=iid,
+        building_id=bid,
+        building=bname,
+        source=source,
+        sha256=sha,
+        loaded_at=at,
+        loaded_by=by,
+        summary=summary,
+        committed=True,
+    )
+
+
+_IMPORTS = """
+    select i.id::text, i.building_id::text, e.name, i.source, i.sha256, i.loaded_at,
+           i.loaded_by, i.summary
+    from s223_import i join entity e on e.id = i.building_id
+"""
+
+
+def s223_imports(conn: psycopg.Connection, building: str | None = None) -> S223Imports:
+    """The 223 files read in, newest first: into which building, by whom, and
+    what each made, matched and kept. For one building when given."""
+    result = S223Imports()
+    with conn.cursor() as cur:
+        bid = _building(cur, building)[0] if building is not None else None
+        cur.execute(
+            _IMPORTS + " where %(b)s::uuid is null or i.building_id = %(b)s "
+            "order by i.loaded_at desc, i.id",
+            {"b": bid},
+        )
+        result.imports = [_import_row(r) for r in cur.fetchall()]
+    conn.rollback()
+    return result
+
+
+# the sample building's air system as a 223 model, packed like the other data files
+SAMPLE = Path(__file__).resolve().parent.parent / "s223" / "data" / "demo-air-system.ttl.gz"
+
+
+def sample_model() -> bytes:
+    """The 223 model that comes with Plenum, as Turtle."""
+    import gzip
+
+    return gzip.decompress(SAMPLE.read_bytes())
+
+
+def s223_import(
+    conn: psycopg.Connection,
+    building: str,
+    file: str | Path | None = None,
+    raw: bytes | None = None,
+    source: str | None = None,
+    by: str | None = None,
+    commit: bool = False,
+    check: bool = False,
+    base: str = "urn:plenum:",
+    sample: bool = False,
+) -> S223Import:
+    """Read a 223 model (a project's Turtle file) into one building.
+
+    A dry run unless `commit`: it reads the whole file and says what it would
+    make (spaces, zones, equipment, points), what it matched to things already
+    in the building (equipment and spaces by name, points by their BACnet
+    object), how many connection points, connections, junctions and domain
+    spaces it holds, how many feeds links follow from the connections, and how
+    many statements it keeps as said because Plenum has no table for them.
+    Nothing in the file is dropped: the 223 export writes all of it back.
+
+    `check=True` also checks the file itself against 223's rules, as handed
+    over, before anything of Plenum's is mixed in (needs the `s223` extra).
+
+    `sample=True` reads the file that comes with Plenum in place of one given:
+    the air system of the sample building of `plenum demo`, in full 223."""
+    from plenum.s223 import absorb, validate
+    from plenum.s223.export import export_graph
+
+    _ensure(conn)
+    by = by if by not in (None, "agent") else (ACTOR.get() or by)
+    result = S223Import()
+    if sample:
+        raw, source = sample_model(), "demo-air-system.ttl"
+    elif file is not None:
+        path = Path(file)
+        if not path.is_file():
+            result.problems.append(f"no file at {file}")
+            return result
+        raw, source = path.read_bytes(), source or path.name
+    if not raw:
+        result.problems.append("no file given" if raw is None else f"{source} is empty")
+        return result
+    result.source = source = Path(source or "model.ttl").name
+    result.sha256 = sha = hashlib.sha256(raw).hexdigest()
+    try:
+        with conn.cursor() as cur:
+            result.building_id, result.building = bid, _ = _building(cur, building)
+            cur.execute(
+                "select source, loaded_at::date from s223_import "
+                "where building_id = %s and sha256 = %s",
+                (bid, sha),
+            )
+            again = cur.fetchone()
+        if again:
+            conn.rollback()
+            result.problems.append(
+                f"this file was already read into {result.building} ({again[0]}, {again[1]}): "
+                "take that import out first to read it again"
+            )
+            return result
+        graph = absorb.parse(raw, source)
+        done = absorb.absorb(conn, graph, bid, source, raw, by)
+        said, _counts = export_graph(conn, base, bid, iris="file")
+        rest, kept, kinds = absorb.rest_of(graph, said)
+        done.kept, done.kept_kinds = kept, kinds
+        result.summary = done.to_dict()
+        with conn.cursor() as cur:
+            cur.execute(
+                "insert into s223_import_rest (import_id, rest) values (%s, %s)",
+                (done.import_id, rest),
+            )
+            cur.execute(
+                "update s223_import set summary = %s::jsonb where id = %s returning loaded_at",
+                (json.dumps(result.summary), done.import_id),
+            )
+            result.loaded_at = cur.fetchone()[0]
+        result.loaded_by = by
+    except absorb.NotAModel as exc:
+        conn.rollback()
+        result.problems.append(str(exc))
+        return result
+    if check:
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "select unnest(things) from s223_import where id = %s", (done.import_id,)
+                )
+                named = {r[0] for r in cur.fetchall()}
+            release, _words = _load.stored_release(conn)
+            found = validate.check(graph, base, release, things=named)
+            result.check = {
+                "statements": found.statements,
+                "seconds": found.seconds,
+                "broken": found.broken,
+                "missing": found.missing,
+                "warnings": found.warnings,
+                "groups": _plain(found.groups)[:40],
+            }
+        except validate.ValidatorMissing as exc:
+            result.notes.append(str(exc))
+    if commit:
+        conn.commit()
+        result.committed = True
+        result.import_id = done.import_id
+        result.notes.append(
+            "run the 223 check on the building, and publish it again to fill serves "
+            "from the links the connections gave"
+        )
+    else:
+        conn.rollback()
+        result.loaded_at = None
+    return result
+
+
+@dataclass
+class S223ImportRemoved(Result):
+    import_id: str | None = None
+    building: str | None = None
+    source: str | None = None
+    removed: dict[str, int] = field(default_factory=dict)
+    left: list[str] = field(default_factory=list)  # what stays, in words
+    committed: bool = False
+    problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "ok": self.ok}
+
+
+def s223_import_remove(
+    conn: psycopg.Connection, import_id: str, by: str | None = None, commit: bool = False
+) -> S223ImportRemoved:
+    """Take one 223 import out again: everything it made (equipment, points,
+    spaces, zones, connection points, connections, junctions, domain spaces,
+    the links worked out from them) and what it kept. A thing it only
+    matched stays, without what the file said of it. A space it made that
+    something else has since been put in stays too, and is named.
+    A dry run unless `commit`."""
+    result = S223ImportRemoved(import_id=import_id)
+    with conn.cursor() as cur:
+        cur.execute(_IMPORTS + " where i.id::text = %s", (import_id,))
+        row = cur.fetchone()
+        if row is None:
+            conn.rollback()
+            result.problems.append(f"no 223 import {import_id}")
+            return result
+        result.building, result.source = row[2], row[3]
+        counts: dict[str, int] = {}
+        for table in ("s223_port", "s223_connection", "s223_node"):
+            cur.execute(
+                psycopg.sql.SQL("select count(*) from {} where import_id = %s").format(
+                    psycopg.sql.Identifier(table)
+                ),
+                (import_id,),
+            )
+            counts[table[5:] + "s"] = cur.fetchone()[0]
+        cur.execute(
+            "update relationship r set medium = null from s223_link l where l.import_id = %s "
+            "and l.medium_only and (r.subject_id, r.predicate, r.object_id) = "
+            "(l.subject_id, l.predicate, l.object_id)",
+            (import_id,),
+        )
+        cur.execute("delete from s223_link where import_id = %s and medium_only", (import_id,))
+        cur.execute(
+            "delete from relationship r using s223_link l where l.import_id = %s "
+            "and (r.subject_id, r.predicate, r.object_id) = "
+            "(l.subject_id, l.predicate, l.object_id)",
+            (import_id,),
+        )
+        counts["links"] = cur.rowcount
+        cur.execute(
+            "delete from s223_point where point_id in "
+            "(select entity_id from s223_thing where import_id = %s)",
+            (import_id,),
+        )
+        cur.execute(
+            "select t.entity_id::text, e.kind from s223_thing t "
+            "join entity e on e.id = t.entity_id "
+            "where t.import_id = %s and t.made",
+            (import_id,),
+        )
+        made = cur.fetchall()
+        for kind in ("point", "equipment"):
+            ids = [i for i, k in made if k == kind]
+            cur.execute("delete from entity where id = any(%s::uuid[])", (ids,))
+            counts[kind + ("s" if kind == "point" else "")] = cur.rowcount
+        # spaces deepest first; one that holds something not of this import stays
+        cur.execute(
+            """
+            select l.id::text, e.name,
+                   (select count(*) from location_ancestor a where a.location_id = l.id) as depth
+            from location l join entity e on e.id = l.id
+            where l.id = any(%s::uuid[]) order by depth desc
+            """,
+            ([i for i, k in made if k == "location"],),
+        )
+        counts["spaces"] = 0
+        for lid, name, _depth in cur.fetchall():
+            cur.execute(
+                "select exists (select 1 from location where parent_id = %(l)s) "
+                "or exists (select 1 from equipment where location_id = %(l)s) "
+                "or exists (select 1 from point where location_id = %(l)s) "
+                "or exists (select 1 from collection where location_id = %(l)s)",
+                {"l": lid},
+            )
+            if cur.fetchone()[0]:
+                result.left.append(f"{name} stays: something else is in it now")
+                continue
+            cur.execute("delete from entity where id = %s", (lid,))
+            counts["spaces"] += 1
+        cur.execute("delete from s223_import where id = %s", (import_id,))
+        result.removed = counts
+    if commit:
+        conn.commit()
+        result.committed = True
+    else:
+        conn.rollback()
+    return result
+
+
+@dataclass
+class S223Connections(Result):
+    """An equipment's inlets and outlets, and what each is joined to."""
+
+    id: str | None = None
+    name: str | None = None
+    points: list[dict[str, Any]] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**super().to_dict(), "ok": self.ok}
+
+
+def s223_connections(conn: psycopg.Connection, target: str) -> S223Connections:
+    """The connection points of one equipment, as a 223 file gave them: each
+    inlet, outlet or two-way opening with its medium, the duct, pipe or wire it
+    is on, and what is at the other ends of that (an equipment, a junction or
+    the part of a room served). Empty for an equipment no file described."""
+    result = S223Connections()
+    with conn.cursor() as cur:
+        result.id, result.name, _ = _resolve(cur, target, kinds=("equipment",))
+        cur.execute(
+            """
+            select p.id::text, p.name, p.direction, pc.local_name, m.label, m.local_name,
+                   c.id::text, c.name, cc.local_name, mp.name
+            from s223_port p
+            join s223_class pc on pc.iri = p.s223_class
+            left join s223_class m on m.iri = coalesce(p.medium, (
+                select medium from s223_connection where id = p.connection_id))
+            left join s223_connection c on c.id = p.connection_id
+            left join s223_class cc on cc.iri = c.s223_class
+            left join s223_port mp on mp.id = p.maps_to
+            where p.entity_id = %s order by p.direction, p.name
+            """,
+            (result.id,),
+        )
+        rows = cur.fetchall()
+        for pid, name, direction, cls, medium, medium_id, cid, cname, ccls, maps in rows:
+            ends: list[dict[str, Any]] = []
+            if cid:
+                cur.execute(
+                    """
+                    select o.name, o.direction, coalesce(e.name, n.name), e.id::text,
+                           case when e.id is not null then 'equipment' else n.kind end
+                    from s223_port o
+                    left join entity e on e.id = o.entity_id
+                    left join s223_node n on n.id = o.node_id
+                    where o.connection_id = %s and o.id <> %s order by 3, 1
+                    """,
+                    (cid, pid),
+                )
+                ends = [
+                    {"point": o, "direction": d, "name": who, "id": eid, "kind": kind}
+                    for o, d, who, eid, kind in cur.fetchall()
+                ]
+            result.points.append(
+                {
+                    "id": pid,
+                    "name": name,
+                    "direction": direction,
+                    "class": cls,
+                    "medium": medium_id,
+                    "medium_label": medium_word(medium),
+                    "connection": {"id": cid, "name": cname, "class": ccls} if cid else None,
+                    "maps_to": maps,
+                    "ends": ends,
+                }
+            )
+    conn.rollback()
+    return result
+
+
+def import_in_words(r: S223Import) -> list[str]:
+    """A dry run or an import, as the lines a person reads."""
+    m = r.summary
+    if not m:
+        return []
+
+    def listed(counts: dict[str, int]) -> str:
+        order = ("spaces", "zones", "equipment", "points")
+        return ", ".join(f"{counts[k]} {k}" for k in order if counts.get(k)) or "nothing"
+
+    verb = "read" if r.committed else "would read"
+    lines = [
+        f"{r.source}: {m['statements']} statements, {verb} into {r.building}",
+        f"  new: {listed(m['made'])}",
+        f"  matched to what is there: {listed(m['matched'])}",
+        f"  {m['ports']} connection points, {m['connections']} connections, "
+        f"{m['junctions']} junction(s), {m['domain_spaces']} domain spaces",
+        f"  {m['feeds']} feeds links follow from the connections"
+        + (f" ({m['feeds_already']} were there already)" if m["feeds_already"] else "")
+        + (
+            f"; {m['loops']} way(s) back (return ducts and pipes) are held as connections only"
+            if m.get("loops")
+            else ""
+        ),
+        f"  {m['kept']} statements kept as said (no table of Plenum's holds them; "
+        "the 223 export writes them back)",
+    ]
+    lines += [f"  {s}" for s in m["skipped"]]
+    if r.check:
+        k = r.check
+        lines.append(
+            f"  the file against 223's rules: {k['broken']} against the standard, "
+            f"{k['missing']} required and not said, {k['warnings']} warning(s)"
+        )
+        for g in k["groups"][:12]:
+            if g["severity"] == "violation":
+                lines.append(f"    {g['count']:>5}  {g['message']}")
+    return lines

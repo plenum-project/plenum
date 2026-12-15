@@ -86,7 +86,7 @@ def shapes(release: bytes) -> Graph:
     return g
 
 
-def _lettered(message: str, base: str, focus: str) -> str:
+def _lettered(message: str, base: str, focus: str, things: set[str] | None = None) -> str:
     """The message with each thing it names as a letter: X is the thing the
     finding is about, Y and Z the others, in the order they are named."""
     letters: dict[str, str] = {focus: "X"}
@@ -97,10 +97,19 @@ def _lettered(message: str, base: str, focus: str) -> str:
             letters[iri] = "YZWVU"[min(len(letters) - 1, 4)]
         return letters[iri]
 
-    return re.sub(rf"<?{re.escape(base)}[0-9a-f-]+>?", letter, message)
+    if things is None:
+        return re.sub(rf"<?{re.escape(base)}[0-9a-f-]+>?", letter, message)
+
+    def named(found: re.Match) -> str:
+        return letter(found) if found.group(0).strip("<>") in things else found.group(0)
+
+    return re.sub(r"<?[A-Za-z][A-Za-z0-9+.-]*:[^\s<>\"`]+>?", named, message)
 
 
-def check(model: Graph, base: str, release: bytes) -> CheckResult:
+def check(model: Graph, base: str, release: bytes, things: set[str] | None = None) -> CheckResult:
+    """Check `model` against the release's rules. Findings are kept for the
+    model's own things: those under `base`, or, for a file that names its
+    things its own way, the IRIs in `things`."""
     try:
         import shifty
     except ImportError as exc:
@@ -114,7 +123,9 @@ def check(model: Graph, base: str, release: bytes) -> CheckResult:
     groups: dict[tuple[str, str, str], Group] = {}
     for res in report.subjects(RDF.type, SH.ValidationResult):
         focus = report.value(res, SH.focusNode)
-        if not isinstance(focus, URIRef) or not str(focus).startswith(base):
+        if not isinstance(focus, URIRef):
+            continue
+        if str(focus) not in things if things is not None else not str(focus).startswith(base):
             continue
         severity = str(report.value(res, SH.resultSeverity) or "").rpartition("#")[2].lower()
         severity = severity if severity in ("violation", "warning", "info") else "violation"
@@ -122,7 +133,7 @@ def check(model: Graph, base: str, release: bytes) -> CheckResult:
         message = " ".join(str(report.value(res, SH.resultMessage) or component).split())
         # a message that names things is one finding per thing: count the kind,
         # with a letter for each thing so the sentence still says which is which
-        message = _lettered(message, base, str(focus))
+        message = _lettered(message, base, str(focus), things)
         message = re.sub(r"^s223:\s*", "", message)
         absent = component in _ABSENT or any(w in message for w in _ABSENT_WORDS)
         kind = "missing" if absent else "broken"
@@ -138,7 +149,7 @@ def check(model: Graph, base: str, release: bytes) -> CheckResult:
         grp = groups.setdefault((kind, severity, message), Group(kind, severity, message))
         grp.count += 1
         if len(grp.examples) < 5:
-            grp.examples.append(str(focus)[len(base) :])
+            grp.examples.append(str(focus) if things is not None else str(focus)[len(base) :])
     order = {"violation": 0, "warning": 1, "info": 2}
     result.groups = sorted(
         groups.values(),

@@ -22,6 +22,7 @@ import { can, useMe } from "../auth";
 import ClassPicker from "../ClassPicker";
 import HistorianId from "../HistorianId";
 import MediumSelect from "../MediumSelect";
+import Connections from "../S223Connections";
 import Aliases from "../Aliases";
 import EquipmentFacts from "../EquipmentFacts";
 import { ClassIcon } from "../icons";
@@ -1993,6 +1994,8 @@ export default function Mechanical() {
                     )
                   ) : null}
                 </div>
+
+                <Connections id={eq.id} stamp={eq.feeds.length + eq.fed_by.length} onSelect={select} />
 
                 {eq.part_of ? linkList("Part of", [eq.part_of], (r) => void run(() => api.link(r.id, eq.id, "hasPart", true))) : null}
 
