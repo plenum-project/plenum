@@ -3032,6 +3032,12 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             ).to_dict()
         )
 
+    # 0.38.1: every building with how much is waiting in it, so nobody has to
+    # open each one to learn where the problems are.
+    @app.get("/api/quality/buildings")
+    def quality_buildings_get():
+        return run(lambda c: quality_ops.waiting(c).to_dict())
+
     # 0.20.3: what happens to a finding is an operator's to say.
     @app.post("/api/quality/decide")
     def quality_decide_post(body: QualityDecideIn, request: Request):

@@ -29,6 +29,8 @@ import {
   type QualityFilledMany,
   type QualityFinding,
   type QualityFindings,
+  type QualityBuilding,
+  type QualityBuildings,
   type QualityGroup,
   type QualityKind,
   type QualityOutcome,
@@ -2205,6 +2207,72 @@ function CheckOlder({ building, onDone }: { building: string; onDone: () => void
   );
 }
 
+// 0.38.1: with no building chosen, every building with how much is waiting in
+// it, the worst first, so nobody has to open each one to learn where to look.
+function Buildings({ all, onChoose }: { all: QualityBuildings | null; onChoose: (id: string) => void }) {
+  const [quiet, setQuiet] = useState(false);
+  if (!all) return <Loading />;
+  if (!all.buildings.length) return <Empty>No building's point data is streaming yet. Start it on the Publish page, and its samples are checked from then on.</Empty>;
+  const some = all.buildings.filter((b) => b.waiting);
+  const none = all.buildings.filter((b) => !b.waiting);
+  const row = (b: QualityBuilding) => (
+    <button key={b.id} className="q-row q-bldg" onClick={() => onChoose(b.id)} data-tip="open this building's list">
+      <span className="q-bldg-n">{b.waiting ? b.waiting.toLocaleString() : "0"}</span>
+      <span className="q-text">
+        <span className="q-who">
+          {b.site ? `${b.site} › ${b.name}` : b.name}
+          {b.critical ? <span className="pill q-critical">{b.critical.toLocaleString()} critical</span> : null}
+        </span>
+        <span className="q-what">
+          {b.last_error
+            ? "The last run of the checks failed here."
+            : !b.checked_through
+              ? b.streaming
+                ? "Not checked yet: the checks run after the next send of this building's samples."
+                : "Not checked: this building's point data is not streaming."
+              : b.waiting
+                ? ["waiting", b.now ? `${b.now.toLocaleString()} still going on` : "", b.outages ? `${b.outages.toLocaleString()} outage${b.outages === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ")
+                : "Nothing waiting."}
+          {b.checked_through && !b.streaming ? " Not streaming now." : ""}
+        </span>
+      </span>
+    </button>
+  );
+  return (
+    <div className="q-bldgs">
+      <div className="muted q-note">
+        {some.length ? (
+          <>
+            <b>{all.waiting.toLocaleString()}</b> waiting in <b>{some.length.toLocaleString()}</b> of {all.buildings.length.toLocaleString()} building{all.buildings.length === 1 ? "" : "s"}, from the last 7 days
+            {all.critical ? (
+              <>
+                {" "}
+                · <b>{all.critical.toLocaleString()}</b> on critical points
+              </>
+            ) : null}
+            . Click a building to see its list and clean it.
+          </>
+        ) : (
+          "Nothing is waiting in any building: every sample that was due in the last 7 days arrived and none failed a check, or what was found has been dealt with."
+        )}
+      </div>
+      {some.map(row)}
+      {none.length ? (
+        some.length ? (
+          <>
+            <button className="q-chip" aria-expanded={quiet} onClick={() => setQuiet(!quiet)}>
+              {quiet ? "Hide" : "Show"} the {none.length.toLocaleString()} building{none.length === 1 ? "" : "s"} with nothing waiting
+            </button>
+            {quiet ? none.map(row) : null}
+          </>
+        ) : (
+          none.map(row)
+        )
+      ) : null}
+    </div>
+  );
+}
+
 export default function DataQuality() {
   const me = useMe();
   const operator = can(me, "operator");
@@ -2222,6 +2290,7 @@ export default function DataQuality() {
   const [scope, setScope] = useState(() => localStorage.getItem(SCOPE_KEY) ?? "");
   const [buildings, setBuildings] = useState<{ id: string; name: string; site: string }[]>([]);
   const [data, setData] = useState<QualityFindings | null>(null);
+  const [all, setAll] = useState<QualityBuildings | null>(null); // every building's count
   const [err, setErr] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [shown, setShown] = useState("");
@@ -2250,8 +2319,14 @@ export default function DataQuality() {
       .catch(() => {});
   }, []);
   const load = useCallback(() => {
+    // the counts beside each building: again whenever the list is, so they follow what was just cleaned
+    qualityApi
+      .buildings()
+      .then(setAll)
+      .catch((e) => (scope ? undefined : setErr((e as Error).message)));
     if (!scope) {
       setData(null);
+      setErr(null);
       return;
     }
     const since = days === "all" ? "2000-01-01" : new Date(Date.now() - Number(days) * 86400_000).toISOString();
@@ -2293,6 +2368,7 @@ export default function DataQuality() {
   }, [data, needle]);
   const outages = (data?.outages ?? []).filter((o) => has(o.node, ...o.labels));
   const filtered = !!(kind || state || area || days !== "7");
+  const counts = useMemo(() => Object.fromEntries((all?.buildings ?? []).map((b) => [b.id, b.waiting])), [all]);
 
   return (
     <div className="page-fill">
@@ -2300,12 +2376,18 @@ export default function DataQuality() {
         title="Data quality"
         value={scope}
         buildings={buildings}
+        counts={counts}
         onChange={(id) => {
           setScope(id);
           setChosen(null);
           setOpen(null);
         }}
       >
+        {tab === "clean" && !scope && all ? (
+          <span className="q-count" data-tip="what is waiting for a person in every building together, from the last 7 days">
+            <b>{all.waiting.toLocaleString()}</b> waiting in <b>{all.with_some.toLocaleString()}</b> building{all.with_some === 1 ? "" : "s"}
+          </span>
+        ) : null}
         {tab === "clean" && data ? (
           <span className="q-count" data-tip="what is listed below; 'still going on' have not ended yet">
             <b>{data.total.toLocaleString()}</b> listed · <b>{data.now.toLocaleString()}</b> still going on
@@ -2324,9 +2406,20 @@ export default function DataQuality() {
       {tab === "clean" && data?.last_error ? <div className="err">The last run of the checks failed: {data.last_error}</div> : null}
       {tab === "rules" ? (
         <Rules operator={operator} start={ruleStart} building={scope} onStarted={() => setRuleStart(null)} onAuto={load} />
-      ) : !scope ? (
+      ) : !scope && tab === "history" ? (
         <div className="panel">
-          <Empty>Choose a building. Data is cleaned one building at a time.</Empty>
+          <Empty>Choose a building. History is kept one building at a time.</Empty>
+        </div>
+      ) : !scope ? (
+        <div className="panel q-list">
+          <Buildings
+            all={all}
+            onChoose={(id) => {
+              setScope(id);
+              setChosen(null);
+              setOpen(null);
+            }}
+          />
         </div>
       ) : tab === "history" ? (
         <History building={scope} operator={operator} onDone={load} />

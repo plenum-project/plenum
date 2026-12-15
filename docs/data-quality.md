@@ -748,6 +748,24 @@ behind it.
 
 - **Three tabs**: Clean, Rules, History. The building picker is beside
   the page's name; Rules are for every building.
+- **Every building at once (0.38.1).** The page needed a building before
+  it showed anything, so an owner with several could not tell which one
+  had a problem without opening each. With no building chosen, Clean now
+  lists every building whose samples are checked with how much is waiting
+  in it, the worst first (something on a critical point, then by count),
+  each a click into that building; the picker says the same number after
+  each name.
+  - The count is `findings`' `total` with nothing asked for, computed the
+    same way (the last 7 days; undecided, or to be fixed at the source and
+    still going on; devices of one node that went quiet together once), so
+    the number on the list is the number the building opens on.
+  - One query over `quality_finding` for every building, not one a
+    building; device health is not worked out for it.
+  - A building not yet checked, not streaming, or whose last run failed
+    says so on its line: a zero there is not a clean bill. A building that
+    never streamed is not listed.
+  - `GET /api/quality/buildings`; MCP `data_quality_buildings`;
+    `plenum quality buildings`. Reading is for anyone signed in.
 - **Clean, left: the list.** Each line is a sentence: the equipment and
   point, what happened, when. A search box, and three choices of what is
   listed: Needs attention (the default: undecided, or waiting on a repair
