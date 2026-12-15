@@ -48,6 +48,9 @@ services:
       PLENUM_TRY_PORT: ${PLENUM_TRY_PORT:-8420}
       # PLENUM_TRY_SAMPLE=no starts an empty Plenum, with no sample building
       PLENUM_TRY_SAMPLE: ${PLENUM_TRY_SAMPLE:-yes}
+      # with the analytics profile the sample building gets made-up values;
+      # PLENUM_TRY_VALUES=no leaves them out
+      PLENUM_TRY_VALUES: ${PLENUM_TRY_VALUES:-yes}
       # The agent in the web app needs a model. Give it one on Settings >
       # Model connection once you are signed in, or set these in your shell
       # or in a .env file beside this one before `docker compose up`

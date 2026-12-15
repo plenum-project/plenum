@@ -23,6 +23,7 @@ from plenum.db import migrate as _migrate
 from plenum.db.migrate import applied_migrations, available_migrations
 from plenum.export.brick import export_graph
 from plenum.ops.results import Count, Result, RunResult
+from plenum.ops.settings import get_setting
 
 # --- schema ----------------------------------------------------------------
 
@@ -470,6 +471,9 @@ class StatusResult(Result):
     roots: int = 0
     missing_from_source: int = 0
     migrations_pending: list[str] = field(default_factory=list)
+    # the sample building's values are made up (`plenum demo values`, 0.40.0):
+    # every front says so wherever it shows them
+    simulated_values: bool = False
 
 
 def status(conn: psycopg.Connection) -> StatusResult:
@@ -492,6 +496,7 @@ def status(conn: psycopg.Connection) -> StatusResult:
         roots=roots,
         missing_from_source=missing,
         migrations_pending=migrations_pending(conn),
+        simulated_values=bool(get_setting(conn, "demo.values_from")),
     )
 
 

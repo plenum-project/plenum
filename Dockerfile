@@ -51,7 +51,8 @@ ENV PLENUM_MASTER_KEY_FILE=/var/lib/plenum/master.key \
     PYTHONUNBUFFERED=1
 
 COPY docker/entrypoint.sh /usr/local/bin/plenum-entrypoint
-RUN chmod 0755 /usr/local/bin/plenum-entrypoint
+COPY docker/sample-values.sh /usr/local/bin/plenum-sample-values
+RUN chmod 0755 /usr/local/bin/plenum-entrypoint /usr/local/bin/plenum-sample-values
 
 USER plenum
 WORKDIR /var/lib/plenum

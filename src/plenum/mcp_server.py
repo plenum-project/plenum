@@ -1065,7 +1065,14 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         with db() as conn:
             return ops.revoke_deviation(conn, deviation, by=revoked_by, commit=commit).to_dict()
 
-    @server.tool(annotations=READ, description="Entity counts by Brick class; pending migrations.")
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Entity counts by Brick class; pending migrations. `simulated_values` true means "
+            "the sample building's point values are made up (`plenum demo values`), with a few "
+            "faults planted on purpose: say so when you report a value, a trend or a finding."
+        ),
+    )
     @guard
     def status() -> dict[str, Any]:
         with db() as conn:

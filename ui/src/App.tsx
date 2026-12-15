@@ -267,6 +267,14 @@ function Shell({ me, banner, onSignedOut }: { me: Me; banner: ReactNode; onSigne
           ) : status ? (
             <>
               <span>{entities} entities</span>
+              {status.simulated_values ? (
+                <span
+                  className="pill advisory simulated"
+                  title="The sample building's values are made up by `plenum demo values`. No device is read, and a few faults are planted in them on purpose for Data quality to find."
+                >
+                  Simulated values
+                </span>
+              ) : null}
               {status.migrations_pending.length ? (
                 <span className="err">
                   {status.migrations_pending.length} migration(s) pending — run <code>plenum migrate</code>
