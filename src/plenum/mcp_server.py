@@ -1093,7 +1093,8 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=READ,
         description=(
-            "Data quality: what Plenum's checks found in a building's samples in the "
+            "Data quality: what Plenum's checks found in one building's samples (for which "
+            "buildings have something waiting, use data_quality_buildings first) in the "
             "analytics store, grouped by device and then by what happened together (a "
             "controller that dropped for two minutes is one group, not one finding a point). "
             "The checks ask whether a sample is a faithful record, not whether the equipment "
@@ -1159,6 +1160,32 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 area=area,
                 outcome=outcome,
             ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Data quality across every building: which buildings have something waiting "
+            "for a person, and how much. Start here when the operator asks where the data "
+            "problems are, or names no building: then read one building with data_quality. "
+            "Each building says `waiting` (the same count data_quality gives as `total` "
+            "when nothing else is asked for: the last 7 days, what nobody has decided and "
+            "what is to be fixed at the source and still going on, devices of one node "
+            "that went quiet together counted once), `now` (of them, still going on), "
+            "`critical` (of them, on a critical point: data_quality_critical) and "
+            "`outages`. The worst come first: buildings with something on a critical "
+            "point, then by how much is waiting. `streaming` false means the building's "
+            "samples are no longer sent to the store; `checked_through` null means its "
+            "samples have not been through the checks yet, so a zero there is not a clean "
+            "bill; `last_error` is why the last run of the checks failed. A building that "
+            "never streamed is not listed. `waiting`, `critical` and `with_some` at the "
+            "top are every building's together. On the Data quality page this is what "
+            "shows when Building says All buildings. Times are UTC."
+        ),
+    )
+    @guard
+    def data_quality_buildings() -> dict[str, Any]:
+        with db() as conn:
+            return quality_ops.waiting(conn).to_dict()
 
     @server.tool(
         annotations=WRITE,

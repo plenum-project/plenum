@@ -8,12 +8,14 @@ export function BuildingScope({
   value,
   buildings,
   onChange,
+  counts,
   children,
 }: {
   title: string;
   value: string;
   buildings: ScopeBuilding[];
   onChange: (id: string) => void;
+  counts?: Record<string, number>; // 0.38.1: a number to say beside each building that has one, such as how much is waiting in it
   children?: React.ReactNode; // what else belongs on the heading line, at the right
 }) {
   return (
@@ -26,6 +28,7 @@ export function BuildingScope({
           {buildings.map((b) => (
             <option key={b.id} value={b.id}>
               {b.site ? `${b.site} › ${b.name}` : b.name}
+              {counts?.[b.id] ? ` (${counts[b.id].toLocaleString()})` : ""}
             </option>
           ))}
         </select>

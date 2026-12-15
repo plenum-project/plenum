@@ -2606,6 +2606,30 @@ a.button:hover {
   font-size: var(--fs-sm);
   padding: 6px 12px;
 }
+/* 0.38.1: every building with how much is waiting in it */
+.q-bldgs {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 0;
+}
+.q-bldgs > .q-chip {
+  align-self: flex-start;
+  margin: 8px 12px;
+}
+.q-row.q-bldg {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.q-bldg-n {
+  flex: none;
+  min-width: 4.5ch;
+  font-size: var(--fs-lg, 1.15rem);
+  font-weight: 600;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .q-graph {
   width: 100%;
   height: auto;
