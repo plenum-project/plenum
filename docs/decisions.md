@@ -4702,3 +4702,17 @@ got there.
     and place.
   - **The side menu's group titles are headings.** They were smaller and
     lighter than the pages under them, and read as lesser pages.
+
+
+- **2026-12-15, 0.40.2: percent and percent relative humidity are one
+  measure, and "ACH" is `/h`.** A month of one building's history left 239
+  points out of the copy for their unit.
+  - **Spellings are aliases.** "ACH" was in no list, so it resolved to
+    nothing and could not be compared. It is air changes per hour, which
+    the units list already holds as `/h`.
+  - **Two quantities, one measure.** The list keeps `%` as a ratio and
+    `%RH` as humidity, so that each is found under its own heading, and a
+    conversion asks for the same quantity. Between these two there is
+    nothing to convert: the number is the same. The rule names that pair
+    rather than dropping the quantity test, which still keeps volts from
+    amps.

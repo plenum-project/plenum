@@ -131,6 +131,15 @@ def test_what_cannot_be_adjusted_is_refused_in_words(bound):  # noqa: F811
     # the same quantity in the list, not the same thing: volts are not amps
     assert "do not measure the same thing" in no(convert_from="V", convert_to="A")
     assert no(convert_from="°F", convert_to="°F") == "it is already in °F: nothing to convert"
+    # 0.40.2: a relative humidity is a percentage under another name
+    with db.cursor() as cur:
+        assert adjust.convertible(cur, "%RH", "%") is None
+        assert adjust.convertible(cur, "%", "%RH") is None
+        assert adjust.linear(cur, adjust.Adjustment(convert_from="%RH"), "%") == (1.0, 0.0)
+        # ... and air changes per hour is the unit Plenum keeps as /h
+        for said in ("ACH", "ach", "air changes per hour", "AC/h"):
+            cur.execute("select resolve_unit(%s)", (said,))
+            assert cur.fetchone()[0] == "/h", said
     assert no(convert_from="pH", convert_to="pH") == "Plenum has no conversion for pH"
     assert "no point" in ops.adjust_point(db, "not a point", divide=10).problems[0]
     # only a number
