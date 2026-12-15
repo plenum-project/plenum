@@ -1411,9 +1411,14 @@ export type AgentConfig = {
   model: string;
   base_url: string | null;
   region: string | null;
+  max_tools?: number | null;
   configured: boolean;
   reason: string;
 };
+
+// One choice on Settings > Model connection. `chat` providers share an API key
+// field; `base_url` is the address used when the Base URL field is left blank.
+export type ModelProvider = { value: string; label: string; base_url: string | null; chat: boolean };
 
 export type AgentEvent =
   | { type: "conversation"; id: string }
@@ -2200,10 +2205,11 @@ export type QualityCheck = {
   time_zone: string | null; // where its hour and weekday are read
   method: QualityLearn | null; // a check that learns what is usual: it has no condition
   level: QualityLevel | null;
+  least: number | null; // a check that learns: nearer to usual than this is nothing
 };
 export type QualityLearn = "unusual" | "pattern" | "shift";
 export type QualityLevel = "low" | "normal" | "high";
-export type QualityCheckIn = { name: string; group: string; condition?: string; minutes?: number; unit?: string | null; time_zone?: string | null; method?: QualityLearn; level?: QualityLevel; off?: boolean; commit?: boolean };
+export type QualityCheckIn = { name: string; group: string; condition?: string; minutes?: number; unit?: string | null; time_zone?: string | null; method?: QualityLearn; level?: QualityLevel; least?: number; off?: boolean; commit?: boolean };
 export type QualityCheckSet = { check: QualityCheck | null; before: string | null; note: string; committed: boolean; problems: string[] };
 export type QualityLook = {
   condition: string;
@@ -2260,7 +2266,7 @@ export const qualityApi = {
   // as it is typed and says how many points it would check; a look tries it
   // over the building's last days and saves nothing.
   setCheck: (body: QualityCheckIn) => call<QualityCheckSet>("/api/quality/checks", { method: "POST", body: JSON.stringify(body) }),
-  lookCheck: (body: { building: string; group: string; condition?: string; minutes?: number; unit?: string | null; time_zone?: string | null; method?: QualityLearn; level?: QualityLevel; days?: number }) =>
+  lookCheck: (body: { building: string; group: string; condition?: string; minutes?: number; unit?: string | null; time_zone?: string | null; method?: QualityLearn; level?: QualityLevel; least?: number; days?: number }) =>
     call<QualityLook>("/api/quality/checks/look", { method: "POST", body: JSON.stringify(body) }),
   checkNames: (group: string, unit?: string | null) => call<QualityCheckNames>(`/api/quality/checks/names${q({ group, unit: unit ?? undefined })}`),
   undo: (correction: string) =>
@@ -2378,9 +2384,10 @@ export const settingsApi = {
   mcp: () => call<{ allow_builds: boolean }>("/api/settings/mcp"),
   saveMcp: (allow_builds: boolean) =>
     call<{ allow_builds: boolean }>("/api/settings/mcp", { method: "PUT", body: JSON.stringify({ allow_builds }) }),
-  agent: () => call<{ fields: SettingField[]; config: AgentConfig }>("/api/settings/agent"),
+  agent: () =>
+    call<{ fields: SettingField[]; config: AgentConfig; providers: ModelProvider[] }>("/api/settings/agent"),
   save: (changes: Record<string, string | null>) =>
-    call<{ fields: SettingField[]; config: AgentConfig }>("/api/settings/agent", {
+    call<{ fields: SettingField[]; config: AgentConfig; providers: ModelProvider[] }>("/api/settings/agent", {
       method: "PUT",
       body: JSON.stringify(changes),
     }),

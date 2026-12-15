@@ -117,6 +117,7 @@ class Check:
     time_zone: str | None = None  # where its hour and weekday are read
     method: str | None = None  # a check that learns (`quality_learn.METHODS`): no condition
     level: str | None = None  # low | normal | high: how readily it flags
+    least: float | None = None  # a check that learns: nearer to usual than this is nothing
     group: str = ""  # as it is asked for
     group_words: str = ""
     words: str = ""  # the condition, and how long, as a sentence
@@ -138,7 +139,7 @@ def _span(minutes: float) -> str:
 
 def check_words(c: Check) -> str:
     if c.method:
-        return quality_learn.words(c.method, c.level or "normal", c.minutes)
+        return quality_learn.words(c.method, c.level or "normal", c.minutes, c.least)
     return (
         c.condition
         + (f", for {_span(c.minutes)} or more" if c.minutes else "")
@@ -165,7 +166,7 @@ def zone(name: str | None) -> str | None:
 
 _COLUMNS = (
     "id::text, name, target, class_curie, value_kind, point_id::text, unit, condition, "
-    "for_s, off, set_by, set_at, time_zone, method, level"
+    "for_s, off, set_by, set_at, time_zone, method, level, least"
 )
 
 
@@ -195,7 +196,7 @@ def _group_words(cur: psycopg.Cursor, c: Check) -> tuple[str, str]:
 
 def _check(cur: psycopg.Cursor, row: tuple) -> Check:
     c = Check(*row[:8], minutes=row[8] / 60, off=row[9], set_by=row[10], set_at=row[11])
-    c.time_zone, c.method, c.level = row[12], row[13], row[14]
+    c.time_zone, c.method, c.level, c.least = row[12], row[13], row[14], row[15]
     c.group, c.group_words = _group_words(cur, c)
     c.words = check_words(c)
     if c.method:
@@ -399,7 +400,8 @@ def _learned(
         return []
     back = dt.timedelta(seconds=c.for_s + 2 * quality_learn._STEP[c.method])
     out = []
-    for r in quality_learn.found(store, c.method, c.level, who, since - back, to, c.for_s):
+    runs = quality_learn.found(store, c.method, c.level, who, since - back, to, c.for_s, c.least)
+    for r in runs:
         if r.end <= since:
             continue  # all of it was looked at before
         detail = {
@@ -572,10 +574,15 @@ def _draft(
     time_zone: str | None = None,
     method: str | None = None,
     level: str | None = None,
+    least: float | None = None,
 ) -> tuple[Check | None, formula.Formula | None]:
     """A check as asked for, not saved; what is wrong with it goes on `problems`."""
     if (method or "").strip():
-        return _draft_learned(cur, name, group, condition, minutes, unit, problems, method, level)
+        return _draft_learned(
+            cur, name, group, condition, minutes, unit, problems, method, level, least
+        )
+    if least is not None:
+        problems.append("least is for a check that learns (a method), not for a condition")
     f = None
     try:
         f = formula.parse(condition)
@@ -622,6 +629,7 @@ def _draft_learned(
     problems: list[str],
     method: str,
     level: str | None,
+    least: float | None = None,
 ) -> tuple[Check | None, None]:
     """A check that learns, as asked for."""
     method, level = method.strip().lower(), (level or "normal").strip().lower()
@@ -630,6 +638,8 @@ def _draft_learned(
         return None, None
     if level not in quality_learn.LEVELS:
         problems.append("level is one of " + ", ".join(quality_learn.LEVELS))
+    if least is not None and not 0 <= float(least) < 1e12:
+        problems.append("least is a difference in the point's own unit: 0 or more")
     if (condition or "").strip():
         problems.append("a check that learns takes no condition: give a method or a condition")
     if method == "shift":
@@ -654,7 +664,7 @@ def _draft_learned(
     if problems:
         return None, None
     c = Check("", name, target, curie, kind, pid, (unit or "").strip() or None, "", minutes)
-    c.method, c.level = method, level
+    c.method, c.level, c.least = method, level, float(least) if least else None
     return c, None
 
 
@@ -671,6 +681,7 @@ def set_quality_check(
     time_zone: str | None = None,
     method: str | None = None,
     level: str | None = None,
+    least: float | None = None,
 ) -> CheckResult:
     """Save a custom check, or change the one of that name. `group` is a
     kind of value (`number`, `bool`), a Brick point class (its points and
@@ -685,14 +696,27 @@ def set_quality_check(
     give `method` (`unusual`, `pattern` or `shift`; `quality_learn`) and
     `level` (`low`, `normal`, `high`: how readily it flags) and leave
     `condition` empty. Its group is a Brick point class or one point, and
-    its `minutes` are whole hours (two hours when not said)."""
+    its `minutes` are whole hours (two hours when not said). `least` is
+    the smallest difference from what is usual worth a finding, in the
+    point's own unit (2: two degrees); without it Plenum's own floor
+    decides."""
     result = CheckResult()
     name = " ".join((name or "").split())
     if not 1 <= len(name) <= 80:
         result.problems.append("give the check a name, of at most 80 characters")
     with conn.cursor() as cur:
         c, f = _draft(
-            cur, name, group, condition, minutes, unit, result.problems, time_zone, method, level
+            cur,
+            name,
+            group,
+            condition,
+            minutes,
+            unit,
+            result.problems,
+            time_zone,
+            method,
+            level,
+            least,
         )
         if c is None:
             conn.rollback()
@@ -705,7 +729,8 @@ def set_quality_check(
             cur.execute(
                 "update quality_check set name = %s, target = %s, class_curie = %s, "
                 "value_kind = %s, point_id = %s, unit = %s, condition = %s, for_s = %s, "
-                "off = %s, set_by = %s, set_at = now(), time_zone = %s, method = %s, level = %s "
+                "off = %s, set_by = %s, set_at = now(), time_zone = %s, method = %s, level = %s, "
+                "least = %s "
                 "where id = %s",
                 (
                     name,
@@ -721,6 +746,7 @@ def set_quality_check(
                     c.time_zone,
                     c.method,
                     c.level,
+                    c.least,
                     was.id,
                 ),
             )
@@ -729,8 +755,8 @@ def set_quality_check(
             cid = str(uuid.uuid4())
             cur.execute(
                 "insert into quality_check (id, name, target, class_curie, value_kind, "
-                "point_id, unit, condition, for_s, off, set_by, time_zone, method, level) "
-                "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                "point_id, unit, condition, for_s, off, set_by, time_zone, method, level, least) "
+                "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (
                     cid,
                     name,
@@ -746,6 +772,7 @@ def set_quality_check(
                     c.time_zone,
                     c.method,
                     c.level,
+                    c.least,
                 ),
             )
         cur.execute(f"select {_COLUMNS} from quality_check where id = %s", (cid,))  # noqa: S608
@@ -860,6 +887,7 @@ def look(
     time_zone: str | None = None,
     method: str | None = None,
     level: str | None = None,
+    least: float | None = None,
 ) -> LookResult:
     """Where a condition held in a building's samples over a range, without
     saving anything: the one-time look, and the way to try a check before
@@ -897,6 +925,7 @@ def look(
             time_zone,
             method,
             level,
+            least,
         )
         if bid is None or c is None or result.problems:
             conn.rollback()
@@ -928,7 +957,7 @@ def look(
     try:
         if c.method:
             runs = quality_learn.found(
-                store, c.method, c.level, who, result.start, result.end, c.for_s
+                store, c.method, c.level, who, result.start, result.end, c.for_s, c.least
             )
             usual = {(r.point, r.start): (r.usual_low, r.usual_high) for r in runs}
             rows = [(r.point, r.start, r.end, r.samples, r.low, r.high) for r in runs]

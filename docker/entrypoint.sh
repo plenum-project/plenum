@@ -16,6 +16,7 @@ fi
 # file. One that came through empty is taken away, so that Settings shows
 # the field as free to fill in and not as "set by the server".
 for name in PLENUM_LLM_PROVIDER PLENUM_LLM_MODEL PLENUM_LLM_BASE_URL \
+            PLENUM_LLM_API_KEY PLENUM_LLM_MAX_TOOLS \
             ANTHROPIC_API_KEY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY \
             AWS_SESSION_TOKEN AWS_REGION; do
   eval "value=\${$name-}"

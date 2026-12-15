@@ -76,7 +76,7 @@ def test_settings_routes(db, tmp_path, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     c = signed_in(build_app(TEST_URL))
     r = c.get("/api/settings/agent").json()
-    assert r["config"]["configured"] is False and len(r["fields"]) == 8
+    assert r["config"]["configured"] is False and len(r["fields"]) == 10
     r = c.put(
         "/api/settings/agent", json={"PLENUM_LLM_MODEL": "claude-x", "ANTHROPIC_API_KEY": "sk-test"}
     ).json()

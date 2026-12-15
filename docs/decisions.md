@@ -354,6 +354,7 @@ got there.
   The model is reached through the Anthropic SDK: `Anthropic` for a direct
   or Messages-compatible host, `AnthropicBedrock` with a custom `base_url`
   for a Bedrock-compatible gateway. Configuration is environment only.
+  (Since 0.38.0 that is one of two ways: see the entry of 2026-12-14.)
 - **The agent never commits.** `load_locations`, `load_attributes` and
   `build_mapping` with `commit: true` are refused inside the agent loop
   (`allow_commit` exists for scripted runs). The operator commits from the
@@ -4359,6 +4360,22 @@ got there.
   - **Counts say what happened before how many points it touched.** The
     automatic cleaning count names outages and events first.
 
+- **2026-12-14, 0.38.0: a learned check does not flag what nobody would
+  look at.** 0.37.0 on a real building, the same afternoon: 185
+  stretches on 72 of 217 room sensors, nearly all a few tenths of a
+  degree on rooms a controller holds very steady. Counting "far" in the
+  point's own spread is right for a point that moves and wrong for one
+  that hardly does.
+  - **Plenum's floor first, the owner's number second.** A spread is
+    never less than 15% of the swing of what is compared with, nor half a
+    percent of the usual value, so a rule is quiet without tuning. `least`
+    is for the owner who knows that under two degrees is nothing to them.
+    A fixed floor in degrees was not possible: Plenum does not know what
+    a unit is worth to a person.
+  - **The lesson for testing.** The test building's room swung six
+    degrees a day. A point held steady is now in the tests, and each new
+    statistical check gets one before it is released.
+
 - **2026-12-14, 0.37.0: checks that learn what is usual for a point.**
   The third part of the cleaning work planned with 0.35.0 (there called
   "the next release"; 0.36.0 went to another piece of work).
@@ -4524,3 +4541,42 @@ got there.
   - **Tested as a person meets it.** CI builds the image and starts it on
     Intel and on ARM, signs in with the printed password, takes a backup
     and restarts (`docker/smoke-test.sh`).
+- **2026-12-14, 0.38.0: the agent is not tied to one provider of models.**
+  It could reach a model only through one company's API, direct or
+  through a Bedrock-compatible gateway. Plenum is vendor-neutral about
+  building systems and was not about this. Decisions:
+  - **One more API, not one more library per provider.** Most providers,
+    and most programs that run an open model locally, answer the
+    chat-completions API. `chat_api.py` speaks it over plain HTTP, so one
+    piece of code serves every provider in the list and any that is not.
+    No provider's SDK was added.
+  - **Named in the list, one path underneath.** A person looks for the
+    name they know, so Settings lists providers by name and fills in the
+    address. Names appear there and in the one Help page that explains the
+    field, and nowhere else in the docs.
+  - **Nothing chosen by default on the page.** A new Plenum shows "Choose
+    a provider". In the environment an unset provider still means the
+    first one, so that no existing install changes.
+  - **The conversation keeps one shape.** `ChatClient` has the same one
+    call the agent already made and translates on the way out and back.
+    The go rule, who approved and the uploads folder are in `run_tool`,
+    which no translation touches.
+  - **Whole answers, not a stream.** The agent has always sent the panel a
+    step at a time. Streams are where servers that copy this API differ
+    most, so none is used.
+  - **No output limit sent.** Providers disagree on the field's name, and
+    a model that thinks first spends a small limit on thinking.
+  - **More tools than fit.** The limit is 128 at the best-known provider
+    and Plenum has more than 180. Past the limit the tools that read are
+    sent by name, a short list of the most used first, and the rest are
+    reached through `find_tool` and `use_tool`. What is left out is read
+    from the tools (the ones with a `commit` option), not from a list kept
+    by hand. A tool reached that way is shown and run as itself.
+  - **What a provider adds to a tool call goes back to it.** At least one
+    refuses the next request otherwise.
+  - **Test connection sends a tool.** A model that cannot use tools then
+    fails on Settings with the reason, not later in the panel.
+  - **Tested against a stand-in.** `tests/test_chat_api.py` answers in
+    the API's shape with no key, so it runs anywhere. It proves the
+    translation and the rules, not how each provider's service behaves;
+    the changelog says so.

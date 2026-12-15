@@ -1713,6 +1713,7 @@ function LearnForm({ start, groups, building, onDone, onCancel }: { start: Quali
   const [method, setMethod] = useState<QualityLearn>(start?.method ?? "unusual");
   const [level, setLevel] = useState<QualityLevel>(start?.level ?? "normal");
   const [hours, setHours] = useState(start ? String(start.minutes / 60) : "2");
+  const [least, setLeast] = useState(start?.least ? String(start.least) : "");
   const [dry, setDry] = useState<QualityCheckSet | null>(null);
   const [seen, setSeen] = useState<QualityLook | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1723,9 +1724,10 @@ function LearnForm({ start, groups, building, onDone, onCancel }: { start: Quali
   const units = onePoint ? [] : (kinds.find((x) => x.group === group)?.units ?? []);
   const h = Number(hours);
   const mins = method === "shift" ? undefined : Number.isFinite(h) && hours.trim() !== "" ? Math.round(h) * 60 : 120;
+  const far = least.trim() !== "" && Number.isFinite(Number(least)) && Number(least) > 0 ? Number(least) : undefined;
   const body = useMemo(
-    () => ({ name: name.trim() || "New rule", group, method, level, minutes: mins, unit: onePoint ? undefined : unit || undefined }),
-    [name, group, method, level, mins, unit, onePoint],
+    () => ({ name: name.trim() || "New rule", group, method, level, minutes: mins, least: far, unit: onePoint ? undefined : unit || undefined }),
+    [name, group, method, level, mins, far, unit, onePoint],
   );
   useEffect(() => {
     setDry(null);
@@ -1744,7 +1746,7 @@ function LearnForm({ start, groups, building, onDone, onCancel }: { start: Quali
     setBusy(true);
     setErr(null);
     try {
-      const res = await qualityApi.lookCheck({ building, group, method, level, minutes: mins, unit: body.unit, days: LOOK_DAYS });
+      const res = await qualityApi.lookCheck({ building, group, method, level, minutes: mins, least: far, unit: body.unit, days: LOOK_DAYS });
       if (res.problems.length) setErr(cap(res.problems[0]));
       else setSeen(res);
     } catch (e) {
@@ -1822,6 +1824,13 @@ function LearnForm({ start, groups, building, onDone, onCancel }: { start: Quali
             <span>hours</span>
           </>
         )}
+      </div>
+      <div className="q-sentence q-f-more">
+        <label htmlFor="q-l-least" data-tip="in the point's own unit: 2 for two degrees. Plenum already ignores very small moves; use this when you know how big a difference matters to you">
+          and only when it differs from usual by at least
+        </label>
+        <input id="q-l-least" type="number" min="0" step="any" value={least} placeholder="any" onChange={(e) => setLeast(e.target.value)} />
+        <span className="muted">in the point's own unit (leave empty to let Plenum decide)</span>
       </div>
       <div className="muted">{LEARNS.find(([m]) => m === method)?.[2]}</div>
       <div className="q-covers">

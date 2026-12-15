@@ -300,6 +300,22 @@ point's own history:
   4, 3, 2 for `shift`. Everything is medians and quartiles the store
   works out in one query for a check and a building; no model is trained
   and nothing is kept between runs.
+- **A spread has a floor (0.38.0).** On the first real building,
+  `unusual` at `normal` flagged 185 stretches on 72 of 217 room sensors:
+  rooms held within a fifth of a degree, reading half a degree higher.
+  The middle half of such a point is so narrow that a move nobody would
+  look at is many spreads away. A spread is now never less than 15% of
+  the whole swing of what is compared with (its 1st to 99th percentile;
+  for `shift`, lowest to highest day), nor half a percent of the usual
+  value (a third of a degree at 66). `pattern` keeps its tenth of the
+  four weeks' spread and gains the second floor.
+- **The least that matters (0.38.0).** A check may carry `least`
+  (`quality_check.least`, migration 0082): an hour (a day) must also be
+  that far from the middle of what is usual, in the point's own unit.
+  It is the owner's number where Plenum's floor is not theirs: `--least`
+  in the shell, `least` on the tools and routes, "and only when it
+  differs from usual by at least" on the page. A class whose points are
+  in several units should be narrowed to one unit first.
 - **A learned check is a saved check.** A row of `quality_check` with a
   `method` and a `level` and an empty condition (migration 0081). It is
   listed, changed, turned off and removed with the written ones, and

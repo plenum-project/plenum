@@ -68,12 +68,20 @@ and what is missing?"
 beside `compose.yaml`, then `docker compose up`:
 
 ```bash
-PLENUM_LLM_PROVIDER=anthropic        # or bedrock
+PLENUM_LLM_PROVIDER=<provider>       # anthropic, bedrock, gemini, mistral, openai, xai or compatible
 PLENUM_LLM_MODEL=<the model's name>
-ANTHROPIC_API_KEY=<your key>
+PLENUM_LLM_API_KEY=<your key>        # anthropic: ANTHROPIC_API_KEY
 # for bedrock: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION
-# PLENUM_LLM_BASE_URL=<your gateway>  # only for a gateway of your own
+# PLENUM_LLM_BASE_URL=<your gateway>  # only for a gateway of your own, or for compatible
 ```
+
+**A model on your own computer.** Choose **Other or local**
+(`compatible`) and give the address of the program that runs the model.
+From inside the container your computer is `host.docker.internal`, not
+`localhost`: for a program listening on port 11434, the Base URL is
+`http://host.docker.internal:11434/v1`. No key is needed when the program
+asks for none. Use a model that can use tools, set its context to 32,000
+tokens or more, and put 20 to 40 in **Tools sent at once**.
 
 Settings then shows those fields as **set by the server**. The Help button
 on Settings explains each field. Your key stays on your computer, in the

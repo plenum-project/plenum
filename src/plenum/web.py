@@ -34,7 +34,15 @@ from starlette.concurrency import run_in_threadpool
 
 from plenum import __version__, ops
 from plenum import settings as app_settings
-from plenum.agent import Agent, Conversation, agent_config, recommend_roles, test_connection
+from plenum.agent import (
+    Agent,
+    Conversation,
+    agent_config,
+    provider_choices,
+    recommend_roles,
+    test_connection,
+)
+from plenum.agent import _error_text as agent_error_text
 from plenum.db import acting, connect
 from plenum.keystore import MasterKeyError
 from plenum.mcp_server import MCP_PATH
@@ -818,6 +826,7 @@ class QualityCheckSetIn(BaseModel):
     time_zone: str | None = None  # where hour and weekday are read
     method: str | None = None  # 0.37.0: a check that learns, in place of a condition
     level: str | None = None
+    least: float | None = None  # 0.38.0: nearer to usual than this is nothing
     off: bool = False
     commit: bool = False
 
@@ -834,6 +843,7 @@ class QualityLookIn(BaseModel):
     time_zone: str | None = None
     method: str | None = None
     level: str | None = None
+    least: float | None = None
 
 
 class QualityCheckIn(BaseModel):
@@ -3150,6 +3160,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 time_zone=body.time_zone,
                 method=body.method,
                 level=body.level,
+                least=body.least,
             ).to_dict()
         )
 
@@ -3170,6 +3181,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 time_zone=body.time_zone,
                 method=body.method,
                 level=body.level,
+                least=body.least,
             ).to_dict()
         )
 
@@ -3403,7 +3415,11 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
 
     @app.get("/api/settings/agent")
     def settings_agent():
-        return {"fields": app_settings.describe(), "config": agent_config().public()}
+        return {
+            "fields": app_settings.describe(),
+            "config": agent_config().public(),
+            "providers": provider_choices(),
+        }
 
     @app.put("/api/settings/agent")
     def settings_agent_put(body: dict[str, str | None]):
@@ -3413,7 +3429,11 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if agent is None:
             state["agent"] = None  # rebuilt from the new settings on next use
-        return {"fields": fields, "config": agent_config().public()}
+        return {
+            "fields": fields,
+            "config": agent_config().public(),
+            "providers": provider_choices(),
+        }
 
     @app.post("/api/settings/agent/test")
     def settings_agent_test():
@@ -3462,7 +3482,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 ):
                     yield f"data: {json.dumps(ev)}\n\n"
             except Exception as exc:  # the model call or the gateway failed
-                err = {"type": "error", "text": f"{type(exc).__name__}: {exc}"}
+                err = {"type": "error", "text": agent_error_text(exc)}
                 yield f"data: {json.dumps(err)}\n\n"
 
         return StreamingResponse(events(), media_type="text/event-stream")

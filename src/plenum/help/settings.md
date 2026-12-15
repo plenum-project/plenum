@@ -129,9 +129,14 @@ Who can sign in. A change of role, or a disable, signs that person out everywher
 
 The model the agent in the panel at the bottom of the screen uses.
 
-- **Provider**: `anthropic` for api.anthropic.com or any host that speaks the Messages API; `bedrock` for AWS Bedrock or an enterprise gateway that looks like it.
-- **Model**: the model's name as the provider spells it.
-- **Base URL**: optional. Your gateway's endpoint; leave it blank for the provider's own.
-- The key fields depend on the provider. Keys are written to a file on the Plenum host and are never sent back to the screen.
+- **Provider**: who runs the model. The list names Anthropic, AWS Bedrock, Google Gemini, Mistral, OpenAI and xAI Grok. **Other or local** is anything else that answers the chat-completions API, which is most other providers and most programs that run an open model on your own machine. Nothing is chosen until you choose.
+- **Model**: the model's name as the provider spells it. The agent works by calling Plenum's tools, so the model must be one that can use tools (providers also say "function calling").
+- **Base URL**: for a named provider, optional: a gateway's address, blank for the provider's own (the grey text in the field). For **Other or local** it is asked for: the server's address up to and including `/v1`, for example `http://localhost:11434/v1`. It must be reachable from the machine Plenum runs on. Choosing another provider clears a saved address, so that one provider's address is never sent another's key.
+- **API key**: the provider's key. AWS Bedrock asks for an access key and a secret instead. **Other or local** may be left without one, as a model on your own machine usually needs none. Keys are written to a file on the Plenum host and are never sent back to the screen.
+- **Tools sent at once**: shown for every provider but the first two in the list. Plenum has more tools than some providers accept in one request (the best-known limit is 128). Past the number here the agent is sent the tools that read, the most used first, and finds the ones that change something as it needs them. Nothing is out of its reach, and a change still waits for your **go**. Blank is 128. A small model on your own machine does better with 20 to 40.
 
-Only an admin can change these. A field marked **set by the server** comes from the host's environment and cannot be changed here. **Test connection** checks the saved settings against the provider.
+Only an admin can change these. A field marked **set by the server** comes from the host's environment and cannot be changed here. **Test connection** checks the saved settings against the provider, and says in plain words what the provider answered: a refused key, a model it does not have, a model that cannot use tools.
+
+How well the agent works depends on the model. A small model may pick the wrong tool or stop early; a large one from any provider follows the same instructions. With a model on your own machine, give it a context of at least 32,000 tokens (the program that runs it has a setting for this; many start far lower and cut the request short without saying so).
+
+In the environment of `plenum web` the same settings are `PLENUM_LLM_PROVIDER` (`anthropic`, `bedrock`, `gemini`, `mistral`, `openai`, `xai` or `compatible`), `PLENUM_LLM_MODEL`, `PLENUM_LLM_BASE_URL`, `PLENUM_LLM_API_KEY` (`ANTHROPIC_API_KEY` for the first, the `AWS_` names for the second) and `PLENUM_LLM_MAX_TOOLS`.

@@ -782,6 +782,7 @@ def cmd_quality(args: argparse.Namespace) -> int:
                     time_zone=args.tz,
                     method=args.learn,
                     level=args.level,
+                    least=args.least,
                 )
             text = ""
             if r.ok and r.check:
@@ -815,6 +816,7 @@ def cmd_quality(args: argparse.Namespace) -> int:
                 time_zone=args.tz,
                 method=args.learn,
                 level=args.level,
+                least=args.least,
             )
             lines = []
             if r.ok:
@@ -3141,6 +3143,12 @@ def _learn(x: argparse.ArgumentParser) -> None:
     )
     x.add_argument(
         "--level", choices=quality_learn.LEVELS, help="how readily --learn flags (normal)"
+    )
+    x.add_argument(
+        "--least",
+        type=float,
+        help="with --learn: the smallest difference from what is usual worth a finding, "
+        "in the point's own unit",
     )
 
 

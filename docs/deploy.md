@@ -85,8 +85,9 @@ a firewall that passes only a fixed source port.
   [Releases](https://github.com/plenum-project/plenum/releases) page. It
   carries the built web app. To build from source you also need Node 22.
   The two node wheels are on the same page.
-- For the agent in the web app: access to a model over the Anthropic API or
-  a Bedrock-compatible gateway. Plenum works without it.
+- For the agent in the web app: access to a model that can use tools, from
+  any of the providers Settings lists, a gateway of your own, or a program
+  that runs an open model on a machine of yours. Plenum works without it.
 - For live data: network reach from the Plenum host and the node to the
   controllers, as in the table above.
 - For publishing: a ClickHouse server and someone who can create a database

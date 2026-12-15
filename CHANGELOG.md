@@ -5,6 +5,74 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.38.0
+
+### The agent works with other AI providers
+
+The agent in the web app could reach a model two ways. It now has seven,
+and the list is open-ended.
+
+- **Providers by name.** Settings, **Model connection**, **Provider** now
+  lists Anthropic, AWS Bedrock, Google Gemini, Mistral, OpenAI and xAI
+  Grok. Choose one, name the model, paste your key. Plenum knows each
+  one's address.
+- **Other or local.** The last choice is any other server that answers the
+  chat-completions API: another provider, a gateway of your own, or a
+  program that runs an open model on your own machine. You give its
+  address; a key only when it asks for one.
+- **Nothing is chosen for you.** On a Plenum with no model yet the list
+  starts at **Choose a provider**. An install that already has a model
+  keeps it, unchanged.
+- **More tools than a provider accepts.** Plenum has more than 180 tools
+  and the best-known limit is 128 in one request. Over these providers the
+  agent is sent the tools that read, the most used first, and reaches the
+  ones that change something through two general tools: one finds a tool
+  and reads how it is called, one calls it. Nothing is out of reach, and a
+  change still waits for your **go**. **Tools sent at once** lowers the
+  number for a small model.
+- **Test connection says what is wrong.** A refused key, a model the
+  provider does not have, a model that cannot use tools, a wrong address:
+  each is said in plain words, with what the provider answered.
+
+What to know before you rely on it:
+
+- The agent needs a model that can use tools. How well it works depends
+  on the model: a small one may choose badly among this many tools.
+- This release was tested against a stand-in for these providers, built
+  from their published API, and not yet against each provider's own
+  service. If yours answers differently, **Test connection** and the
+  panel show what it said; please open an issue with that text.
+- The first two providers work exactly as before.
+
+### Rules that learn are quiet on steady points
+
+Tried on a real building, the new "Learn what is usual" rule flagged
+rooms that a controller holds within a fifth of a degree for reading half
+a degree higher: 185 times on 72 of 217 room sensors. Nobody wants to see
+that.
+
+- Plenum now ignores moves that small by itself. A room is flagged when
+  it is far from usual in a way a person would notice, not only far
+  counted in its own tiny spread.
+- The form has one more box: "and only when it differs from usual by at
+  least", in the point's own unit. Type 2 to hear only about two degrees
+  or more. Left empty, Plenum decides.
+- By asking or from the shell: `least` on `set_data_quality_check` and
+  `look_for_data_quality`, `--least` on `plenum quality custom` and
+  `look`.
+
+A rule saved in 0.37.0 keeps working and becomes quieter. Findings it
+already made stay listed.
+
+### Upgrading
+
+Install the wheel, run `plenum migrate` (migration 0082 adds one column
+to `quality_check`; nothing stored changes) and restart `plenum-web`. Nothing new is
+downloaded: the one library this uses was already part of Plenum. An
+existing model connection is not touched. The node packages are unchanged
+but for the version number. With Docker, `docker compose pull` and
+`docker compose up`. Read the Help button on Settings.
+
 ## 0.37.0
 
 ### Rules that learn what is usual

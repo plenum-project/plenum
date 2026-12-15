@@ -1340,6 +1340,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         time_zone: str | None = None,
         method: str | None = None,
         level: str | None = None,
+        least: float | None = None,
     ) -> dict[str, Any]:
         with db() as conn:
             return quality_checks_ops.look(
@@ -1354,6 +1355,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 time_zone=time_zone,
                 method=method,
                 level=level,
+                least=least,
             ).to_dict()
 
     @server.tool(
@@ -1405,7 +1407,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "point read in the two weeks before), `pattern` (an hour far from what it reads "
             "at that time of the week: a fan running at night) or `shift` (two days running "
             "at a new level: a sensor that drifted, a setpoint changed). `level`: `low`, "
-            "`normal` or `high`, how readily it flags. Its group is a Brick point class or "
+            "`normal` or `high`, how readily it flags. `least` (optional) is the smallest "
+            "difference from what is usual worth a finding, in the point's own unit (2: two "
+            "degrees); use it when a look lists moves nobody would care about. Its group is "
+            "a Brick point class or "
             "one point, never a kind of value; `minutes` are whole hours (120 when not said; "
             "`shift` takes none). It reads only numbers that are not counters, looks once an "
             "hour is over (a day, for `shift`), and leaves a point alone until it has days of"
@@ -1425,6 +1430,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         time_zone: str | None = None,
         method: str | None = None,
         level: str | None = None,
+        least: float | None = None,
     ) -> dict[str, Any]:
         with db() as conn:
             return quality_checks_ops.set_quality_check(
@@ -1440,6 +1446,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 time_zone=time_zone,
                 method=method,
                 level=level,
+                least=least,
             ).to_dict()
 
     @server.tool(
