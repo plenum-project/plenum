@@ -109,10 +109,18 @@ def _object_id(external_id: str) -> str | None:
 
 
 def add_223(
-    g: Graph, conn: psycopg.Connection, base: str, building: str | None = None
+    g: Graph,
+    conn: psycopg.Connection,
+    base: str,
+    building: str | None = None,
+    iris: str = "plenum",
 ) -> dict[str, int]:
     """Add the 223 statements to `g` -> counts: things given a 223 class, and
-    things whose Brick class has none (`untyped`)."""
+    things whose Brick class has none (`untyped`).
+
+    `iris="file"` writes a thing that was read from a 223 file under the IRI
+    it had there (what a round trip needs); the default writes everything
+    under Plenum's own, so the Brick and the 223 statements meet on one node."""
     ns = Namespace(base if base.endswith(("/", "#", ":")) else base + "/")
     g.bind("s223", S223)
     g.bind("qudt", QUDT)
@@ -128,25 +136,42 @@ def add_223(
             "left join point p on p.id = e.id where e.origin <> 'operator-removed'"
         )
         things = [r for r in cur.fetchall() if within(r[0])]
+        # what a 223 file said of a thing: its IRI there and its exact class
+        cur.execute(
+            "select t.entity_id::text, t.iri, t.s223_class, c.family from s223_thing t "
+            "left join s223_class c on c.iri = t.s223_class and not c.removed"
+        )
+        said = {eid: (iri, cls, fam) for eid, iri, cls, fam in cur.fetchall()}
+        name: dict[str, URIRef] = {}  # a row's id -> the node it is written as
+        from_file: dict[str, URIRef] = {}  # a file's IRI -> that node
+
+        def node(row_id: str, iri: str | None = None) -> URIRef:
+            if row_id not in name:
+                name[row_id] = URIRef(iri) if iri and iris == "file" else ns[row_id]
+                if iri:
+                    from_file[iri] = name[row_id]
+            return name[row_id]
+
         of = classes_of(cur, sorted({r[1] for r in things}))
         family: dict[str, str] = {}
         untyped = 0
-        for eid, brick, name, _kind, value_kind in things:
-            found = of.get(brick)
+        for eid, brick, label, _kind, value_kind in things:
+            iri, exact, exact_family = said.get(eid, (None, None, None))
+            found = (exact, exact_family) if exact_family else of.get(brick)
             if found is None:
                 untyped += 1
                 continue
-            iri, fam = found
-            local = iri[len(str(S223)) :]
-            if fam == "Property" and value_kind == "number":
+            cls, fam = found
+            local = cls[len(str(S223)) :]
+            if fam == "Property" and value_kind == "number" and not exact_family:
                 local = _NUMBER.get(local, local)
             family[eid] = fam
-            g.add((ns[eid], RDF.type, S223[local]))
-            g.add((ns[eid], RDFS.label, Literal(name)))
+            g.add((node(eid, iri), RDF.type, S223[local]))
+            g.add((node(eid, iri), RDFS.label, Literal(label)))
 
         def link(s: str, relation: str, o: str, sf: tuple[str, ...], of_: tuple[str, ...]) -> None:
             if family.get(s) in sf and family.get(o) in of_:
-                g.add((ns[s], S223[relation], ns[o]))
+                g.add((node(s), S223[relation], node(o)))
 
         space, equip, system = ("PhysicalSpace",), ("Equipment",), ("System",)
         cur.execute("select parent_id::text, id::text from location where parent_id is not null")
@@ -157,20 +182,24 @@ def add_223(
         )
         for eid, loc in cur.fetchall():
             link(eid, "hasPhysicalLocation", loc, equip, space)
-        cur.execute("select subject_id::text, predicate, object_id::text from relationship")
+        cur.execute(
+            "select subject_id::text, predicate, object_id::text, source_system from relationship"
+        )
         rows = cur.fetchall()
         inside: dict[str, str] = {}
-        for s, predicate, o in rows:
+        for s, predicate, o, _source in rows:
             if predicate in ("hasPart", "rec:includes"):
                 link(s, "contains", o, equip, equip)
                 link(s, "hasMember", o, system, (*equip, *system))
                 if family.get(s) in equip and family.get(o) in equip:
                     inside.setdefault(o, s)
-        for s, predicate, o in rows:
-            if predicate == "feeds":
+        for s, predicate, o, source in rows:
+            # a link worked out from a file's connections is said by them, below
+            if predicate == "feeds" and source != "s223":
                 ends = _outside(s, o, inside)
                 if ends:
                     link(ends[0], "connectedTo", ends[1], equip, equip)
+        stored = _stored(g, cur, building, node, family)
         cur.execute(
             """
             select p.id::text, coalesce(p.equipment_id, p.location_id, p.collection_id)::text,
@@ -184,13 +213,19 @@ def add_223(
         for pid, owner, unit, conn_kind, device, external_id, source_name, prop in cur.fetchall():
             if family.get(pid) != "Property":
                 continue
-            if family.get(owner) in (*equip, *space, *system, "Zone"):
-                g.add((ns[owner], S223.hasProperty, ns[pid]))
+            if pid not in stored["owned"] and family.get(owner) in (
+                *equip,
+                *space,
+                *system,
+                "Zone",
+            ):
+                g.add((node(owner), S223.hasProperty, node(pid)))
             if unit:
-                g.add((ns[pid], QUDT.hasUnit, URIRef(unit)))
-            if conn_kind == "bacnet" and external_id:
+                g.add((node(pid), QUDT.hasUnit, URIRef(unit)))
+            # a point read from a file has the file's own reference, kept as said
+            if conn_kind == "bacnet" and external_id and pid not in said:
                 ref = BNode()
-                g.add((ns[pid], S223.hasExternalReference, ref))
+                g.add((node(pid), S223.hasExternalReference, ref))
                 g.add((ref, RDF.type, S223.BACnetExternalReference))
                 if device is not None:
                     g.add((ref, BACNET["device-identifier"], Literal(f"device,{device}")))
@@ -201,7 +236,139 @@ def add_223(
                     g.add((ref, BACNET["object-name"], Literal(source_name)))
                 if prop and prop != "presentValue":
                     g.add((ref, BACNET["property-identifier"], Literal(prop)))
-    return {"typed": len(family), "untyped": untyped}
+        _rest(g, cur, building, from_file, iris)
+    return {"typed": len(family), "untyped": untyped, **stored["counts"]}
+
+
+def _stored(g: Graph, cur: psycopg.Cursor, building: str | None, node, family: dict) -> dict:
+    """What 223 has that Brick does not, from the rows a file was read into:
+    connection points, connections, junctions, domain spaces, and for a point
+    its quantity kind, its sensor and where that looks."""
+    arg = {"b": building}
+    cur.execute(
+        "select id::text, kind, s223_class, name, iri, medium, domain, space_id::text, "
+        "zone_id::text from s223_node where %(b)s::uuid is null or building_id = %(b)s",
+        arg,
+    )
+    nodes = cur.fetchall()
+    for nid, _kind, cls, label, iri, medium, domain, space_id, zone_id in nodes:
+        n = node(nid, iri)
+        g.add((n, RDF.type, URIRef(cls)))
+        g.add((n, RDFS.label, Literal(label)))
+        if medium:
+            g.add((n, S223.hasMedium, URIRef(medium)))
+        if domain:
+            g.add((n, S223.hasDomain, URIRef(domain)))
+        if space_id and family.get(space_id) == "PhysicalSpace":
+            g.add((node(space_id), S223.encloses, n))
+        if zone_id and family.get(zone_id) == "Zone":
+            g.add((node(zone_id), S223.hasDomainSpace, n))
+    cur.execute(
+        "select id::text, s223_class, name, iri, medium from s223_connection "
+        "where %(b)s::uuid is null or building_id = %(b)s",
+        arg,
+    )
+    connections = cur.fetchall()
+    for cid, cls, label, iri, medium in connections:
+        n = node(cid, iri)
+        g.add((n, RDF.type, URIRef(cls)))
+        g.add((n, RDFS.label, Literal(label)))
+        if medium:
+            g.add((n, S223.hasMedium, URIRef(medium)))
+    cur.execute(
+        "select id::text, coalesce(entity_id, node_id)::text, entity_id is not null, s223_class, "
+        "name, iri, medium, connection_id::text, maps_to::text from s223_port "
+        "where %(b)s::uuid is null or building_id = %(b)s",
+        arg,
+    )
+    ports = cur.fetchall()
+    written = set()
+    for pid, owner, of_entity, cls, label, iri, medium, _connection, _maps in ports:
+        if of_entity and family.get(owner) not in ("Equipment", "Zone", "PhysicalSpace"):
+            continue  # its equipment is gone from view, or is no 223 equipment any more
+        n = node(pid, iri)
+        written.add(pid)
+        g.add((n, RDF.type, URIRef(cls)))
+        g.add((n, RDFS.label, Literal(label)))
+        g.add((node(owner), S223.cnx, n))
+        if medium:
+            g.add((n, S223.hasMedium, URIRef(medium)))
+    for pid, _owner, _of_entity, _cls, _label, _iri, _medium, connection, maps in ports:
+        if pid not in written:
+            continue
+        if connection:
+            g.add((node(pid), S223.cnx, node(connection)))
+        if maps and maps in written:
+            g.add((node(pid), S223.mapsTo, node(maps)))
+    cur.execute(
+        """
+        select sp.point_id::text, sp.quantity_kind, sp.sensor_iri, sp.sensor_name,
+               sp.sensor_class,
+               coalesce(sp.at_port, sp.at_connection, sp.at_node, sp.at_entity)::text,
+               coalesce(sp.of_port, sp.of_connection, sp.of_node)::text
+        from s223_point sp
+        """
+    )
+    owned: set[str] = set()
+    sensors = 0
+    others = {r[0] for r in nodes} | {r[0] for r in connections} | written
+    for pid, quantity, s_iri, s_name, s_class, at, of in cur.fetchall():
+        if family.get(pid) != "Property":
+            continue
+        p = node(pid)
+        if quantity:
+            g.add((p, QUDT.hasQuantityKind, URIRef(quantity)))
+        if of and of in others:
+            g.add((node(of), S223.hasProperty, p))
+            owned.add(pid)
+        if s_iri and s_class:
+            s = node(pid + "-sensor", s_iri)
+            sensors += 1
+            g.add((s, RDF.type, URIRef(s_class)))
+            g.add((s, RDFS.label, Literal(s_name or "")))
+            g.add((s, S223.observes, p))
+            if at and (at in family or at in others):
+                g.add((s, S223.hasObservationLocation, node(at)))
+    return {
+        "owned": owned,
+        "counts": {
+            "ports": len(written),
+            "connections": len(connections),
+            "nodes": len(nodes),
+            "sensors": sensors,
+        },
+    }
+
+
+def _rest(
+    g: Graph, cur: psycopg.Cursor, building: str | None, from_file: dict[str, URIRef], iris: str
+) -> None:
+    """What the files read into this building said that no table holds, as it
+    was said. A statement about a thing that has since been taken out of the
+    model is left out with it."""
+    import gzip
+
+    cur.execute(
+        "select i.things, r.rest from s223_import i "
+        "join s223_import_rest r on r.import_id = i.id "
+        "where %(b)s::uuid is null or i.building_id = %(b)s order by i.loaded_at, i.id",
+        {"b": building},
+    )
+    for things, blob in cur.fetchall():
+        data = gzip.decompress(bytes(blob))
+        if not data:
+            continue
+        kept = Graph()
+        kept.parse(data=data, format="nt")
+        gone = {URIRef(t) for t in things if t not in from_file}
+
+        def as_written(term):
+            return from_file.get(str(term), term) if isinstance(term, URIRef) else term
+
+        for s, p, o in kept:
+            if s in gone or o in gone:
+                continue
+            g.add((as_written(s), p, as_written(o)))
 
 
 def _chain(node: str, inside: dict[str, str]) -> list[str]:
@@ -231,9 +398,9 @@ def _outside(s: str, o: str, inside: dict[str, str]) -> tuple[str, str] | None:
 
 
 def export_graph(
-    conn: psycopg.Connection, base: str, building: str | None = None
+    conn: psycopg.Connection, base: str, building: str | None = None, iris: str = "plenum"
 ) -> tuple[Graph, dict[str, int]]:
     """The model, or one building of it, in 223 alone."""
     g = Graph()
     g.bind("bldg", Namespace(base if base.endswith(("/", "#", ":")) else base + "/"))
-    return g, add_223(g, conn, base, building)
+    return g, add_223(g, conn, base, building, iris)

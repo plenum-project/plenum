@@ -38,6 +38,60 @@ command refuses. No migration, and nothing changes for an install with
 real buildings. The node packages are unchanged but for the version
 number. The design is in `docs/demo.md`.
 
+## 0.39.0
+
+### Read a project's ASHRAE 223 model in
+
+Plenum could say its model in ASHRAE Standard 223. It can now take a
+complete 223 model in: the file a project hands over, with how everything
+is physically connected.
+
+- **Read a 223 file into a building.** On **Ontology check**, under
+  **223 files read in**: choose the building, pick the file. It is read
+  first and nothing is kept until you say so.
+- **It matches before it makes.** Equipment and spaces are matched to what
+  the building has by name, and points by their BACnet device and object,
+  so points you already have keep their bindings and history. The rest is
+  made new.
+- **Inlets, outlets and connections are held.** Each equipment's
+  connection points, the ducts, pipes and wires between them, the
+  junctions, the sensors and where they observe, and the part of each room
+  a system serves. Mechanical shows an equipment's **Inlets and outlets**.
+- **What feeds what follows from the connections.** An outlet joined to an
+  inlet is a feeds link, with what flows along it. Return ducts and pipes
+  are held as connections and make no link, so "what serves this room"
+  still reads one way. Publish the building again and the store's `serves`
+  rows have them. No published table changes shape.
+- **Nothing in the file is dropped.** What Plenum has no place for is kept
+  as said and written back. `plenum s223 export --as-read` writes the file
+  back with the names it came with. Tried on the 22 published example
+  models of the 223 project: no named statement lost.
+- **An import can be taken out again**, as one piece. What it only matched
+  stays as it was.
+- **A sample to try.** The air system of the sample building ships as a
+  223 model. **Try the sample file**, or
+  `plenum s223 import "Demo Building" --sample`.
+- **For an assistant:** `s223_import`, `s223_imports`,
+  `s223_import_remove`, `s223_connections`; `export_223` takes `as_read`.
+  Command line: `plenum s223 import`, `imports`, `remove-import`,
+  `connections`.
+
+Not in this release: drawing or changing connections by hand. They come
+from a file. Not yet tried on a real project's handover file, only on the
+published examples and the sample.
+
+### Fixed
+
+- **The `s223` extra is back.** Installing with `[s223]` brings the
+  validator the 223 check needs. The line was lost from the 0.37.0, 0.38.0
+  and 0.38.1 packages: pip warned and installed without it, and the
+  container image had no validator. A host that got the validator with
+  0.36.0 kept it and was not affected.
+- `plenum s223` says what is wrong in one line where it printed a
+  traceback (a building it cannot find).
+
+Migration 0083 adds tables and changes nothing stored.
+
 ## 0.38.1
 
 ### Data quality: see every building at once

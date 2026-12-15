@@ -2149,6 +2149,58 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             lambda c: ops.s223_load(c, raw=raw, source=name, by=who, commit=commit).to_dict(),
         )
 
+    # Reading a project's 223 model in (0.39.0): an operator's, like any build.
+    # Without commit the file is read and nothing is written.
+
+    @app.get("/api/s223/imports")
+    def s223_imports(building: str | None = None):
+        return run(lambda c: ops.s223_imports(c, building).to_dict())
+
+    @app.post("/api/s223/import")
+    async def s223_import(
+        request: Request,
+        building: str,
+        file: UploadFile | None = None,
+        commit: bool = False,
+        check: bool = False,
+        sample: bool = False,
+    ):
+        from starlette.concurrency import run_in_threadpool
+
+        from plenum.s223.absorb import MAX_BYTES
+
+        raw, name, who = None, None, _who(request)
+        if file is not None and not sample:
+            raw = await file.read(MAX_BYTES + 1)
+            if len(raw) > MAX_BYTES:
+                raise HTTPException(status_code=413, detail="a 223 model file is under 64 MB")
+            name = safe_name(file.filename, "model.ttl")
+        return await run_in_threadpool(
+            run,
+            lambda c: ops.s223_import(
+                c,
+                building,
+                raw=raw,
+                source=name,
+                by=who,
+                commit=commit,
+                check=check,
+                sample=sample,
+            ).to_dict(),
+        )
+
+    @app.post("/api/s223/imports/{import_id}/remove")
+    def s223_import_remove(import_id: str, request: Request, commit: bool = False):
+        return run(
+            lambda c: ops.s223_import_remove(
+                c, import_id, by=_who(request), commit=commit
+            ).to_dict()
+        )
+
+    @app.get("/api/s223/connections")
+    def s223_connections(equipment: str):
+        return run(lambda c: ops.s223_connections(c, equipment).to_dict())
+
     # Approved deviations from Brick (0.12.1). Reading is every signed-in
     # user's; approving and revoking are an operator's (required_role: a
     # change), and the name recorded is the session's, never the request's.

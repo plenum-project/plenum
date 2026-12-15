@@ -209,6 +209,14 @@ def cmd_export_brick(args: argparse.Namespace) -> int:
 def cmd_s223(args: argparse.Namespace) -> int:
     """ASHRAE 223 beside Brick: the release, the Brick-to-223 classes, the
     mediums, the check of a building and the export."""
+    try:
+        return _s223(args)
+    except ValueError as e:  # a name that matches nothing, or more than one thing
+        print(f"plenum s223 {args.action}: {e}", file=sys.stderr)
+        return 1
+
+
+def _s223(args: argparse.Namespace) -> int:
     a = args.action
     with connect(args.database_url) as conn:
         if a == "release":
@@ -285,7 +293,56 @@ def cmd_s223(args: argparse.Namespace) -> int:
                 lines.append(f"  {g['count']:>6}  {what}: {g['message']}")
             _emit(args, r, "\n".join(lines))
             return 0 if r.ok else 1
-        r = ops.export_223(conn, args.out, base=args.base, building=args.building)
+        if a == "import":
+            r = ops.s223_import(
+                conn,
+                args.building,
+                file=args.file,
+                by=_cli_actor(),
+                commit=args.commit,
+                check=args.check,
+                sample=args.sample,
+            )
+            lines = ops.import_in_words(r)
+            if lines and not r.committed:
+                lines.append("(dry run; --commit to read it in)")
+            _emit(args, r, "\n".join(lines), r.problems + r.notes)
+            return 0 if r.ok else 1
+        if a == "imports":
+            r = ops.s223_imports(conn, args.building)
+            lines = [
+                f"{i.import_id}  {i.loaded_at:%Y-%m-%d}  {i.building}: {i.source}, "
+                f"{i.summary.get('statements', 0)} statements, by {i.loaded_by or 'unknown'}"
+                for i in r.imports
+            ]
+            _emit(args, r, "\n".join(lines) or "no 223 file has been read in")
+            return 0
+        if a == "remove-import":
+            r = ops.s223_import_remove(conn, args.id, by=_cli_actor(), commit=args.commit)
+            if r.problems:
+                _emit(args, r, "", r.problems)
+                return 1
+            took = ", ".join(f"{n} {k}" for k, n in r.removed.items() if n) or "nothing"
+            verb = "took out" if r.committed else "would take out"
+            text = f"{r.source} ({r.building}): {verb} {took}"
+            _emit(args, r, text + ("" if r.committed else "\n(dry run; --commit to do it)"), r.left)
+            return 0
+        if a == "connections":
+            r = ops.s223_connections(conn, args.equipment)
+            lines = [f"{r.name}: {len(r.points)} connection point(s)"]
+            for p in r.points:
+                way = {"in": "inlet", "out": "outlet", "both": "two-way"}[p["direction"]]
+                ends = ", ".join(e["name"] for e in p["ends"]) or "nothing"
+                via = f" by {p['connection']['name']}" if p["connection"] else ""
+                lines.append(
+                    f"  {way:<7} {p['name']}  {p['medium_label'] or 'no medium said'}: "
+                    f"joined to {ends}{via}"
+                )
+            _emit(args, r, "\n".join(lines))
+            return 0
+        r = ops.export_223(
+            conn, args.out, base=args.base, building=args.building, as_read=args.as_read
+        )
         _emit(
             args,
             r,
@@ -3304,6 +3361,31 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("out")
     c.add_argument("--building")
     c.add_argument("--base", default="urn:plenum:", help="IRI base for entities")
+    c.add_argument(
+        "--as-read",
+        action="store_true",
+        help="write things that came from a 223 file under the IRIs they had there",
+    )
+    c = xs.add_parser(
+        "import",
+        help="read a 223 model file into one building and say what it makes; --commit reads it in",
+    )
+    c.add_argument("building")
+    c.add_argument("file", nargs="?", help="the project's 223 model (Turtle)")
+    c.add_argument(
+        "--sample",
+        action="store_true",
+        help="read the file that comes with Plenum: the air system of the `plenum demo` building",
+    )
+    c.add_argument("--check", action="store_true", help="also check the file against 223's rules")
+    c.add_argument("--commit", action="store_true")
+    c = xs.add_parser("imports", help="the 223 files read in")
+    c.add_argument("--building")
+    c = xs.add_parser("remove-import", help="take one 223 import out again; --commit does it")
+    c.add_argument("id", help="from `plenum s223 imports`")
+    c.add_argument("--commit", action="store_true")
+    c = xs.add_parser("connections", help="an equipment's inlets and outlets, and what joins them")
+    c.add_argument("equipment")
     s.set_defaults(func=cmd_s223)
 
     s = sub.add_parser("validate-brick", help="SHACL-validate the model, or a Turtle export")

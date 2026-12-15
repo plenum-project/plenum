@@ -28,9 +28,11 @@ brought is in [`CHANGELOG.md`](CHANGELOG.md); how the plan got here is in
 - **ASHRAE 223, the rest of it.** 0.36.0 holds Standard 223 beside Brick:
   its ontology from the standard's own file, a 223 class for each Brick
   class, a medium on a feeds link, the export in 223 or in both, and a
-  check of a building against 223's rules. Next: reading a complete 223
-  file in, with each equipment's inlets and outlets and the ducts and
-  pipes between them, storing it and writing it back out.
+  check of a building against 223's rules. 0.39.0 reads a project's
+  complete 223 file into a building, with each equipment's inlets and
+  outlets and the ducts and pipes between them, holds it, and writes it
+  back out. Next: drawing and correcting connections on the page, and
+  matching a file's points where it names no BACnet object.
   [`docs/ashrae-223.md`](docs/ashrae-223.md) says what is covered today.
 - **An easier first run.** `docker compose up` starts Plenum, Postgres and
   the sample building in containers ([`docs/docker.md`](docs/docker.md)).

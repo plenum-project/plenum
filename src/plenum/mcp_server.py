@@ -911,17 +911,108 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "Export the model, or one `building` of it, as ASHRAE 223 Turtle to `out` (or just "
             "count triples): each thing with its 223 class, spaces and parts by containment, "
             "where equipment is, what is on each loop and system, points as 223 properties with "
-            "units and BACnet references, equipment that feeds equipment as connected. Nothing "
-            "Plenum does not hold is written (no inlets, outlets or ducts). For Brick and 223 "
-            "in one file use export_brick with s223=true."
+            "units and BACnet references, equipment that feeds equipment as connected, and what "
+            "a 223 file read in gave (s223_import): connection points, connections, junctions, "
+            "domain spaces, sensors and the statements kept as said. Nothing Plenum does not "
+            "hold is made up. as_read=true writes things that came from a file under the IRIs "
+            "they had there, so every statement that went in comes out. For Brick and 223 in "
+            "one file use export_brick with s223=true."
         ),
     )
     @guard
     def export_223(
-        out: str | None = None, base: str = "urn:plenum:", building: str | None = None
+        out: str | None = None,
+        base: str = "urn:plenum:",
+        building: str | None = None,
+        as_read: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
-            return ops.export_223(conn, out, base=base, building=building).to_dict()
+            return ops.export_223(
+                conn, out, base=base, building=building, as_read=as_read
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Read a project's ASHRAE 223 model into one building: `file` (Turtle, in the uploads "
+            "folder), or `text` (the Turtle itself), or sample=true for the file that comes with "
+            "Plenum (the air system of the `plenum demo` building in full 223). Into "
+            "`building`. The dry run reads the whole file and `summary` says what it would do: "
+            "`made` (new spaces, zones, equipment, points), `matched` (things already in the "
+            "building: equipment and spaces by name, points by their BACnet object), how many "
+            "`ports` (connection points: inlets and outlets), `connections` (ducts, pipes, "
+            "wires), `junctions` and `domain_spaces` it holds, how many `feeds` links follow "
+            "from the connections (an outlet joined to an inlet, with the connection's medium), "
+            "and `kept`: statements Plenum has no table for, kept as said and written back by "
+            "export_223. `skipped` says in words what could not be placed. check=true also "
+            "checks the file itself against 223's rules (`check`). Show the dry run to the "
+            "person; commit=true, on their go, reads it in. Then run s223_check, and publish "
+            "the building again. s223_import_remove takes an import out."
+        ),
+    )
+    @guard
+    def s223_import(
+        building: str,
+        file: str | None = None,
+        text: str | None = None,
+        sample: bool = False,
+        commit: bool = False,
+        check: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.s223_import(
+                conn,
+                building,
+                file=file,
+                raw=text.encode() if text else None,
+                source="model.ttl" if text else None,
+                by="agent",
+                commit=commit,
+                check=check,
+                sample=sample,
+            ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The 223 files read in, newest first (for one `building` when given): the import's "
+            "id, the building, the file, who read it in and when, and its `summary`."
+        ),
+    )
+    @guard
+    def s223_imports(building: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.s223_imports(conn, building).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take one 223 import out again, by its id (s223_imports): everything it made and "
+            "kept. A thing it only matched stays, and so does a space it made that something "
+            "else is in now (`left`). The dry run counts what would go (`removed`); commit=true "
+            "on the person's go."
+        ),
+    )
+    @guard
+    def s223_import_remove(import_id: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.s223_import_remove(conn, import_id, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "One equipment's connection points as a 223 file gave them: each inlet, outlet or "
+            "two-way opening (`direction` in, out, both) with its medium, the duct, pipe or "
+            "wire it is on (`connection`) and what is at the other ends (`ends`: an equipment, "
+            "a junction or a domain space, the part of a room served). Empty when no file "
+            "described the equipment. For what feeds what across the building use mechanical "
+            "or fed_by: the links that follow from these connections are there."
+        ),
+    )
+    @guard
+    def s223_connections(equipment: str) -> dict[str, Any]:
+        with db() as conn:
+            return ops.s223_connections(conn, equipment).to_dict()
 
     @server.tool(
         annotations=READ,

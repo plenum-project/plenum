@@ -4581,6 +4581,59 @@ got there.
     translation and the rules, not how each provider's service behaves;
     the changelog says so.
 
+- **2026-12-15, 0.39.0: a project's complete ASHRAE 223 model is read
+  in, held and written back.** 0.36.0 said the model in 223. The goal the
+  owner set is the other direction: when a project hands over a complete
+  machine-readable 223 model, Plenum must take all of it.
+  - **Storage is shaped from the standard, in tables of its own.**
+    `s223_port` (a connection point: inlet, outlet or two-way, with its
+    medium), `s223_connection` (duct, pipe, wire), `s223_node` (a junction,
+    or a domain space: the part of a room a system serves), `s223_point`
+    (a point's quantity kind, its sensor and where it observes),
+    `s223_thing` (which entity a thing of the file became, with its exact
+    223 class and the name it had there). Equipment, spaces, zones and
+    points stay what they are: entities with a Brick class. 223 does not
+    get a second copy of the building.
+  - **The file is matched before anything is made.** Equipment and spaces
+    by name within the building, points by BACnet device and object. A
+    building whose devices were learned before its model arrived keeps its
+    points, bindings and history. Matching by name alone is a limit, and
+    the dry run says how much matched so that a person can judge it.
+  - **Feeds links are worked out, and are ordinary links.** An outlet
+    joined to an inlet is a `feeds` link with the connection's medium,
+    through junctions, and a domain space is its room or zone. Everything
+    that reads feeds (the tree, fed-by, `serves` in the store) works on a
+    building read from a file with no change, and no new table is
+    published. A reader of the store never follows a pipe.
+  - **Feeds stays one way.** A 223 model has the return duct and the
+    return pipe, so its connections form circles. A link that would lead
+    back to where it started is not made; it is counted and the connection
+    is still held. The alternative, feeds links in both directions, would
+    make every room serve its own air handler.
+  - **A link already there is a person's.** It is left alone, and takes
+    the file's medium only where none was recorded; taking the import out
+    takes that back.
+  - **Nothing in the file is dropped.** What no table holds (control
+    functions, a vendor's own relations) is kept as said with the import
+    and written back. `--as-read` writes each thing under the name it had,
+    and on the 22 published example models of the 223 project no named
+    statement was lost. Those models are not shipped: their repository
+    states no licence.
+  - **An import is one piece.** It is a dry run first, like every write,
+    and can be taken out: what it made goes, what it matched stays.
+  - **Connections are not edited by hand yet.** They come from the
+    project's model. Drawing them on a page is its own piece of work, and
+    was left out so that this release could be complete about files.
+  - **A sample that passes.** The demo building's air system ships as a
+    223 model written for Plenum, so that the path can be tried with no
+    data. `plenum demo` does not read it in: reading it is the thing to
+    try.
+  - **The `s223` extra is back.** The line that names the validator was
+    lost from the package in a merge, from 0.37.0 to 0.38.1: an install
+    with `[s223]` only warned, and the container image had no validator.
+    The tests that need it were skipped without it, so nothing failed.
+    The development requirements name it again, so CI runs them.
+
 - **2026-12-15, 0.38.1: Data quality opens on every building when none is
   chosen.** The page was built for one building at a time, and said
   "Choose a building" until one was. The first owner with more than one

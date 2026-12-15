@@ -1166,6 +1166,22 @@ export const api = {
   s223Mediums: () => call<{ release: string; mediums: S223Medium[] }>("/api/s223/mediums"),
   s223Check: (building: string) => post<S223Check>("/api/s223/check", { building }),
   s223Crosswalk: () => call<{ release: string; rows: S223CrosswalkRow[]; without: number }>("/api/s223/crosswalk"),
+  // a project's 223 model read into one building (0.39.0): a dry run unless commit.
+  // No file: the sample that comes with Plenum (the demo building's air system)
+  s223Import: async (building: string, f: File | null, commit: boolean, check: boolean): Promise<S223Import> => {
+    const body = new FormData();
+    if (f) body.append("file", f);
+    const q = new URLSearchParams({ building, commit: String(commit), check: String(check), sample: String(!f) });
+    const res = await fetch(`/api/s223/import?${q}`, { method: "POST", body });
+    checkSignedIn(res);
+    if (!res.ok) throw new ApiError((await res.json().catch(() => ({}))).detail ?? res.statusText);
+    return res.json();
+  },
+  s223Imports: () => call<{ imports: S223Import[] }>("/api/s223/imports"),
+  s223ImportRemove: (id: string, commit: boolean) =>
+    post<S223ImportRemoved>(`/api/s223/imports/${id}/remove?commit=${commit}`, {}),
+  s223Connections: (equipment: string) =>
+    call<S223Connections>(`/api/s223/connections?equipment=${encodeURIComponent(equipment)}`),
   // read a 223 release file and say what it changes; commit loads it. No file: the packaged copy
   s223Load: async (f: File | null, commit: boolean): Promise<S223LoadResult> => {
     const body = new FormData();
@@ -1192,6 +1208,58 @@ export type MechRef = {
 };
 
 // --- ASHRAE 223 beside Brick (0.36.0) --------------------------------------
+
+// A 223 file read into a building (0.39.0), or the dry run of reading it.
+export type S223ImportSummary = {
+  statements: number;
+  made: Record<string, number>;
+  matched: Record<string, number>;
+  ports: number;
+  connections: number;
+  junctions: number;
+  domain_spaces: number;
+  feeds: number;
+  feeds_already: number;
+  loops: number;
+  kept: number;
+  skipped: string[];
+};
+export type S223Import = {
+  ok: boolean;
+  committed: boolean;
+  import_id: string | null;
+  building_id: string | null;
+  building: string | null;
+  source: string | null;
+  loaded_at: string | null;
+  loaded_by: string | null;
+  summary: S223ImportSummary | Record<string, never>;
+  check: { broken: number; missing: number; warnings: number; groups: S223Group[] } | null;
+  problems: string[];
+  notes: string[];
+};
+export type S223ImportRemoved = {
+  ok: boolean;
+  committed: boolean;
+  source: string | null;
+  building: string | null;
+  removed: Record<string, number>;
+  left: string[];
+  problems: string[];
+};
+// One equipment's inlets and outlets, as a 223 file gave them.
+export type S223End = { point: string; direction: string; name: string | null; id: string | null; kind: string };
+export type S223Port = {
+  id: string;
+  name: string;
+  direction: "in" | "out" | "both";
+  medium: string | null;
+  medium_label: string | null;
+  class: string;
+  connection: { id: string; name: string; class: string | null } | null;
+  ends: S223End[];
+};
+export type S223Connections = { id: string | null; name: string | null; points: S223Port[]; problems: string[] };
 
 export type S223Medium = { id: string; label: string; definition: string | null; kind_of: string | null; common: boolean };
 export type S223Release = {

@@ -1,5 +1,13 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { api, type S223Check, type S223CrosswalkRow, type S223LoadSummary, type S223State } from "./api";
+import {
+  api,
+  type S223Check,
+  type S223CrosswalkRow,
+  type S223Import,
+  type S223ImportRemoved,
+  type S223LoadSummary,
+  type S223State,
+} from "./api";
 import { can, useMe } from "./auth";
 
 // ASHRAE 223 beside Brick (0.36.0), on the Ontology check page. Brick stays
@@ -82,6 +90,270 @@ function Crosswalk() {
   );
 }
 
+// A project's 223 model read into a building (0.39.0). The file is read first
+// and what it would do is shown; nothing is kept until the person says so.
+// An import can be taken out again as one piece.
+
+function counted(c: Record<string, number> | undefined) {
+  const order = ["spaces", "zones", "equipment", "points"];
+  const said = order.filter((k) => c?.[k]).map((k) => `${c![k].toLocaleString()} ${k}`);
+  return said.length ? said.join(", ") : "nothing";
+}
+
+function ImportLines({ r }: { r: S223Import }) {
+  const m = r.summary;
+  if (!("statements" in m)) return null;
+  return (
+    <div>
+      <div>
+        New: <b>{counted(m.made)}</b>. Matched to what is already there: <b>{counted(m.matched)}</b>.
+      </div>
+      <div>
+        {m.ports.toLocaleString()} connection points (inlets and outlets), {m.connections.toLocaleString()} connections
+        (ducts, pipes, wires), {m.junctions.toLocaleString()} junction{m.junctions === 1 ? "" : "s"},{" "}
+        {m.domain_spaces.toLocaleString()} domain spaces.
+      </div>
+      <div>
+        {m.feeds.toLocaleString()} feeds link{m.feeds === 1 ? "" : "s"} follow from the connections
+        {m.feeds_already ? ` (${m.feeds_already.toLocaleString()} were there already)` : ""}
+        {m.loops ? `. ${m.loops.toLocaleString()} way${m.loops === 1 ? "" : "s"} back (return ducts and pipes) stay as connections only` : ""}.
+      </div>
+      <div className="muted">
+        {m.statements.toLocaleString()} statements in the file. {m.kept.toLocaleString()} say things Plenum has no table
+        for: they are kept as said, and the 223 export writes them back.
+      </div>
+      {m.skipped.map((x, i) => (
+        <div key={i} className="muted">
+          {x}
+        </div>
+      ))}
+      {r.check ? (
+        <div style={{ marginTop: 6 }}>
+          The file against 223's own rules:{" "}
+          {r.check.broken ? (
+            <span className="pill blocking">{r.check.broken.toLocaleString()} against the standard</span>
+          ) : (
+            <span className="pill ok">nothing against the standard</span>
+          )}{" "}
+          <span className="muted">
+            {r.check.missing.toLocaleString()} required and not said, {r.check.warnings.toLocaleString()} warning
+            {r.check.warnings === 1 ? "" : "s"}
+          </span>
+          {r.check.groups
+            .filter((g) => g.severity === "violation")
+            .slice(0, 8)
+            .map((g, i) => (
+              <div key={i} className="muted">
+                {g.count.toLocaleString()} × {g.message}
+              </div>
+            ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Imports({ state, edit, onChange }: { state: S223State; edit: boolean; onChange: () => void }) {
+  const pick = useRef<HTMLInputElement>(null);
+  const [rows, setRows] = useState<S223Import[] | null>(null);
+  const [building, setBuilding] = useState<string>("");
+  const [file, setFile] = useState<File | null>(null);
+  const [read, setRead] = useState<S223Import | null>(null);
+  const [going, setGoing] = useState<{ id: string; r: S223ImportRemoved } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const reload = () =>
+    void api
+      .s223Imports()
+      .then((r) => setRows(r.imports))
+      .catch((e) => setErr(e.message));
+  useEffect(reload, []);
+  const target = building || state.buildings[0]?.building_id || "";
+  const run = (f: File | null, commit: boolean) => {
+    setBusy(true);
+    setErr(null);
+    api
+      .s223Import(target, f, commit, !commit && state.release.validator)
+      .then((r) => {
+        if (!r.ok) {
+          setErr(r.problems.join("; "));
+          setRead(null);
+        } else if (r.committed) {
+          setRead(null);
+          setFile(null);
+          reload();
+          onChange();
+        } else {
+          setFile(f);
+          setRead(r);
+        }
+      })
+      .catch((e) => setErr(e.message))
+      .finally(() => setBusy(false));
+  };
+  const remove = (id: string, commit: boolean) => {
+    setBusy(true);
+    setErr(null);
+    api
+      .s223ImportRemove(id, commit)
+      .then((r) => {
+        if (!r.ok) setErr(r.problems.join("; "));
+        else if (r.committed) {
+          setGoing(null);
+          reload();
+          onChange();
+        } else setGoing({ id, r });
+      })
+      .catch((e) => setErr(e.message))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <>
+      <h3 style={{ marginTop: 22 }}>223 files read in</h3>
+      <p className="muted" style={{ maxWidth: 760 }}>
+        When a project hands over its building as a 223 model, read the file into the building here. Plenum reads it
+        first and says what it would make and what it matches to things already in the building (equipment and spaces
+        by name, points by their BACnet object). Nothing is kept until you say so, and an import can be taken out
+        again.
+      </p>
+      {edit && state.buildings.length ? (
+        <div className="row" style={{ marginBottom: 8 }}>
+          <label>
+            Into{" "}
+            <select value={target} onChange={(e) => setBuilding(e.target.value)} disabled={busy || read !== null}>
+              {state.buildings.map((b) => (
+                <option key={b.building_id} value={b.building_id}>
+                  {b.building}
+                </option>
+              ))}
+            </select>
+          </label>
+          <input
+            ref={pick}
+            type="file"
+            accept=".ttl,text/turtle"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) run(f, false);
+            }}
+          />
+          <button className="small" disabled={busy || read !== null} onClick={() => pick.current?.click()}>
+            {busy && !read && !going ? "Reading…" : "Read a 223 file in…"}
+          </button>
+          <button
+            className="small"
+            disabled={busy || read !== null}
+            data-tip="the file that comes with Plenum: the air system of the sample building of `plenum demo`, in full 223. Read it into that building to see what a handover looks like."
+            onClick={() => run(null, false)}
+          >
+            Try the sample file…
+          </button>
+        </div>
+      ) : null}
+      {err ? <div className="err">{err}</div> : null}
+      {read ? (
+        <div className="panel release">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <span>
+              <span className="pill advisory">read, not kept</span> <b>{read.source}</b>{" "}
+              <span className="muted">into {read.building}</span>
+            </span>
+            <span className="row">
+              <button className="primary" disabled={busy} onClick={() => run(file, true)}>
+                {busy ? "Reading it in…" : "Read it in"}
+              </button>
+              <button className="small" disabled={busy} onClick={() => setRead(null)}>
+                Cancel
+              </button>
+            </span>
+          </div>
+          <ImportLines r={read} />
+        </div>
+      ) : null}
+      <div className="panel">
+        {!rows ? (
+          <div className="muted">Loading…</div>
+        ) : rows.length === 0 ? (
+          <div className="muted">No 223 file has been read in.</div>
+        ) : (
+          <table className="checks">
+            <thead>
+              <tr>
+                <th>Building</th>
+                <th>File</th>
+                <th>Read in</th>
+                <th>What it gave</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((i) => (
+                <Fragment key={i.import_id}>
+                  <tr>
+                    <td>
+                      <b>{i.building}</b>
+                    </td>
+                    <td>{i.source}</td>
+                    <td className="muted">
+                      {i.loaded_at ? new Date(i.loaded_at).toLocaleString() : ""}
+                      {i.loaded_by ? ` by ${i.loaded_by}` : ""}
+                    </td>
+                    <td className="muted">
+                      {"statements" in i.summary
+                        ? `new: ${counted(i.summary.made)} · matched: ${counted(i.summary.matched)} · ${i.summary.ports.toLocaleString()} connection points, ${i.summary.connections.toLocaleString()} connections`
+                        : ""}
+                    </td>
+                    <td style={{ textAlign: "right" }}>
+                      {edit ? (
+                        <button className="small" disabled={busy} onClick={() => remove(i.import_id!, false)}>
+                          Take out…
+                        </button>
+                      ) : null}
+                    </td>
+                  </tr>
+                  {going?.id === i.import_id ? (
+                    <tr>
+                      <td colSpan={5}>
+                        <div className="row" style={{ justifyContent: "space-between" }}>
+                          <span>
+                            Taking it out removes{" "}
+                            <b>
+                              {Object.entries(going.r.removed)
+                                .filter(([, n]) => n)
+                                .map(([k, n]) => `${n.toLocaleString()} ${k}`)
+                                .join(", ") || "nothing"}
+                            </b>
+                            . What it only matched stays.
+                            {going.r.left.map((x, k) => (
+                              <div key={k} className="muted">
+                                {x}
+                              </div>
+                            ))}
+                          </span>
+                          <span className="row">
+                            <button className="primary" disabled={busy} onClick={() => remove(i.import_id!, true)}>
+                              Take it out
+                            </button>
+                            <button className="small" disabled={busy} onClick={() => setGoing(null)}>
+                              Cancel
+                            </button>
+                          </span>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </>
+  );
+}
+
 export default function Standard223() {
   const me = useMe();
   const edit = can(me, "operator");
@@ -143,7 +415,8 @@ export default function Standard223() {
       <p className="muted" style={{ maxWidth: 760 }}>
         The same model, said in ASHRAE Standard 223 and checked against that standard's own rules, one building at a
         time. Brick stays the model's ontology. 223 also describes each equipment's inlets and outlets and the ducts and
-        pipes between them; Plenum does not record those yet, and the check lists them as not recorded, not as faults.
+        pipes between them. Plenum holds those where a 223 file read in below gave them; where nobody recorded them, the
+        check lists them as not recorded, not as faults.
       </p>
       <div className="panel release">
         <div className="row" style={{ justifyContent: "space-between" }}>
@@ -293,6 +566,7 @@ export default function Standard223() {
           </table>
         )}
       </div>
+      <Imports state={state} edit={edit} onChange={reload} />
       <div className="row" style={{ marginTop: 10 }}>
         <button className="small" onClick={() => setClasses(!classes)}>
           {classes ? "Hide" : "Show"} which 223 class each Brick class is written as
