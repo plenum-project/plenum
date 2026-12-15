@@ -64,6 +64,26 @@ five-minute look does not; to see Publish work on the sample:
 The building's point data stays unstarted: there is no node behind the
 sample's devices, so there are no samples to send.
 
+## A handover to try: the sample 223 model
+
+Plenum comes with the sample building's air system written as an ASHRAE
+223 model, the kind of file a project hands over: the air handler with its
+dampers, coil, valve and fan, the supply main branching to the four boxes,
+the part of each room they serve, the return, and all 30 points with what
+they measure and their BACnet objects.
+
+```bash
+plenum s223 import "Demo Building" --sample            # says what it would do
+plenum s223 import "Demo Building" --sample --commit
+plenum s223 check "Demo Building"
+```
+
+Or on **Ontology check**, under **223 files read in**, click **Try the
+sample file**. The 30 points match the demo's own by BACnet object, nine
+parts are new, and Mechanical then shows each equipment's inlets and
+outlets. [`ashrae-223.md`](ashrae-223.md) says what reading a file in does.
+`plenum demo` itself does not read it in, so that you can.
+
 ## The rules it keeps
 
 - **Only into an empty Plenum.** If the model holds anything (a space, an

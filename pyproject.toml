@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "plenum"
-version = "0.38.1"
+version = "0.39.0"
 description = "Plenum GDF, the Grounded Data Foundation for Buildings: ingest, normalize and model building data sources."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -40,6 +40,9 @@ dependencies = [
 
 [project.optional-dependencies]
 brick = ["brickschema>=0.8"]
+# the ASHRAE 223 check (0.36.0): 223's rules are too many for the validator brickschema brings.
+# The line was lost in a merge for 0.37.0 through 0.38.1; 0.39.0 has it back
+s223 = ["pyshifty>=0.7"]
 bacnet = ["bacpypes3>=0.0.98"]
 # Distech REST learn uses the driver's client (node/distech, installed --no-deps; runbook §8.7), which needs requests
 distech = ["requests>=2.31"]
@@ -50,7 +53,7 @@ xlsx = ["openpyxl>=3.1"]
 # 0.31.0 had the MQTT library here. It is part of Plenum now; the name is kept
 # so that an install line written for 0.31.0 still works
 mqtt = []
-dev = ["pytest>=8", "ruff>=0.6", "pip-audit>=2.7", "detect-secrets>=1.5", "brickschema>=0.8", "httpx>=0.27", "bacpypes3>=0.1", "modbus-tk>=1.1", "pymodbus>=3.13", "openpyxl>=3.1"]
+dev = ["pytest>=8", "ruff>=0.6", "pip-audit>=2.7", "detect-secrets>=1.5", "brickschema>=0.8", "httpx>=0.27", "bacpypes3>=0.1", "modbus-tk>=1.1", "pymodbus>=3.13", "openpyxl>=3.1", "pyshifty>=0.7"]
 
 [project.scripts]
 plenum = "plenum.cli:main"

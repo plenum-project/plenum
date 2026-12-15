@@ -270,9 +270,12 @@ What was settled in building it (0.14.1):
   and the row falls back to the loop rule above. Null still means "not
   known", never "nothing flows".
 - **223 adds facts to the tables, not tables.** The 223 class of a type is
-  one column of `class`. Inlets, outlets and connections, when Plenum holds
-  them, will be walked at publish into these same `serves` rows: a reader
-  of the store never follows a pipe.
+  one column of `class`. Inlets, outlets and connections (held since 0.39.0,
+  from a 223 file read in) are not published as rows. They are walked when
+  the file is read, into `feeds` links with the connection's medium, and
+  those reach these same `serves` rows: a reader of the store never follows
+  a pipe. A return duct or pipe makes no link, so `serves` still runs one
+  way.
 - **`serves` is worked out when the store is loaded**, from the links each
   published building owns, not kept per building. A chain that crosses
   buildings is there whenever both are published, whichever was published

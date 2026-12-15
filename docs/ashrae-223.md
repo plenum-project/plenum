@@ -1,10 +1,11 @@
 # ASHRAE Standard 223 in Plenum
 
-Since 0.36.0 Plenum holds ASHRAE Standard 223 beside Brick. Brick stays the
-model's ontology: every thing has a Brick class, and the pages offer
-Brick's. 223 is a second standard the same model is said in. This page says
-what that covers today, what it does not, and how a later release of the
-standard is taken.
+Since 0.36.0 Plenum holds ASHRAE Standard 223 beside Brick, and since 0.39.0
+it reads a project's complete 223 model in. Brick stays the model's
+ontology: every thing has a Brick class, and the pages offer Brick's. 223
+is a second standard the same model is said in, and the standard a handover
+model arrives in. This page says what that covers, what it does not, and
+how a later release of the standard is taken.
 
 ## What Plenum does with 223 today
 
@@ -42,42 +43,103 @@ standard is taken.
   type's 223 class. The shape of the published tables is otherwise as it
   was: 223 adds facts to them, not tables to join.
 
-## What 223 has that Plenum does not hold yet
+## Reading a project's 223 model in
 
-223 describes how equipment is physically connected: each equipment's
-inlets and outlets, the ducts, pipes and wires between them, the junctions
-where they branch, and what medium is in each. It also treats a sensor as a
-piece of equipment with a place it observes, and separates the physical
-space (a room) from the space a system serves.
+Since 0.39.0 Plenum reads a complete 223 model: the file a project hands
+over that describes the building as built, with each equipment's inlets and
+outlets, the ducts, pipes and wires between them, the junctions where they
+branch, the sensors and where each one observes, and the part of each room a
+system serves.
 
-Plenum does not record those yet, and **writes none of them**. Nothing is
-invented to satisfy the standard: an export says only what the model holds.
-The 223 check therefore reports them, and keeps them apart from real
-faults:
+On **Ontology check**, under **223 files read in**, choose the building and
+**Read a 223 file in** (or `plenum s223 import BUILDING FILE`, or ask the
+assistant). The file is read first and nothing is kept. Plenum says:
 
-- **Against the standard**: what the model says that 223 refuses. These are
-  worth fixing.
-- **Not recorded yet**: what 223 requires that is not in the model, such as
-  "an AirHandlingUnit shall have at least one inlet using the medium
-  Fluid-Air". A model built in Plenum today has many, and they are not
-  failures of the model.
+- **What is new and what it matched.** Equipment and spaces are matched to
+  what the building already has by name, and points by their BACnet device
+  and object. So a building whose devices were learned before the model
+  arrived keeps its points, their bindings and their history, and gains
+  what the file says about them. What matches nothing is made: equipment
+  with the Brick class the file names or the one its 223 class is written
+  as, spaces under the building, points with no binding yet.
+- **How many connection points, connections, junctions and domain spaces**
+  it holds.
+- **How many feeds links follow.** An outlet joined to an inlet by a
+  connection is a `feeds` link with the connection's medium; a junction
+  passes the flow on; a domain space is the room or zone it belongs to. A
+  link the building already has is left as it is, and takes the file's
+  medium if nobody had recorded one.
+- **How many ways back it found.** Air and water come back: the return
+  duct, the return pipe. Plenum's feeds links run one way, from the plant
+  down to the rooms, because that is what "what serves this room" reads. A
+  link that would close a circle is not made. The connection is still
+  held, and still written back.
+- **How many statements it keeps as said.** Whatever the file says that no
+  table of Plenum's holds (a control function's inputs and outputs, a
+  vendor's own relations, a comment) is kept word for word with the import.
+  Nothing in the file is dropped.
+- **Whether the file passes 223's own rules**, as handed over, when the
+  validator is installed.
 
-Reading a complete 223 file in (inlets, outlets, connections and all),
-storing it and writing it back out is the next 223 release.
+**Read it in** keeps it. Then run the 223 check on the building, and
+publish the building again: the new feeds links and mediums reach the
+`serves` rows, and nothing else about the published tables changes.
 
-Two more gaps a reader of the export should know:
+What was read in shows on **Mechanical**: an equipment has its **Inlets and
+outlets**, each with its medium, the connection it is on and what is at the
+other end (`plenum s223 connections EQUIPMENT`). They are the file's, and
+are not edited by hand in this release.
 
-- A recorded medium is in Postgres and in the published tables, and not in
-  the 223 file: 223 puts a medium on an inlet, an outlet or a connection,
-  and there are none to put it on yet.
-- A number point is written as a quantifiable property with its unit. 223
-  also asks for its quantity kind (temperature, pressure); Plenum does not
-  hold that as a QUDT term, so the check lists it as not recorded.
+### Writing it back out
+
+`plenum s223 export` writes everything the file gave, with the rest of the
+model. With `--as-read`, each thing that came from a file is written under
+the name (the IRI) it had there, so the file that comes out holds every
+statement that went in. That was tested on the 22 published example models
+of the 223 project: none lost a named statement.
+
+### Taking an import out
+
+**Take out** beside an import (or `plenum s223 remove-import ID`) removes
+what that import made and kept: its equipment, points, spaces, connection
+points, connections, links and kept statements. It says what would go
+before it does it. What the import only matched stays, as it was before.
+A space the import made that something else has since been put in stays
+too, and is named.
+
+### A sample to try
+
+Plenum comes with one small 223 model: the air system of the sample
+building of `plenum demo` (an air handler with its dampers, coil, valve and
+fan, a supply main that branches to four boxes, the rooms and the return).
+**Try the sample file** on the page, or `plenum s223 import "Demo Building"
+--sample`, reads it into that building. Its 30 points match the demo's by
+BACnet object, and the building then passes the 223 check for everything
+but the electric meter, which the file does not describe.
+
+## What Plenum still does not do with 223
+
+- **Drawing connections by hand.** Inlets, outlets and connections come
+  from a file. A building modelled only in Plenum has none, and the check
+  lists them as **not recorded yet**, apart from real faults (**against
+  the standard**). Nothing is invented to satisfy the standard.
+- **A hand-recorded medium is not in the 223 file.** 223 puts a medium on
+  an inlet, an outlet or a connection. A medium a person picked on a feeds
+  link is in Postgres and the published tables only. A medium that came
+  from a file is on its connection points and is written.
+- **Quantity kinds only from a file.** A point read from a 223 file keeps
+  its quantity kind (temperature, pressure). A point made in Plenum has a
+  unit and no quantity kind, and the check lists that as not recorded.
+- **One building per file.** A file is read into the building you name.
+- **Matching is by name and by BACnet object.** A point the file describes
+  with no BACnet reference, or under another name than the building's, is
+  made as a new point with no binding. The dry run says how many.
 
 ## The check needs one more library
 
 The 223 check uses the `shifty` validator, an optional part of Plenum: the
-`s223` extra (runbook section 2). 223's rules are heavy for the validator
+`s223` extra (runbook section 2; the extra was missing from the 0.37.0 to
+0.38.1 packages by mistake and is back in 0.39.0). 223's rules are heavy for the validator
 the Brick check uses, which needs about a minute for a thousand statements;
 `shifty` needs about a second. Without the extra, the release, the mediums,
 the export and the published columns all work, and the page says the check
@@ -121,6 +183,7 @@ In `src/plenum/s223/data/`:
 | `223.ttl.gz` | The ASHRAE 223 ontology, the standard's file dated 2026-10-06, copyright 2026 ASHRAE | Apache 2.0 |
 | `qudt-units.ttl.gz`, `qudt-quantitykinds.ttl.gz`, `qudt-schema.ttl.gz` | QUDT 3.4.0 units, quantity kinds and shapes, which 223's rules read | CC BY 4.0, QUDT.org |
 | `brick-223.csv.gz` | Plenum's Brick-to-223 class table | Apache 2.0, with Plenum |
+| `demo-air-system.ttl.gz` | The sample building's air system as a 223 model, written for Plenum | Apache 2.0, with Plenum |
 
 `NOTICE.md` in that folder has the sources and hashes. The text of the
 standard itself is ASHRAE's and is not in Plenum.

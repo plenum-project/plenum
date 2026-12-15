@@ -813,7 +813,15 @@ def s223_imports(conn: psycopg.Connection, building: str | None = None) -> S223I
     return result
 
 
-SAMPLE = Path(__file__).resolve().parent.parent / "s223" / "data" / "demo-air-system.ttl"
+# the sample building's air system as a 223 model, packed like the other data files
+SAMPLE = Path(__file__).resolve().parent.parent / "s223" / "data" / "demo-air-system.ttl.gz"
+
+
+def sample_model() -> bytes:
+    """The 223 model that comes with Plenum, as Turtle."""
+    import gzip
+
+    return gzip.decompress(SAMPLE.read_bytes())
 
 
 def s223_import(
@@ -850,7 +858,7 @@ def s223_import(
     by = by if by not in (None, "agent") else (ACTOR.get() or by)
     result = S223Import()
     if sample:
-        raw, source = SAMPLE.read_bytes(), SAMPLE.name
+        raw, source = sample_model(), "demo-air-system.ttl"
     elif file is not None:
         path = Path(file)
         if not path.is_file():

@@ -126,9 +126,13 @@ the standard's own file, the way Brick's is, and a copy ships inside Plenum.
 Each Brick class has the 223 class it is written as, a `feeds` link can say
 what flows along it in 223's mediums, the model exports in 223 alone or in
 both standards on the same things, and a building is checked against 223's
-rules. What 223 describes and Plenum does not hold yet (each equipment's
-inlets and outlets, and the ducts and pipes between them) is never made up:
-the check reports it as not recorded. [`ashrae-223.md`](ashrae-223.md) has
+rules. Since 0.39.0 a project's complete 223 model is read into a building:
+each equipment's inlets and outlets, the ducts and pipes between them, the
+junctions, the sensors and the served parts of rooms are held in tables of
+their own (`s223_port`, `s223_connection`, `s223_node`, `s223_point`), the
+feeds links that follow from them are ordinary links, and what no table
+holds is kept as said and written back. Where no file gave them they are
+never made up: the check reports them as not recorded. [`ashrae-223.md`](ashrae-223.md) has
 the whole of it.
 
 "Brick-modeled" is structural, not a column name: the tables export to an RDF

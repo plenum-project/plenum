@@ -31,6 +31,12 @@ From https://github.com/qudt/qudt-public-repo at tag `v3.4.0`:
 | `qudt-quantitykinds.ttl.gz` | `src/main/rdf/vocab/quantitykinds/VOCAB_QUDT-QUANTITY-KINDS-ALL.ttl` | `389d6ada4841f77403d00068637d978add83e3a64c389697293e1a71500bcf54` |
 | `qudt-schema.ttl.gz` | `src/main/rdf/schema/shacl/SCHEMA_QUDT_NoOWL.ttl` | `04f81cf7a1d78383e7be7656aba2a5c2b09c501edbd2da452bdb80592806a154` |
 
+## demo-air-system.ttl.gz
+
+The air system of the sample building of `plenum demo`, as an ASHRAE 223
+model. Written for Plenum, about a building that does not exist. Part of
+Plenum, Apache 2.0.
+
 ## brick-223.csv.gz
 
 Plenum's own table of which ASHRAE 223 class a Brick class is written as.

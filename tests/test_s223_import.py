@@ -6,7 +6,7 @@ import pytest
 from rdflib import BNode, Graph
 
 from plenum import cli, ops
-from plenum.ops.s223 import SAMPLE
+from plenum.ops.s223 import sample_model
 from tests.conftest import TEST_URL, signed_in
 
 B = "Demo Building"
@@ -129,7 +129,10 @@ def test_reading_it_in_holds_the_connections_and_fills_what_feeds_what(demo):
 def test_the_export_writes_back_every_statement_that_went_in(demo, tmp_path):
     out = tmp_path / "out.ttl"
     ops.export_223(demo, out, building=B, as_read=True)
-    source, back = Graph().parse(SAMPLE, format="turtle"), Graph().parse(out, format="turtle")
+    source, back = (
+        Graph().parse(data=sample_model(), format="turtle"),
+        Graph().parse(out, format="turtle"),
+    )
     named = [t for t in source if not any(isinstance(x, BNode) for x in t)]
     assert named and [t for t in named if t not in back] == []
     # and under Plenum's own names the same things carry both standards

@@ -56,13 +56,34 @@ The box names the 223 release in use. A copy ships with Plenum, so there is noth
 1. In the table, find the building and click **Check**. It takes a few seconds; a very large building takes longer.
 2. Read the three numbers:
    - **Against the standard**: what the model says that 223 does not accept. These are worth fixing, where the model was built. Where a finding is about more than one thing, X is the thing listed under it and Y and Z are the other things the rule names.
-   - **Not recorded yet**: what 223 asks for that is not in the model. 223 describes each equipment's inlets and outlets and the ducts and pipes between them. Plenum does not record those yet and does not make them up, so every air handler, box and chiller is listed here. This is expected and is not a fault of your model.
+   - **Not recorded yet**: what 223 asks for that is not in the model. 223 describes each equipment's inlets and outlets and the ducts and pipes between them. Plenum holds those where a 223 file read in gave them (below) and does not make them up, so in a building with no such file every air handler, box and chiller is listed here. This is expected and is not a fault of your model.
    - **No 223 class**: things whose Brick class has no 223 class.
 3. Click **Show** for each kind of finding, with a count and a few of the things it is about.
 
 The last check of each building is kept and shown until the next one. If the 223 release has changed since, the row says so.
 
 If the page says the check cannot run on this host, the validator is not installed. It is an optional part of Plenum: an admin installs the wheel with the `s223` extra (runbook, section 2). Everything else on this page works without it.
+
+### Reading a project's 223 file in
+
+When a project hands over its building as a 223 model, read it into the building under **223 files read in**.
+
+1. Choose the building next to **Into**.
+2. Click **Read a 223 file in** and pick the file (Turtle, `.ttl`). It is read and nothing is kept yet.
+3. Read what it would do:
+   - **New** and **Matched**: equipment and spaces are matched to what the building has by name, and points by their BACnet device and object. A point that matches keeps its binding and its history. The rest is made new.
+   - **Connection points, connections, junctions, domain spaces**: each equipment's inlets and outlets, the ducts, pipes and wires between them, where they branch, and the part of a room a system serves.
+   - **Feeds links that follow**: an outlet joined to an inlet is a feeds link, with what flows along it. **Ways back** are the return ducts and pipes: they are kept as connections and make no feeds link, because feeds runs one way, from the plant to the rooms.
+   - **Kept as said**: what the file says that Plenum has no place for. It is kept with the import and written back by the 223 export.
+   - Whether **the file itself** passes 223's rules.
+4. Click **Read it in**, or **Cancel**.
+5. Click **Check again** on the building's row above, and publish the building again on Publish.
+
+**Try the sample file** reads the 223 model that comes with Plenum: the air system of the sample building (`plenum demo`). Read it into that building to see what a handover looks like.
+
+Each file read in is listed with who read it in and when. **Take out** says what removing it would take away, then removes it: everything that import made. What it only matched stays as it was.
+
+What a file gave shows on Mechanical: select an equipment and see **Inlets and outlets**.
 
 ### Which 223 class each Brick class is written as
 
