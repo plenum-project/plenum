@@ -28,7 +28,7 @@ starts Plenum and its database and builds this building at the first start
 | Mechanical | AHU-1 in the Mechanical Room, four VAV boxes fed by it on one air loop, a zone of two rooms for each box |
 | Utilities | one electric meter on the building |
 | Data sources | a node, `demo-node`, and five BACnet devices |
-| Data integration | thirty points, learned and bound to the air handler and the boxes |
+| Data integration | thirty points, learned and bound to the air handler and the boxes, each said to be what it is (a supply air temperature sensor, a damper command) |
 | Wiki | a page for the building that says it is made up |
 | Home | the building's row, and honest gaps: rooms with no area, a building never published |
 | Activity | the whole build, under the login that ran the command |
@@ -38,15 +38,59 @@ brick-load` does (so it needs the `brick` extra).
 
 ## What it does not build
 
-**No values.** The node does not exist and nothing is polled. Trends, Data
-quality and the point data on Publish stay empty: they need a real node and
-an analytics store (runbook 8 and 9). The demo says so when it runs, and
-Home shows the node as silent, which is what a silent node looks like.
+**No values, until you ask for them.** The node does not exist and nothing
+is polled, so after `plenum demo` Trends, Data quality and the point data
+on Publish are empty, and Home shows the node as silent, which is what a
+silent node looks like. A first look at the model needs no more than that.
 
-Made-up samples were considered and left out. They would need the
-analytics store, which a five-minute look does not have, and data that
-looks real in a product about trustworthy data is the wrong first
-impression.
+## Values for it: `plenum demo values`
+
+Added in 0.40.0. Trends and Data quality are where Plenum shows what it
+does with point data, and an empty page shows nothing. This writes
+made-up values for the thirty points:
+
+```
+plenum demo values            # says how many it would write
+plenum demo values --commit   # writes them
+```
+
+- **A week back the first time, then up to now.** One value a minute for
+  each point. Run it again and it goes on from the last minute it wrote,
+  so it is safe to run every minute. `--days` changes how far back the
+  first run goes (1 to 30).
+- **From a small model, not from a device.** An air handler and its boxes
+  on a working-day schedule: the fan starts at 6:30 and stops at 18:00 on
+  weekdays, outside air warms through the day, zones drift when nobody is
+  in. The same minute always has the same values.
+- **With faults planted on purpose**, each of a size the checks find as
+  they come installed, so Data quality has something to list and you have
+  something to clean: a zone temperature that stops arriving for 3 hours,
+  a return air temperature stuck at one value for 26 hours, a supply air
+  temperature that jumps for 2 minutes, a box whose every point stops for
+  90 minutes, and an outside air temperature that reads -196.6 for half
+  an hour.
+- **Written where a node writes.** From there they are ordinary samples:
+  sent to the store by the same job, checked and cleaned the same way.
+  Nothing is special-cased for them further on.
+- **Said to be made up, everywhere.** The web app shows **Simulated
+  values** at the top of every page, the building's wiki page lists the
+  planted faults, `plenum status` and the `status` tool say so
+  (`simulated_values`), so an assistant reports them as simulated.
+- **Only for the sample building.** In a Plenum that does not hold it the
+  command refuses. There is no assistant tool and no button: like the
+  building itself it is done on the host, on a first look.
+
+To see them, the building has to be published and its point data started,
+and `plenum publish stream` has to run, as for any building (the next
+section, then runbook 9.1). With Docker,
+`docker compose --profile analytics up` does all of it
+([`docker.md`](docker.md)).
+
+Until 0.40.0 made-up samples were left out, for two reasons: they need the
+analytics store, and data that looks real in a product about trustworthy
+data is the wrong first impression. The first no longer holds where the
+store is one option away, and the second is answered by saying what they
+are on every page.
 
 ## Publishing the sample building
 

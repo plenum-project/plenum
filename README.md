@@ -135,6 +135,10 @@ cd plenum
 docker compose up
 ```
 
+Add `--profile analytics` (`docker compose --profile analytics up`) and
+the building also has a week of simulated values, so Trends and Data
+quality have something to show and to clean.
+
 It ends by printing an address, `http://localhost:8420`, and a sign-in:
 the username `admin` and a password made up on your computer and shown
 that once. No password ships with Plenum. This is a first look, on your
@@ -169,7 +173,8 @@ plenum web                                     # http://127.0.0.1:8420
 ```
 
 It has spaces, an air handler and its boxes, a meter, devices and bound
-points, and no values: nothing is polled.
+points, and no values: nothing is polled. `plenum demo values --commit`
+writes simulated ones, for an install that has an analytics store.
 
 Then connect an assistant, as above: Settings › Model connection for the
 agent in the web app, or your own assistant

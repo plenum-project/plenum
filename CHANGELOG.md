@@ -5,6 +5,39 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.40.0
+
+### The sample building has values: Trends and Data quality on a first look
+
+The sample building had thirty points and no values, so the two pages
+that show what Plenum does with point data were empty on a first look.
+
+- **`plenum demo values --commit`** writes made-up values for the sample
+  building's points: a week back the first time, one a minute, and up to
+  now each time it is run again. They come from a small model of an air
+  handler and its boxes on a working-day schedule. No device is read.
+- **Faults planted on purpose** for Data quality to find and for you to
+  clean: missing data, a stuck value, a spike, a reading out of range and
+  a device that stopped.
+- **Said to be simulated on every page.** The web app shows **Simulated
+  values** at the top, the building's wiki page lists the planted faults,
+  and `plenum status` and the `status` tool say so, so an assistant
+  reports them as simulated.
+- **With Docker it is one option.**
+  `docker compose --profile analytics up` now also writes the values,
+  publishes the sample building and keeps its samples going to the store.
+  `PLENUM_TRY_VALUES=no` leaves them out.
+- **The sample building's points say what they are.** `plenum demo` now
+  classes each point (a supply air temperature sensor, a damper command),
+  which is what lets Data quality check a temperature as a temperature.
+  A sample built before this gets the same the first time values are
+  written.
+
+Only the sample building can get made-up values: anywhere else the
+command refuses. No migration, and nothing changes for an install with
+real buildings. The node packages are unchanged but for the version
+number. The design is in `docs/demo.md`.
+
 ## 0.38.0
 
 ### The agent works with other AI providers

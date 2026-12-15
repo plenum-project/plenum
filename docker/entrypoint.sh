@@ -96,6 +96,10 @@ with connect(os.environ["PLENUM_DATABASE_URL"]) as conn:
             raise SystemExit("; ".join(s.problems))
         print("Analytics store set: the ClickHouse started beside Plenum.")
 PY
+  # and give the sample building values to show there, unless told not to
+  if [ "${PLENUM_TRY_VALUES:-yes}" != "no" ]; then
+    plenum-sample-values &
+  fi
 fi
 
 exec plenum web --host 0.0.0.0 --port 8420

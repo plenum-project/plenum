@@ -1023,6 +1023,30 @@ def receive_samples(
     return {"source": code, **out, "keep_from": _iso(keep_from)}
 
 
+def store_samples(cur: psycopg.Cursor, rows: dict[tuple[str, dt.datetime], str]) -> None:
+    """Write samples where a node's historian writes them: (topic, time, as
+    UTC with no zone) -> the value as JSON. A sample already there is
+    replaced. The caller commits."""
+    topics = sorted({t for t, _ in rows})
+    cur.execute(
+        "insert into volttron.topics (topic_name) select x from unnest(%s::text[]) as x "
+        "on conflict (topic_name) do nothing",
+        (topics,),
+    )
+    for day in sorted({ts.date() for _, ts in rows}):
+        cur.execute("select volttron_ensure_day(%s)", (day,))
+    cur.execute(
+        """
+        insert into volttron.data (ts, topic_id, value_string)
+        select v.ts, t.topic_id, v.value
+        from unnest(%s::text[], %s::timestamp[], %s::text[]) as v(topic, ts, value)
+        join volttron.topics t on t.topic_name = v.topic
+        on conflict (topic_id, ts) do update set value_string = excluded.value_string
+        """,
+        ([t for t, _ in rows], [ts for _, ts in rows], list(rows.values())),
+    )
+
+
 def take_samples(
     cur: psycopg.Cursor, nid: str, points: list[Any]
 ) -> tuple[dict[str, int], dt.datetime]:
@@ -1073,24 +1097,7 @@ def take_samples(
                     mark[1] += 1
                 rows[(topic, ts)] = value
     if rows:
-        topics = sorted({t for t, _ in rows})
-        cur.execute(
-            "insert into volttron.topics (topic_name) select x from unnest(%s::text[]) as x "
-            "on conflict (topic_name) do nothing",
-            (topics,),
-        )
-        for day in sorted({ts.date() for _, ts in rows}):
-            cur.execute("select volttron_ensure_day(%s)", (day,))
-        cur.execute(
-            """
-            insert into volttron.data (ts, topic_id, value_string)
-            select v.ts, t.topic_id, v.value
-            from unnest(%s::text[], %s::timestamp[], %s::text[]) as v(topic, ts, value)
-            join volttron.topics t on t.topic_name = v.topic
-            on conflict (topic_id, ts) do update set value_string = excluded.value_string
-            """,
-            ([t for t, _ in rows], [ts for _, ts in rows], list(rows.values())),
-        )
+        store_samples(cur, rows)
         out["accepted"] = len(rows)
         cur.execute(
             """

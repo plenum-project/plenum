@@ -80,7 +80,8 @@ format --check`, `pytest`, `npm audit` and `pip-audit` (known
 vulnerabilities in dependencies), and `detect-secrets` (nothing that looks
 like a credential is committed). It also builds the Docker image and
 starts it with `docker compose up`, on Intel and on ARM, and checks that
-the sign-in it prints works (`docker/smoke-test.sh`; run it yourself after
+the sign-in it prints works (`docker/smoke-test.sh`, and `docker/smoke-test-values.sh` for the
+analytics option; run it yourself after
 `docker compose up -d --build --wait` when you change `Dockerfile`,
 `compose.yaml` or `docker/`).
 

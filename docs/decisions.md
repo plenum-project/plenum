@@ -4580,3 +4580,32 @@ got there.
     the API's shape with no key, so it runs anywhere. It proves the
     translation and the rules, not how each provider's service behaves;
     the changelog says so.
+
+- **2026-12-15, 0.40.0: the sample building gets made-up values.** The
+  0.28.0 choice (no values: they need the store, and made-up data in a
+  product about trustworthy data is the wrong first impression) is
+  reversed. With the Docker first look the store is one option away, and
+  a tester never saw Trends or Data quality do anything.
+  - **Said on every page, not only in the docs.** `status` carries
+    `simulated_values`; the web app shows it in the header on every page,
+    the command line and the `status` tool report it, and the building's
+    wiki page lists what was planted. An assistant is told to say so.
+  - **Written where a node writes, and nothing after that knows.** The
+    values go into the historian's table by the same function a sync
+    source and an MQTT source use. Streaming, the checks and cleaning are
+    the ordinary ones, so what a tester sees is what a real building gets.
+  - **The same minute is always the same value.** No random numbers: a
+    run after a stop writes exactly what an unbroken run would have.
+  - **Faults are planted at the sizes the installed checks find,** on
+    working days, counted from the first day of the values. A fault the
+    defaults miss would teach nothing.
+  - **The sample's points are classed.** Data quality checks a
+    temperature sensor only once it is one. `plenum demo` now classes its
+    points, which is also what a finished binding looks like.
+  - **Only the sample building, only from the host.** It refuses anywhere
+    else, and there is no button and no assistant tool, as for
+    `plenum demo`. Made-up values can never be mixed into a real
+    building.
+  - **In Docker, a loop in the container and not a timer.** A real
+    install runs `plenum publish stream` from a timer; the first look has
+    none, so the script that writes the values runs it each minute.

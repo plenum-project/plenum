@@ -637,6 +637,7 @@ export type StatusResult = {
   roots: number;
   missing_from_source: number;
   migrations_pending: string[];
+  simulated_values?: boolean;
 };
 
 export type ProposalGroup = {

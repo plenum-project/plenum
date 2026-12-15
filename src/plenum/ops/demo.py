@@ -55,12 +55,70 @@ to look at on every page of the model.
 ## What is not
 
 No values. Nothing is polled, so Trends, Data quality and the point data
-on Publish stay empty until a real node and an analytics store are set up.
+on Publish stay empty. `plenum demo values` writes made-up ones.
 
 ## Naming
 
 Air handlers are AHU-n. Boxes are VAV-fnn: the level, then a number.
 """
+
+
+# What each point is, by the name its device gives it. A point that is bound
+# and not yet said to be anything is a plain Point: the pages work, but
+# Data quality checks a temperature sensor only once it knows it is one.
+POINT_CLASSES = {
+    "SA-T": "brick:Supply_Air_Temperature_Sensor",
+    "RA-T": "brick:Return_Air_Temperature_Sensor",
+    "MA-T": "brick:Mixed_Air_Temperature_Sensor",
+    "OA-T": "brick:Outside_Air_Temperature_Sensor",
+    "SA-T-SP": "brick:Supply_Air_Temperature_Setpoint",
+    "SA-P": "brick:Supply_Air_Static_Pressure_Sensor",
+    "SF-SPD": "brick:Fan_Speed_Command",
+    "SF-STS": "brick:Fan_Status",
+    "CHW-VLV": "brick:Valve_Position_Command",
+    "OA-DMPR": "brick:Damper_Position_Command",
+    "ZN-T": "brick:Zone_Air_Temperature_Sensor",
+    "ZN-T-SP": "brick:Target_Zone_Air_Temperature_Setpoint",
+    "SA-FLOW": "brick:Supply_Air_Flow_Sensor",
+    "DMPR-POS": "brick:Damper_Position_Command",
+    "OCC": "brick:Occupancy_Status",
+}
+
+
+def classify(conn: psycopg.Connection, by: str = BY) -> list[str]:
+    """Say what each of the sample building's points is, where it is still a
+    plain Point. -> what went wrong, in words; empty when nothing did."""
+    from plenum import ops
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select p.id::text, cp.name from point p
+            join connection_point cp on cp.id = p.connection_point_id
+            join connection c on c.id = cp.connection_id
+            join acquisition_node n on n.id = c.node_id
+            join entity e on e.id = p.id
+            join brick_class b on b.iri = e.brick_class
+            where n.code = %s and b.curie = 'brick:Point'
+            order by p.topic
+            """,
+            (NODE,),
+        )
+        plain = cur.fetchall()
+    conn.rollback()
+    problems = []
+    for pid, name in plain:
+        if name not in POINT_CLASSES:
+            continue
+        try:
+            r = ops.set_point(conn, pid, brick_class=POINT_CLASSES[name], by=by, commit=True)
+        except (ValueError, LookupError) as exc:
+            conn.rollback()
+            problems.append(f"{name}: {exc}")
+            continue
+        if r.problems:
+            problems.append(f"{name}: {r.problems[0]}")
+    return problems
 
 
 def _locations_csv() -> str:
@@ -157,7 +215,8 @@ def demo(conn: psycopg.Connection, commit: bool = False) -> Demo:
         "of two rooms",
         "an electric meter on the building",
         f"node {NODE} with {len(_BOXES) + 1} devices and "
-        f"{10 + 5 * len(_BOXES)} points, bound to the equipment",
+        f"{10 + 5 * len(_BOXES)} points, bound to the equipment and each said to be "
+        "what it is (a supply air temperature sensor, a damper command)",
         "a Wiki page for the building",
     ]
     if not classes:
@@ -285,10 +344,15 @@ def demo(conn: psycopg.Connection, commit: bool = False) -> Demo:
         except (ValueError, LookupError) as exc:
             result.problems.append(f"{what}: {exc}")
             return result
+    wrong = classify(conn)
+    if wrong:
+        result.problems.append(f"what the points are: {wrong[0]}")
+        return result
     result.committed, result.made = True, plan
     result.notes += [
         "Nothing is polled and no device is contacted: there are no values, so Trends, "
-        "Data quality and point data stay empty.",
+        "Data quality and point data stay empty. `plenum demo values --commit` writes "
+        "made-up ones (docs/demo.md).",
         "To start again without it, make a new empty database and run `plenum migrate` "
         "(docs/demo.md).",
     ]

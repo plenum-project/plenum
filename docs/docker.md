@@ -118,16 +118,34 @@ MCP**. Keep your assistant's own approval prompt on.
 ## Add the analytics store
 
 Publish, Trends and Data quality need an analytics store. The first look
-leaves it out to stay small. To see Publish work on the sample building:
+leaves it out to stay small. To see all three work on the sample building:
 
 ```bash
 docker compose --profile analytics up
 ```
 
 This starts a ClickHouse beside Plenum and, if no store is set yet, fills
-in Settings, **Analytics store** for you. Open **Publish**: Demo Building
-is listed as built and never published, and **Publish all** sends it.
-Trends and Data quality stay empty, since the sample has no values.
+in Settings, **Analytics store** for you. It then gives the sample
+building values, publishes it and keeps its samples going to the store.
+About a minute after the start the output says so:
+
+```
+Simulated values: the sample building has a week of made-up values and a new
+one every minute. Open Trends and Data quality. Nothing in them is measured.
+```
+
+- **Trends:** pick AHU-1's temperatures, or a box's airflow, over 7 days.
+- **Data quality:** choose Demo Building. Five kinds of fault are planted
+  in the values on purpose: missing data, a stuck value, a spike, a
+  reading out of range and a device that stopped. Open one, pick a way to
+  clean it, see the result drawn before anything is written, commit, and
+  undo it on the History tab.
+- **Publish:** every area is published and the point data is streaming.
+
+The values are simulated, and Plenum says so at the top of every page
+(**Simulated values**). No device is read. [`demo.md`](demo.md) says how
+they are made. To have the store without them:
+`PLENUM_TRY_VALUES=no docker compose --profile analytics up`.
 
 ## Stop, start again, start over
 
@@ -138,6 +156,7 @@ Trends and Data quality stay empty, since the sample has no values.
 | Run it in the background | `docker compose up -d`, then `docker compose logs plenum` to read the sign-in |
 | Take a newer release | `docker compose pull`, then `docker compose up` |
 | Throw it all away | `docker compose --profile analytics down -v` |
+| Have the analytics store and no made-up values | `PLENUM_TRY_VALUES=no docker compose --profile analytics up` |
 | Use another port | `PLENUM_TRY_PORT=8421 docker compose up` |
 | Use one release, not the newest | `PLENUM_VERSION=0.35.0 docker compose up` (0.35.0 is the first with an image) |
 | Run a Plenum command | `docker compose exec plenum plenum status` |

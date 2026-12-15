@@ -366,6 +366,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     lines.append(f"{r.missing_from_source:>8}  location(s) no longer listed by their source")
     if r.migrations_pending:
         lines.append(f"pending migrations: {', '.join(r.migrations_pending)}")
+    if r.simulated_values:
+        lines.append("the sample building's values are simulated (plenum demo values)")
     _emit(args, r, "\n".join(lines))
     return 0
 
@@ -3019,6 +3021,8 @@ def cmd_demo(args: argparse.Namespace) -> int:
     """A made-up building in an empty Plenum, to look around (docs/demo.md)."""
     from plenum.ops import demo as demo_ops
 
+    if args.what == "values":
+        return _demo_values(args)
     with connect(args.database_url) as conn:
         d = demo_ops.demo(conn, commit=args.commit)
     lines = ["built:" if d.committed else "would build:"]
@@ -3032,6 +3036,29 @@ def cmd_demo(args: argparse.Namespace) -> int:
         )
     _emit(args, d, "\n".join(lines), d.problems)
     return 0 if d.ok else 1
+
+
+def _demo_values(args: argparse.Namespace) -> int:
+    """Made-up values for the sample building's points (docs/demo.md)."""
+    from plenum.ops import demo_values
+
+    with connect(args.database_url) as conn:
+        v = demo_values.simulate(conn, commit=args.commit, days=args.days)
+    if v.first is None:
+        text = "\n".join(v.notes)
+    else:
+        text = (
+            f"{'wrote' if v.committed else 'would write'} {v.samples:,} made-up samples of "
+            f"{v.points} points, {v.first:%Y-%m-%d %H:%M} to {v.last:%Y-%m-%d %H:%M} UTC"
+        )
+        if v.started:
+            text += "\nplanted in them, for Data quality to find:"
+            text += "".join(f"\n  {f}" for f in v.faults)
+        text += "".join(f"\n{n}" for n in v.notes)
+        if not v.committed:
+            text += "\n(dry run; --commit to write them)"
+    _emit(args, v, text if v.ok else "", v.problems)
+    return 0 if v.ok else 1
 
 
 def cmd_backup(args: argparse.Namespace) -> int:
@@ -4403,9 +4430,21 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser(
         "demo",
-        help="build a made-up building in an empty Plenum, to look around (docs/demo.md)",
+        help="build a made-up building in an empty Plenum, to look around; "
+        "`demo values` writes made-up values for its points (docs/demo.md)",
+    )
+    s.add_argument(
+        "what",
+        nargs="?",
+        choices=["building", "values"],
+        default="building",
+        help="building (the default): the sample building. values: made-up values for "
+        "its points, a week back the first time and up to now each time after",
     )
     s.add_argument("--commit", action="store_true")
+    s.add_argument(
+        "--days", type=int, default=7, help="values: how far back the first run goes (1 to 30)"
+    )
     s.set_defaults(func=cmd_demo)
 
     s = sub.add_parser(

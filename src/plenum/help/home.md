@@ -17,6 +17,10 @@ Home is where every building stands, on one page. Plenum does two things: it bui
 
 With no buildings yet, Home shows the steps to start instead: name the owner in **Settings**, add a site and a building in **Spatial** (or drop a file of buildings, floors or rooms into the agent), add devices in **Data sources**, then build the equipment and bind points in **Mechanical**.
 
+## Simulated values
+
+**Simulated values** at the top of every page means this Plenum holds the sample building and its point values are made up: `plenum demo values` wrote them from a small model of an air handler, and no device was read. A few faults are planted in them on purpose (missing data, a stuck value, a spike, a reading out of range, a device that stopped) so that **Data quality** has something to find and you have something to clean. The building's page in **Wiki** lists them. A Plenum with real buildings never shows this.
+
 ## Where the numbers come from
 
 Nothing on Home is its own figure. The model counts and the published state are the ones on **Publish**. The device counts and failures are the ones on **Data sources**. The model lines under Needs attention are the completeness checks, each counted against the whole population: "28 of 40" means 28 of the 40 are missing it. The ontology check is not on Home because it is run on demand: it has its own page, **Ontology check**.
