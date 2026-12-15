@@ -197,8 +197,9 @@ Every rule above needs you to say what is wrong: a limit, a length of time, a fo
    - *Readings that are wrong for the time of the week.* An hour far from what the point reads at that time of the week, taken from the four weeks before. A fan that runs at night is inside every limit and is caught by this one.
    - *A point that moved to a new level and stayed.* Two days running that are both higher, or both lower, than the two weeks before. A sensor that drifted, or a setpoint somebody changed.
 3. Choose how easily it flags (only when it is far off, normally, or easily) and, for the first two, how many hours it must last. Two hours is the start.
-4. **Try it on the last 31 days** lists what it would have flagged on the building chosen at the top of the page, each with what it read and what was usual. Click one to see it on a graph. Nothing is saved. Try the three levels and keep the one that flags what you would want to look at.
-5. **Save rule** keeps it. It is listed with your other rules, with **Change** and **Remove**.
+4. If you know how big a difference matters to you, type it under "and only when it differs from usual by at least", in the point's own unit: 2 for two degrees. Left empty, Plenum decides. It already ignores very small moves: a room held within a fifth of a degree is not flagged for reading half a degree higher.
+5. **Try it on the last 31 days** lists what it would have flagged on the building chosen at the top of the page, each with what it read and what was usual. Click one to see it on a graph. Nothing is saved. Try the three levels and keep the one that flags what you would want to look at.
+6. **Save rule** keeps it. It is listed with your other rules, with **Change** and **Remove**.
 
 None of these is there until you add one. Things to know:
 

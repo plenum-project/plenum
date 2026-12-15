@@ -44,9 +44,30 @@ What to know before you rely on it:
   panel show what it said; please open an issue with that text.
 - The first two providers work exactly as before.
 
+### Rules that learn are quiet on steady points
+
+Tried on a real building, the new "Learn what is usual" rule flagged
+rooms that a controller holds within a fifth of a degree for reading half
+a degree higher: 185 times on 72 of 217 room sensors. Nobody wants to see
+that.
+
+- Plenum now ignores moves that small by itself. A room is flagged when
+  it is far from usual in a way a person would notice, not only far
+  counted in its own tiny spread.
+- The form has one more box: "and only when it differs from usual by at
+  least", in the point's own unit. Type 2 to hear only about two degrees
+  or more. Left empty, Plenum decides.
+- By asking or from the shell: `least` on `set_data_quality_check` and
+  `look_for_data_quality`, `--least` on `plenum quality custom` and
+  `look`.
+
+A rule saved in 0.37.0 keeps working and becomes quieter. Findings it
+already made stay listed.
+
 ### Upgrading
 
-No migration. Install the wheel and restart `plenum-web`. Nothing new is
+Install the wheel, run `plenum migrate` (migration 0082 adds one column
+to `quality_check`; nothing stored changes) and restart `plenum-web`. Nothing new is
 downloaded: the one library this uses was already part of Plenum. An
 existing model connection is not touched. The node packages are unchanged
 but for the version number. With Docker, `docker compose pull` and

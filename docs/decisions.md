@@ -4360,6 +4360,22 @@ got there.
   - **Counts say what happened before how many points it touched.** The
     automatic cleaning count names outages and events first.
 
+- **2026-12-14, 0.38.0: a learned check does not flag what nobody would
+  look at.** 0.37.0 on a real building, the same afternoon: 185
+  stretches on 72 of 217 room sensors, nearly all a few tenths of a
+  degree on rooms a controller holds very steady. Counting "far" in the
+  point's own spread is right for a point that moves and wrong for one
+  that hardly does.
+  - **Plenum's floor first, the owner's number second.** A spread is
+    never less than 15% of the swing of what is compared with, nor half a
+    percent of the usual value, so a rule is quiet without tuning. `least`
+    is for the owner who knows that under two degrees is nothing to them.
+    A fixed floor in degrees was not possible: Plenum does not know what
+    a unit is worth to a person.
+  - **The lesson for testing.** The test building's room swung six
+    degrees a day. A point held steady is now in the tests, and each new
+    statistical check gets one before it is released.
+
 - **2026-12-14, 0.37.0: checks that learn what is usual for a point.**
   The third part of the cleaning work planned with 0.35.0 (there called
   "the next release"; 0.36.0 went to another piece of work).

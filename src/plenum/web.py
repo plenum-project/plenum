@@ -826,6 +826,7 @@ class QualityCheckSetIn(BaseModel):
     time_zone: str | None = None  # where hour and weekday are read
     method: str | None = None  # 0.37.0: a check that learns, in place of a condition
     level: str | None = None
+    least: float | None = None  # 0.38.0: nearer to usual than this is nothing
     off: bool = False
     commit: bool = False
 
@@ -842,6 +843,7 @@ class QualityLookIn(BaseModel):
     time_zone: str | None = None
     method: str | None = None
     level: str | None = None
+    least: float | None = None
 
 
 class QualityCheckIn(BaseModel):
@@ -3158,6 +3160,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 time_zone=body.time_zone,
                 method=body.method,
                 level=body.level,
+                least=body.least,
             ).to_dict()
         )
 
@@ -3178,6 +3181,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 time_zone=body.time_zone,
                 method=body.method,
                 level=body.level,
+                least=body.least,
             ).to_dict()
         )
 

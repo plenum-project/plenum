@@ -26,8 +26,15 @@ compared with (its interquartile range), times a number the level picks.
 `pattern` compares with a dozen hours at most, so its spread is one that a
 bad afternoon among them cannot move: twice the middle distance from their
 middle.
+A spread has a floor (0.38.0): on a point held very steady the middle half
+is so narrow that a move nobody would look at is many spreads away. So a
+spread is never less than 15% of the whole swing of what is compared with,
+nor half a percent of the usual value. A check may also carry `least`, the
+smallest difference from what is usual its owner wants to hear about, in
+the point's own unit.
+
 A point is left alone while it has too little history to say what is
-usual, and when what is usual has no spread at all (a setpoint that has
+usual, and when what is usual has never moved at all (a setpoint that has
 never moved: the flatline and range checks are for that).
 
 An hour is looked at once it is over, and a day once it is over (days are
@@ -96,14 +103,24 @@ _SQL = (
     "ARRAY JOIN arrayFilter(j -> hs[j] >= <from>, arrayEnumerate(hs)) AS i) "
     "WHERE ok ORDER BY point_id, h"
 )
-_Q1, _Q2, _Q3 = (f"arrayReduce('quantileExact({q})', %s)" for q in ("0.25", "0.5", "0.75"))
+_Q1, _Q2, _Q3, _P01, _P99 = (
+    f"arrayReduce('quantileExact({q})', %s)" for q in ("0.25", "0.5", "0.75", "0.01", "0.99")
+)
+# A spread is never taken for less than these (0.38.0). A room held within a fifth of
+# a degree has a middle half so narrow that half a degree is "far" from it, and nobody
+# wants to hear of half a degree: this much of the whole swing of what is compared
+# with, and this much of the usual value itself (a third of a degree at 66).
+_OF_SWING, _OF_VALUE = 0.15, 0.005
 _STATS = {
     # outside the middle half of the two weeks before, by k of its width
     "unusual": (
         f"arrayFilter((x, t) -> t < hs[i] AND t >= hs[i] - {14 * _DAY}, ms, hs) AS base, "
-        f"{_Q1 % 'base'} AS q1, {_Q3 % 'base'} AS q3, "
-        "q1 - <k> * (q3 - q1) AS lo, q3 + <k> * (q3 - q1) AS hi, "
-        f"(length(base) >= {_ENOUGH['unusual']} AND q3 > q1 AND (m < lo OR m > hi)) AS ok"
+        f"{_Q1 % 'base'} AS q1, {_Q2 % 'base'} AS mid, {_Q3 % 'base'} AS q3, "
+        f"{_P99 % 'base'} - {_P01 % 'base'} AS swing, "
+        f"greatest(q3 - q1, {_OF_SWING} * swing, {_OF_VALUE} * abs(mid)) AS spread, "
+        "q1 - <k> * spread AS lo, q3 + <k> * spread AS hi, "
+        f"(length(base) >= {_ENOUGH['unusual']} AND swing > 0 AND (m < lo OR m > hi) "
+        "AND abs(m - mid) >= <least>) AS ok"
     ),
     # away from the same hour of the week, give or take one, of the four weeks before
     "pattern": (
@@ -114,29 +131,34 @@ _STATS = {
         # so few hours are compared that one bad afternoon among them would hide the next:
         # their spread is twice the middle distance from their middle, which it cannot move
         f"greatest(2 * {_Q2 % 'arrayMap(x -> abs(x - mid), base)'}, "
-        f"{_LEAST} * ({_Q3 % 'every'} - {_Q1 % 'every'})) AS spread, "
+        f"{_LEAST} * ({_Q3 % 'every'} - {_Q1 % 'every'}), {_OF_VALUE} * abs(mid)) AS spread, "
         "mid - <k> * spread AS lo, mid + <k> * spread AS hi, "
-        f"(length(base) >= {_ENOUGH['pattern']} AND spread > 0 AND (m < lo OR m > hi)) AS ok"
+        f"(length(base) >= {_ENOUGH['pattern']} AND spread > 0 AND (m < lo OR m > hi) "
+        "AND abs(m - mid) >= <least>) AS ok"
     ),
     # this day and the one before both moved the same way from the two weeks before them
     "shift": (
         f"arrayFilter((x, t) -> t < hs[i] - {_DAY} AND t >= hs[i] - {15 * _DAY}, ms, hs) AS base, "
-        f"{_Q2 % 'base'} AS mid, {_Q3 % 'base'} - {_Q1 % 'base'} AS spread, "
+        f"{_Q2 % 'base'} AS mid, arrayMax(base) - arrayMin(base) AS swing, "
+        f"greatest({_Q3 % 'base'} - {_Q1 % 'base'}, {_OF_SWING} * swing, "
+        f"{_OF_VALUE} * abs(mid)) AS spread, "
         f"indexOf(hs, hs[i] - {_DAY}) AS y, "
         "mid - <k> * spread AS lo, mid + <k> * spread AS hi, "
-        f"(length(base) >= {_ENOUGH['shift']} AND spread > 0 AND y > 0 "
-        "AND ((m > hi AND ms[y] > hi) OR (m < lo AND ms[y] < lo))) AS ok"
+        f"(length(base) >= {_ENOUGH['shift']} AND swing > 0 AND y > 0 "
+        "AND ((m > hi AND ms[y] > hi) OR (m < lo AND ms[y] < lo)) "
+        "AND abs(m - mid) >= <least> AND abs(ms[y] - mid) >= <least>) AS ok"
     ),
 }
 
 
-def words(method: str, level: str, minutes: float = 0) -> str:
+def words(method: str, level: str, minutes: float = 0, least: float | None = None) -> str:
     """A learned check as a sentence."""
     from plenum.ops.quality_checks import _span
 
     return (
         f"{METHOD_WORDS[method]}: {LOOKS_FOR[method]}"
         + (f", for {_span(minutes)} or more" if minutes and method != "shift" else "")
+        + (f", and at least {least:g} from what is usual" if least else "")
         + f" ({level} sensitivity)"
     )
 
@@ -184,11 +206,13 @@ def found(
     since: dt.datetime,
     to: dt.datetime,
     for_s: int = 0,
+    least: float | None = None,
 ) -> list[Run]:
     """What a learned check finds in the whole hours (days) that lie in
     [since, to]: one `Run` for each unbroken stretch of flagged hours that
     lasted `for_s`, a point's runs in order. Reads further back than
-    `since`, for what is usual."""
+    `since`, for what is usual. `least`: an hour must also be this far from
+    the middle of what is usual, in the point's own unit."""
     step = _STEP[method]
     first = -(-_seconds(since) // step) * step  # the first whole hour in the range
     last = _seconds(to) // step * step  # where the last whole hour ends
@@ -197,6 +221,7 @@ def found(
     sql = (
         _SQL.replace("<stats>", _STATS[method])
         .replace("<k>", repr(_FAR[method][level]))
+        .replace("<least>", repr(max(float(least or 0), 0.0)))
         .replace("<step>", str(step))
         .replace("<from>", str(first))
     )

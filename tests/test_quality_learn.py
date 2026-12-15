@@ -41,13 +41,14 @@ def _setpoint(t):
     return 72.0 + (t.toordinal() % 5) * 0.1 + (3.0 if t >= MOVED else 0.0)
 
 
-def _history(w):
+def _history(w, room=None, setpoint=None):
     """Five weeks before START, written to the store as sent samples are."""
+    room, setpoint = room or _room, setpoint or _setpoint
     cols, rows = quality_fix._COLS, []
     t = START - dt.timedelta(days=DAYS)
     while t < START:
         at = t.replace(tzinfo=dt.UTC)
-        for point, value in ((w["zat"], _room(t)), (w["zsp"], _setpoint(t))):
+        for point, value in ((w["zat"], room(t)), (w["zsp"], setpoint(t))):
             row = {"point_id": point, "ts": at, "val_num": value, "source": "polled", "sent_at": at}
             rows.append(tuple(row.get(c) for c in cols))
         t += dt.timedelta(minutes=1)
@@ -120,6 +121,45 @@ def test_the_three_find_what_no_limit_would(real):  # noqa: F811
     assert "a Brick point class or one point" in r.problems[0]
     r = quality_checks.look(db, b, ZAT, "value > 1", since, START, method="unusual", store=store)
     assert "takes no condition" in r.problems[0]
+
+
+def _held(t):
+    """A room held within a fifth of a degree, as a good controller holds one."""
+    steady = 66.0 + (t.minute % 3) * 0.05 + (t.toordinal() % 3) * 0.05
+    if HOT <= t < HOT + dt.timedelta(hours=3):
+        return steady + 0.5  # half a degree up: far, counted in its own spread
+    if NIGHT <= t < NIGHT + dt.timedelta(hours=3):
+        return steady + 3.0
+    return steady
+
+
+@needs_store
+def test_a_steady_point_is_not_flagged_for_a_move_nobody_would_look_at(real):  # noqa: F811
+    db, store, b = real["db"], real["store"], real["building"]
+    _series(db, real["zat"], [_held(_at(i)) for i in range(1800)])
+    _series(db, real["zsp"], [_setpoint(_at(i)) for i in range(1800)])
+    _go(real)
+    _history(real, room=_held)
+    since = START - dt.timedelta(days=21)
+
+    def look(method, **kw):
+        r = quality_checks.look(db, b, ZAT, "", since, START, method=method, store=store, **kw)
+        assert r.ok, r.problems
+        return [(x.started_at, x.ended_at) for x in r.found]
+
+    three = dt.timedelta(hours=3)
+    # half a degree is many of this room's spreads away, and is not flagged; three degrees is
+    for method in ("unusual", "pattern"):
+        assert look(method) == [(NIGHT, NIGHT + three)], method
+        assert look(method, level="high") == [(NIGHT, NIGHT + three)], method
+        # its owner may say the least that matters, in the point's own unit
+        assert look(method, least=2) == [(NIGHT, NIGHT + three)], method
+        assert look(method, least=4) == [], method
+    said = quality_checks.set_quality_check(db, "Odd", ZAT, "", method="unusual", least=2)
+    assert said.ok and said.check.least == 2
+    assert ", and at least 2 from what is usual (normal sensitivity)" in said.check.words
+    bad = quality_checks.set_quality_check(db, "Odd", ZAT, "value > 1", least=2)
+    assert "least is for a check that learns" in bad.problems[0]
 
 
 @needs_store
