@@ -188,7 +188,14 @@ def test_the_export_says_the_model_in_223_on_the_same_things(demo, tmp_path):
     # a number point is a quantifiable property of its equipment, with its unit and where it is read
     points = list(g.objects(a, s223.hasProperty))
     assert points
-    assert any((p, RDF.type, s223.QuantifiableProperty) in g for p in points)
+    # (the sample's points carry Brick classes, so each is the observable or actuatable kind)
+    kinds = (
+        s223.QuantifiableProperty,
+        s223.QuantifiableObservableProperty,
+        s223.QuantifiableActuatableProperty,
+    )
+    assert any((p, RDF.type, k) in g for p in points for k in kinds)
+    assert any((p, RDF.type, s223.QuantifiableObservableProperty) in g for p in points)
     qudt = Namespace("http://qudt.org/schema/qudt/")
     assert any(
         str(g.value(p, qudt.hasUnit) or "").startswith("http://qudt.org/vocab/unit/")
