@@ -30,6 +30,10 @@ unoccupied.
   device again, then publish the building's point data. Nothing else about
   the points changes, and no sample is rewritten.
 
+- **The UI's build tool is updated** past an advisory on its development
+  server (GHSA-p4f5-76q4-ffq7). The development server is not part of an
+  installed Plenum; the built pages are unchanged in what they do.
+
 No migration. The node packages carry the same version; the controller
 package changed (it holds the code Learn uses), the credentials package did
 not.
