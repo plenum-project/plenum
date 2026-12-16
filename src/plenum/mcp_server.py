@@ -383,6 +383,9 @@ ADMIN_TOOLS = frozenset(
         "diagnostics",
         "add_sync_source",
         "renew_sync_token",
+        "bring_in_past_data",
+        "cancel_past_data",
+        "retry_past_data",
         "add_mqtt_source",
         "set_mqtt_broker",
         "add_broker_login",
@@ -3212,7 +3215,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "historian. For each point the copy stops at its first sample of its own, a "
             "number in another unit is converted or the point is left out (left_out says "
             "why), and only what a point does not already have is added, so a repeat is "
-            "safe. `again=true` takes every month that has rows, copied before or not: use "
+            "safe. A dry run counts what the copy would add (`would_add`, also per month): "
+            "less than the landing rows when the points already have some of them. "
+            "`again=true` takes every month that has rows, copied before or not: use "
             "it after a historian id was put right and the points published. A person "
             "decides this: show the dry run's months and counts first, and a wrong "
             "historian id puts one point's history under another, so check unclaimed and "
@@ -3758,6 +3763,95 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
 
         with db() as conn:
             return sync.ask_points(conn, source, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Where bringing in past data stands for a sync source (`source`: its code; none: "
+            "the requests of every source). `sites`: each site of the source with `ready`, "
+            "the points that take past data from it (published points whose historian id is "
+            "one of the source's ids: binding a source's point fills that in), and "
+            "`sent_from`, how far back they have all been sent. `requests`, newest first: "
+            "each with its state (waiting: the source's sender has not picked it up yet; "
+            "sending; done; stopped: an error, see `error`, retry_past_data takes it up; "
+            "cancelled), its months newest first (waiting, sending, sent: in the landing "
+            "table and waiting for the copy, copied, skipped, failed), the rows the sender "
+            "wrote and the samples added to point data. Read this before bring_in_past_data."
+        ),
+    )
+    @guard
+    def past_data(source: str | None = None) -> dict[str, Any]:
+        from plenum.ops import past
+
+        with db() as conn:
+            return past.past_data(conn, source).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Bring in past data: ask a sync source for the history it holds from before "
+            "Plenum had it. `site`: one site (its name or id in past_data), or none for every "
+            "site with points ready. `since`: the first month wanted ('2024-01'; two years "
+            "back when not given). Plenum holds the request; the source's sender picks it up "
+            "at its next call, sends a month at a time, newest first, to the landing table in "
+            "the store, and Plenum copies each month to the points as it arrives (as "
+            "copy_history does), so nobody runs anything at the source. Only points that know "
+            "where their past data comes from are asked for: published, with a historian id "
+            "that is one of the source's ids. A point sent before is sent only for months "
+            "further back, unless `again=true` (after a historian id was put right). It sets "
+            "the source system reading for a long time (hours for years of a large site), so "
+            "a person decides: show the dry run's sites, points and months first. Progress: "
+            "past_data. Needs a sender that takes these requests and has its store settings. "
+            "An admin's. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def bring_in_past_data(
+        source: str,
+        site: str | None = None,
+        since: str | None = None,
+        again: bool = False,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        from plenum.ops import past
+
+        with db() as conn:
+            return past.ask_past(
+                conn, source, site, since, again, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Stop a request for past data (`request`: its id in past_data). Months not yet "
+            "sent are not sent; what was copied into point data stays, and a month the "
+            "sender is in the middle of is still copied when it ends. An admin's. Dry run "
+            "unless commit=true."
+        ),
+    )
+    @guard
+    def cancel_past_data(request: str, commit: bool = False) -> dict[str, Any]:
+        from plenum.ops import past
+
+        with db() as conn:
+            return past.cancel_past(conn, request, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take up a request for past data that stopped on an error (`request`: its id in "
+            "past_data, state stopped): the month that failed is sent, or copied, again and "
+            "the rest follows. Read the request's `error` first and put its cause right (the "
+            "sender's store settings, the store itself). An admin's. Dry run unless "
+            "commit=true."
+        ),
+    )
+    @guard
+    def retry_past_data(request: str, commit: bool = False) -> dict[str, Any]:
+        from plenum.ops import past
+
+        with db() as conn:
+            return past.retry_past(conn, request, by="agent", commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,

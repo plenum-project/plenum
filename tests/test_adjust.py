@@ -276,6 +276,7 @@ def test_the_help_names_only_controls_the_page_has():
                 "pages/ConnectionsPane.tsx",
                 "pages/DataSources.tsx",  # Sync sources (0.30.0)
                 "SyncSources.tsx",
+                "PastData.tsx",  # Bring in past data (0.41.0)
                 "MqttSources.tsx",  # MQTT sources (0.31.0)
                 "MqttBroker.tsx",  # Plenum's broker (0.32.0)
                 "HaystackSources.tsx",  # Haystack sources (0.34.0)

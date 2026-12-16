@@ -132,16 +132,25 @@ def test_copying_again_adds_only_what_is_missing(hist):
     rows = [(ZAT, "2025-03-01T00:00:00Z", 70, ""), (ZAT, "2025-03-01T00:15:00Z", 71, "")]
     _load(hist, rows)
     _load(hist, rows)  # the same file twice: the store keeps one of each
+    # a dry run counts what the copy would add, not only the rows that wait (0.41.0)
+    dry = history.copy_history(hist["db"], hist["building"], store=hist["store"])
+    assert dry.ok and not dry.committed and dry.would_add == 2
+    assert dry.months[0].would_add == 2 and "would add 2 samples" in dry.note
     assert _copy(hist).samples == 2
     # nothing waits, so a plain copy has nothing to do; `again` adds nothing
     r = _copy(hist)
     assert not r.ok and "has been copied" in r.problems[0]
+    dry = history.copy_history(hist["db"], hist["building"], again=True, store=hist["store"])
+    assert dry.ok and dry.would_add == 0 and "there already" in dry.note
     r = _copy(hist, again=True)
     assert r.ok and r.samples == 0
     assert len(_data(hist, hist["zat"])) == 2
     # more of the month arrives: it waits again, and only the new row is added
     _load(hist, [(ZAT, "2025-03-01T00:30:00Z", 72, "")], name="more.csv")
     assert [m.state for m in _status(hist).months] == ["waiting"]
+    # ... and a dry run with `again` says so too: it used to say nothing would be added
+    dry = history.copy_history(hist["db"], hist["building"], again=True, store=hist["store"])
+    assert dry.would_add == 1 and dry.months[0].would_add == 1
     r = _copy(hist)
     assert r.ok and r.samples == 1
     assert [v for _, v, _, _ in _data(hist, hist["zat"])] == [70.0, 71.0, 72.0]

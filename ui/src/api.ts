@@ -2378,6 +2378,7 @@ export type HistoryMonth = {
   landed: number;
   state: "waiting" | "copied" | "failed" | "copying";
   copied: number | null;
+  would_add?: number | null; // a dry run of a copy: samples it would add now
   copied_at: string | null;
   copied_by: string | null;
   cleared_at: string | null;
@@ -2592,7 +2593,77 @@ export type SyncBoundPoint = {
   samples: number;
   missing: boolean;
 };
+// Bring in past data (0.41.0; docs/data-integration.md): a person asks a
+// sync source for the history it holds from before Plenum. Its sender picks
+// the request up and sends a month at a time; Plenum copies each month.
+export type PastSite = {
+  id: string;
+  name: string;
+  points: number;
+  bound: number;
+  ready: number; // points that take past data from it
+  sent_from: string | null; // 2024-01: how far back they have all been sent
+  asked: boolean;
+};
+export type PastMonth = {
+  month: string;
+  state: "waiting" | "sending" | "sent" | "copied" | "skipped" | "failed";
+  points: number | null;
+  sent_rows: number | null;
+  samples: number | null;
+  note: string | null;
+  error: string | null;
+  sent_at: string | null;
+  copied_at: string | null;
+};
+export type PastRequest = {
+  id: string;
+  source: string;
+  site: string;
+  site_id: string;
+  since: string;
+  until: string;
+  again: boolean;
+  state: "waiting" | "sending" | "done" | "stopped" | "cancelled";
+  error: string | null;
+  asked_by: string | null;
+  asked_at: string;
+  ended_at: string | null;
+  months_all: number;
+  months_done: number;
+  sent_rows: number;
+  samples: number;
+  months: PastMonth[];
+};
+export type PastStatus = {
+  source: string | null;
+  label: string | null;
+  sender: string | null;
+  seen_at: string | null;
+  sites: PastSite[];
+  requests: PastRequest[];
+  problems: string[];
+};
+export type PastAsk = {
+  source: string;
+  since: string;
+  until: string;
+  sites: { site: string; site_id: string; points: number; months: number; request?: string }[];
+  points: number;
+  note: string;
+  committed: boolean;
+  problems: string[];
+};
+export type PastChange = { request: string; site: string; state: string; note: string; committed: boolean; problems: string[] };
+
 export const syncApi = {
+  past: (code: string) => call<PastStatus>(`/api/sync-sources/${encodeURIComponent(code)}/past`),
+  askPast: (code: string, body: { site: string | null; since: string | null; again: boolean; commit: boolean }) =>
+    call<PastAsk>(`/api/sync-sources/${encodeURIComponent(code)}/past`, { method: "POST", body: JSON.stringify(body) }),
+  cancelPast: (code: string, id: string, commit: boolean) =>
+    call<PastChange>(`/api/sync-sources/${encodeURIComponent(code)}/past/${encodeURIComponent(id)}/cancel`, { method: "POST", body: JSON.stringify({ commit }) }),
+  retryPast: (code: string, id: string, commit: boolean) =>
+    call<PastChange>(`/api/sync-sources/${encodeURIComponent(code)}/past/${encodeURIComponent(id)}/retry`, { method: "POST", body: JSON.stringify({ commit }) }),
   tree: (code: string, p: { site?: string; equip?: string; place?: string[]; find?: string; unbound?: boolean } = {}) => {
     const qs = new URLSearchParams();
     if (p.site) qs.set("site", p.site);

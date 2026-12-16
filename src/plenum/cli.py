@@ -1605,6 +1605,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
                     lines.append("... more: narrow with --find")
             _emit(args, r, "\n".join(lines) or "nothing")
             return 0
+        if args.action == "past":
+            return _sync_past(conn, args)
         if args.action in ("set", "learn"):
             if args.action == "set":
                 r = sync.set_sync_source(
@@ -1649,6 +1651,78 @@ def cmd_sync(args: argparse.Namespace) -> int:
         for p in r.problems:
             print(f"  {p}", file=sys.stderr)
         return 0 if r.ok else 1
+
+
+def _sync_past(conn, args: argparse.Namespace) -> int:
+    """`plenum sync past`: a source's past data (ops/past.py)."""
+    from plenum.ops import past
+
+    dry = "" if args.commit else " [dry run (add --commit)]"
+    if args.work:
+        n = past.work(conn)
+        print(f"{n} {'month' if n == 1 else 'months'} copied to the points")
+        return 0
+    if args.cancel or args.retry:
+        r = (
+            past.cancel_past(conn, args.cancel, by=_cli_actor(), commit=args.commit)
+            if args.cancel
+            else past.retry_past(conn, args.retry, by=_cli_actor(), commit=args.commit)
+        )
+        what = "cancelled" if args.cancel else "taken up again"
+        text = f"past data for {r.site}: {what}{dry}" + (f". {r.note}" if r.note else "")
+        _emit(args, r, text if r.ok else "", r.problems)
+        for p in r.problems:
+            print(f"  {p}", file=sys.stderr)
+        return 0 if r.ok else 1
+    if args.ask:
+        r = past.ask_past(
+            conn, args.code, args.site, args.since, args.again, by=_cli_actor(), commit=args.commit
+        )
+        lines = []
+        if r.ok:
+            lines.append(
+                f"{r.source}: past data from {r.since} to {r.until} for {r.points:,} points "
+                f"at {len(r.sites)} {'site' if len(r.sites) == 1 else 'sites'}{dry}"
+            )
+            lines += [
+                f"  {x['site']}: {x['points']:,} points, {x['months']} months" for x in r.sites
+            ]
+            if r.note:
+                lines.append("  " + r.note)
+        _emit(args, r, "\n".join(lines), r.problems)
+        for p in r.problems:
+            print(f"  {p}", file=sys.stderr)
+        return 0 if r.ok else 1
+    r = past.past_data(conn, args.code)
+    lines = []
+    for x in r.sites:
+        if x.ready or args.all:
+            lines.append(
+                f"{x.name}: {x.ready:,} points take past data ({x.bound:,} bound of "
+                f"{x.points:,} listed)"
+                + (f", sent back to {x.sent_from}" if x.sent_from else "")
+                + (", being brought in" if x.asked else "")
+            )
+    if r.ok and not lines:
+        lines.append("no point takes past data from this source yet")
+    for q in r.requests:
+        lines.append(
+            f"{q.site}  {q.since} to {q.until}: {q.state}, {q.months_done} of {q.months_all} "
+            f"months in, {q.sent_rows:,} rows sent, {q.samples:,} samples added  [{q.id}]"
+            + (f"\n  {q.error}" if q.error else "")
+        )
+        if args.months:
+            lines += [
+                f"  {m.month}  {m.state:<8}"
+                + (f" {m.sent_rows:>12,} rows" if m.sent_rows is not None else "")
+                + (f" {m.samples:>12,} added" if m.samples is not None else "")
+                + (f"  ({m.error or m.note})" if m.error or m.note else "")
+                for m in q.months
+            ]
+    _emit(args, r, "\n".join(lines), r.problems)
+    for p in r.problems:
+        print(f"  {p}", file=sys.stderr)
+    return 0 if r.ok else 1
 
 
 def cmd_history(args: argparse.Namespace) -> int:
@@ -1740,6 +1814,7 @@ def cmd_history(args: argparse.Namespace) -> int:
                 )
                 lines += [
                     f"  {m.month}  {m.state:<8} {m.landed:>12,} rows"
+                    + (f"  would add {m.would_add:,}" if m.would_add is not None else "")
                     + (f"  ({m.error})" if m.state == "failed" and m.error else "")
                     for m in r.months
                 ]
@@ -3610,6 +3685,29 @@ def main(argv: list[str] | None = None) -> int:
     )
     x.add_argument("code", help="the sync source")
     x.add_argument("--commit", action="store_true", help="ask; the default is a dry run")
+    x = ys.add_parser(
+        "past",
+        help="a source's past data: where it stands; with --ask, ask the source for it (its "
+        "sender picks the request up, sends a month at a time, and Plenum copies each month "
+        "to the points)",
+    )
+    x.add_argument("code", help="the sync source")
+    x.add_argument("--ask", action="store_true", help="ask for past data")
+    x.add_argument("--site", help="only this site, by its name (default: every site with points)")
+    x.add_argument("--since", help="the first month wanted, as 2024-01 (default: two years back)")
+    x.add_argument(
+        "--again", action="store_true", help="send again what was sent for a point before"
+    )
+    x.add_argument("--cancel", metavar="ID", help="stop a request, by its id")
+    x.add_argument("--retry", metavar="ID", help="take up a request that stopped on an error")
+    x.add_argument("--months", action="store_true", help="list each request's months")
+    x.add_argument("--all", action="store_true", help="list sites with no points ready too")
+    x.add_argument(
+        "--work",
+        action="store_true",
+        help="copy the months that have been sent, now (the web app does this by itself)",
+    )
+    x.add_argument("--commit", action="store_true", help="do it; the default is a dry run")
     x = ys.add_parser("token", help="a new token for a sync source; the earlier one stops working")
     x.add_argument("code", help="the sync source")
     x.add_argument("--commit", action="store_true", help="renew; the default is a dry run")

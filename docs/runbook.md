@@ -1079,8 +1079,23 @@ HTTPS from the sending system to Plenum.
 Things to know:
 
 - **Only bound points take samples**, and none older than Postgres keeps
-  (Settings, analytics store, "Keep samples in Plenum"). Older data goes by
-  History import (9.2).
+  (Settings, analytics store, "Keep samples in Plenum"). Older data is past
+  data.
+- **Past data (0.41.0)** is asked for in Plenum: **Past data** on the
+  source's row, or
+
+  ```bash
+  /opt/plenum/venv/bin/plenum sync past historian                                   # sites, points ready, requests
+  /opt/plenum/venv/bin/plenum sync past historian --ask --site "North Site" --since 2024-01            # dry run
+  /opt/plenum/venv/bin/plenum sync past historian --ask --site "North Site" --since 2024-01 --commit
+  /opt/plenum/venv/bin/plenum sync past historian --months                          # each request's months
+  ```
+
+  The sender picks the request up at its next call, sends a month at a
+  time to the landing table (so it needs its own settings for the store),
+  and Plenum copies each month to the points (`data-integration.md`, Bring
+  in past data). A file, or a sender that does not take requests, still
+  goes by History import (9.2).
 - **The sender keeps no state.** It asks Plenum what each point has and
   sends what is newer, so it can be restarted or reinstalled freely.
 - **How often** it is asked to send is the tuning of its sites: 15
@@ -1657,7 +1672,9 @@ says so.
 A building that streams has its samples from the day it was started. What
 another system held before that is brought in once, through a landing
 table in the store (`publish.md`, History import). On the *Publish* page it
-is **Import history…** in the Point data column. From the shell, after
+is **Import history…** in the Point data column. (A sync source's past
+data is asked for on the source instead, and copied by itself: 8.10.) From
+the shell, after
 `set -a; . /opt/plenum/plenum.env; set +a`:
 
 ```bash
@@ -2043,6 +2060,7 @@ A fresh install needs none of this table.
 | 0.40.1 | none | **A sync source keeps its own arrangement inside a site.** A listed point may say where its equipment is inside its group (`equip_path`); the site then opens to floors, rooms and equipment as the source arranges them. Groups are not renamed, so nothing bound moves. The side menu's group titles read as headings. No migration. Install, restart `plenum-web`. To see the arrangement from a source that uses the pod in `contrib/skyspark-pod`, install the 0.40.1 pod there and send the point list again. The node packages are unchanged but for the version number. |
 | 0.40.2 | 0084 | **History in a unit spelled another way is copied.** "ACH" and its longer spellings mean `/h` (air changes per hour), and percent and percent relative humidity count as one measure, so a copy of history no longer leaves such points out. Install, `plenum migrate`, restart `plenum-web`. Migration 0084 adds unit spellings; a spelling you mapped yourself is kept. Copy the months again for points that were left out. The node packages are unchanged but for the version number. |
 | 0.40.3 | none | **Correcting stored samples and working out virtual points open the store.** Both stopped with `module 'plenum.ops.core' has no attribute 'open_store'`: correcting a point's earlier samples after its adjustment changed (the page, `plenum points correct`, `plenum points undo-correction`, the assistant's tools), and the run that works virtual points out after each stream. No migration. Install, restart `plenum-web`. A correction that failed changed nothing and can be run again; virtual points are worked out from where they stopped on the next run. The node packages are unchanged but for the version number. |
+| 0.41.0 | 0085 | **Bring in past data: ask a sync source for its history, in Plenum.** On Data sources, Sync sources, **Past data** on a source: pick a site and how far back. Plenum holds the request, the source's sender picks it up at its next call and sends a month at a time, newest first, to the landing table, and Plenum copies each month to the points as it comes in (`plenum sync past CODE`, tools `past_data`, `bring_in_past_data`, `cancel_past_data`, `retry_past_data`). Only points that claim one of the source's ids by their historian id are asked for; a later ask sends only what is new. **Fixed:** a dry run of `plenum history copy` counts what the copy would add, also with `--again`. Install, `plenum migrate`, restart `plenum-web`. **The sender has to be updated too**: a sender from before 0.41.0 keeps sending new data and never picks a request up. The one in `contrib/skyspark-pod` is rebuilt: copy the new pod to the source's server and restart it there. The sender needs its settings for the store (it writes past data there itself). `PLENUM_PAST_DATA=off` keeps the web app from copying (`plenum sync past CODE --work` then does). The node packages are unchanged but for the version number. See `data-integration.md`, Bring in past data. |
 
 **Swapping the node packages at 0.16.0.** The old and the new Distech
 package hold the same files, so take the old one out first. On the Plenum

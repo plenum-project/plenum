@@ -654,6 +654,8 @@ gives it a pace and a switch. Only what is shown did.
 
 ### The three calls
 
+(Two more, for past data a person asks for, are under Bring in past data.)
+
 All three carry `Authorization: Bearer <token>`: no session, no user. A
 sender that runs inside one of several projects (databases, tenants) of
 its system also sends `X-Plenum-Sync-Scope: <that project's name>`. A sync
@@ -682,7 +684,8 @@ of its groups (How often: 15 minutes unless changed), given to the sender as
 - **Nothing older than Postgres keeps** (Settings, "Keep samples in Plenum").
   Years of history do not go through the web service: they go to the
   landing table in the analytics store (`publish.md`, History import). The
-  sender is told `keep_from` and sends the rest there.
+  sender is told `keep_from` and sends the rest there, when a person asks
+  for it (Bring in past data, below).
 - **Nothing from the future.** A sample more than five minutes ahead of
   Plenum's clock is a wrong clock.
 - **A time with no zone is not guessed at.**
@@ -736,6 +739,106 @@ token gets nothing from a node's.
   that trails by a day can be found "stopped" by the checks as they are.
 - **Removing a source.** Its groups can be removed like devices and its
   token revoked; the source itself stays listed.
+
+## Bring in past data (0.41.0)
+
+A sync source sends what is new. What it holds from before Plenum is the
+other half. Since 0.29.0 that went by History import (`publish.md`): a
+sender wrote the years to the landing table in the store, and Plenum copied
+them to the points. It worked, and it took a person at each end: somebody
+ran the sender on the source's side for a span of dates, and somebody then
+asked Plenum to copy what had landed.
+
+From 0.41.0 a person asks once, in Plenum, and the two systems do the rest.
+
+```
+a person            Plenum                     the sender              the store
+asks: a site,  ->   holds the request,    <-   asks what is wanted
+back to a           a month at a time,         (`past` in the answer)
+month               newest first          ->   is handed a month and
+                                               the ids to send      -> history_landing
+                    copies that month     <-   says the month is in
+                    to the points                                   -> point_data
+```
+
+### What a person does
+
+On Data sources, Sync sources, Sources, **Past data** on a source's row
+opens a panel. Pick a site (or every site that has points), pick how far
+back, and click **Bring in past data**. The panel then shows each request
+and its months: waiting, being sent, sent and being copied, in. An admin's,
+like Learn: it sets the source system reading for a long time.
+
+Also `plenum sync past CODE --ask [--site NAME] [--since 2024-01]
+--commit`, `plenum sync past CODE` for where it stands, and the tools
+`past_data`, `bring_in_past_data`, `cancel_past_data`, `retry_past_data`.
+
+### Which points
+
+The ones that **know where their past data comes from**. Nothing new was
+invented for this: a published point claims rows of the landing table by
+its historian id, as in History import, and binding a sync source's point
+fills that id in (0.30.7). So:
+
+- a point bound from the source takes its past data with nothing more to do;
+- a point that is read from a device, and carries the source's id for it as
+  its historian id, takes it the same way: that is how a building that
+  Plenum now polls gets the years its old historian holds;
+- a point the source lists that no published point claims is not asked for.
+  Nothing is read at the source that no point would take.
+
+The building has to be published and its point data started (Publish):
+history lands under published points.
+
+### What is kept, so that a second ask is small
+
+How far back each of the source's points has been sent (`history_sent`).
+A later ask sends only what is new: for a point bound since, every month;
+for the rest, only months further back than before. A month in which every
+point was already sent is passed over without a call to the source. **Send
+again what was sent before** (`again`) sends everything once more, for
+after a historian id was put right; the copy still adds only what a point
+does not have.
+
+### The two calls a sender adds
+
+Both with the source's token, like the other three.
+
+| Call | What it is |
+|---|---|
+| `GET /api/sync/wanted` | Its answer has `past`: null, or `{"request", "group", "month"}` when a month of past data waits. A sender that does not look for it never picks a request up, and the request reads *waiting for the sender* |
+| `GET /api/sync/past` | The next month to send: `{"request", "group", "month": "2026-10", "from", "until", "ids": [...], "table": "history_landing"}`. The sender writes each of those ids' samples with `from` <= time < `until` to the landing table (`publish.md`, History import: a source id, a time, a value), with its own account in the store. `{"request": null}` when nothing waits. The same month is handed out again until it is reported, so a sender that was stopped part way sends it again; of two rows for one id and time the store keeps one |
+| `POST /api/sync/past` | The month is in: `{"request", "month", "rows": 1234567}`. May add `errors` (points it could not read; the month still counts) and `earliest` (the time of the oldest sample the source holds for these points: Plenum then passes over the months before it). `{"request", "month", "error": "..."}` instead says the month could not be sent at all: the request stops, shows the reason, and waits for **Try again** |
+
+**Months, newest first.** The recent past is what people look at first, and
+a request that is cancelled part way leaves no hole between then and now.
+
+**The sender writes to the store itself.** Years of samples do not pass
+through Plenum's web service (a large building is hundreds of millions of
+rows a year). So a sender needs the store's address and an account that may
+insert into `history_landing`. Plenum does not hand those out.
+
+**Plenum copies each month as it is reported.** The web app looks every 20
+seconds for a month that is in and runs History import's own copy for it,
+for every building that has a point claiming one of the month's ids. All
+of that copy's rules hold: a point's history stops at its first sample of
+its own, a unit is converted or the point left out (the month then says how
+many were), and a repeat adds nothing. `PLENUM_PAST_DATA=off` stops the web
+app from copying; `plenum sync past CODE --work` then does it.
+
+**One request a site.** A source's sites are asked one after another, in
+the order they were asked for. A site with a request open cannot be asked
+again until it ends or is cancelled.
+
+### Not in 0.41.0
+
+- **Clearing the landing table.** The rows stay until a person clears them
+  (Import history, Clear), after a look at the building in Trends.
+- **A request for part of a site**, or for one point. A site is asked whole.
+- **An MQTT or Haystack source.** Plenum reads those itself; this is for a
+  source with a sender.
+- **Data quality and virtual points over the imported range**, as for any
+  history import.
 
 ## MQTT sources (0.31.0)
 

@@ -5,6 +5,49 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.41.0
+
+### Bring in past data: ask a sync source for its history, in Plenum
+
+A sync source sends what is new. The years it holds from before Plenum
+reached Plenum only when somebody ran the sender by hand on the source's
+side for a span of dates, and somebody then asked Plenum to copy what had
+landed. Now a person asks once, on the source, and the two systems do the
+rest.
+
+- **Past data, on a sync source.** On Data sources, Sync sources, **Past
+  data** on a source's row: pick a site (or every site with points) and how
+  far back, and click **Bring in past data**. Plenum holds the request. The
+  source's sender picks it up at its next call, sends a month at a time,
+  newest first, to the landing table in the store, and Plenum copies each
+  month to the points as it comes in. The panel shows each month: waiting,
+  being sent, being copied, in. An admin's.
+- **A point knows where its past data comes from.** Only points that claim
+  one of the source's ids by their historian id are asked for, and binding
+  a source's point fills that in. A point read from a device that carries
+  the source's id counts the same. Points nothing claims are not read at
+  the source.
+- **A second ask is small.** Plenum keeps how far back each point has been
+  sent. Asking again sends only points bound since, or months further back.
+- **It stops and says why.** A month that cannot be sent or copied stops
+  the request with the reason; **Try again** takes it up. **Cancel** stops
+  it and keeps what was copied.
+- **Any sender can do it.** Two calls are added to the three a sender makes
+  (`GET` and `POST /api/sync/past`), and `/api/sync/wanted` says when a
+  month waits. The reference sender in `examples/sync-sender/` does it, and
+  so does the sender in `contrib/skyspark-pod/` (its pod is rebuilt: install
+  the new one). A sender needs its own settings for the store.
+- **Everywhere.** `plenum sync past`, and the tools `past_data`,
+  `bring_in_past_data`, `cancel_past_data` and `retry_past_data`.
+
+### Fixed
+
+- **A dry run of a history copy says what it would add.** With `again`, a
+  dry run reported nothing to add when the real copy went on to add rows.
+  A dry run now counts, in the store, the samples the copy would add
+  (`would_add`, for the run and for each month), which is less than the
+  landing rows when the points already have some of them.
+
 ## 0.40.3
 
 ### Correcting stored samples and working out virtual points open the store

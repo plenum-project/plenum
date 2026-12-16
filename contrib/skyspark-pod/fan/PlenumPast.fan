@@ -55,8 +55,23 @@ class PlenumPast
   **
   static Str run(HxContext cx, PlenumConfig cfg, Ref[] ids, Span span)
   {
-    cfg.needStore
     t0 := Duration.now
+    total := read(cx, cfg, ids, span)
+    n  := cfg.parallelism.min(ids.size).max(1)
+    ms := (Duration.now - t0).toMillis
+    errPart := total.errors.isEmpty ? "" :
+               " errs=[" + total.errors[0..<total.errors.size.min(3)].join("; ") + "]"
+    return "points=${total.points} ok=${total.ok} err=${total.points - total.ok} written=${total.rows} " +
+           "skipped=${total.skipped} writes=${total.writes} readers=$n elapsedMs=$ms$errPart"
+  }
+
+  **
+  ** The same, returning the counts.  An error that begins "write: " or
+  ** "reader: " means rows were lost: the span has to be sent again.
+  **
+  static PlenumTally read(HxContext cx, PlenumConfig cfg, Ref[] ids, Span span)
+  {
+    cfg.needStore
     n := cfg.parallelism.min(ids.size)
     total := PlenumTally(0, 0, 0, 0, 0, Str[,])
     if (n <= 1)
@@ -94,11 +109,63 @@ class PlenumPast
       }
       pool.stop
     }
-    ms := (Duration.now - t0).toMillis
-    errPart := total.errors.isEmpty ? "" :
-               " errs=[" + total.errors[0..<total.errors.size.min(3)].join("; ") + "]"
-    return "points=${total.points} ok=${total.ok} err=${total.points - total.ok} written=${total.rows} " +
-           "skipped=${total.skipped} writes=${total.writes} readers=${n.max(1)} elapsedMs=$ms$errPart"
+    return total
+  }
+
+  **
+  ** Past data a person asked for in Plenum (Bring in past data): ask
+  ** Plenum for the next month that waits, send it, and say so.  One month
+  ** a call, so a schedule that runs every few minutes works through a
+  ** request month by month, newest first.  Returns one line saying what
+  ** happened, "" when nothing waits.
+  **
+  static Str asked(HxContext cx, PlenumConfig cfg)
+  {
+    got := PlenumHttp.plenum(cfg, "/api/sync/past")
+    request := got["request"] as Str
+    if (request == null) return ""
+    month := (Str)got["month"]
+    group := (got["group"] as Str) ?: ""
+    report := Str:Obj?["sender": PlenumConfig.sender, "request": request, "month": month]
+    Str line := ""
+    try
+    {
+      cfg.needStore
+      span := Span.makeAbs(DateTime.fromIso((Str)got["from"]).toUtc,
+                           DateTime.fromIso((Str)got["until"]).toUtc)
+      ids := Ref[,]
+      notHere := Str[,]
+      DateTime? earliest := null
+      ((Obj?[])(got["ids"] ?: Obj?[,])).each |Obj? o|
+      {
+        id  := Ref.fromStr(o.toStr, false)
+        rec := id == null ? null : cx.db.readById(id, false)
+        if (rec == null) { notHere.add("$o: not at the source"); return }
+        ids.add(rec.id)
+        // The oldest sample the source holds for these points, where it
+        // says: Plenum then does not ask for the months before it.
+        start := rec["hisStart"] as DateTime
+        if (start != null && (earliest == null || start < earliest)) earliest = start
+      }
+      t0 := Duration.now
+      total := ids.isEmpty ? PlenumTally(0, 0, 0, 0, 0, Str[,]) : read(cx, cfg, ids, span)
+      lost := total.errors.find |Str e->Bool| { e.startsWith("write: ") || e.startsWith("reader: ") }
+      if (lost != null) throw Err(lost)
+      report["rows"]   = total.rows
+      report["errors"] = notHere.addAll(total.errors)
+      if (earliest != null) report["earliest"] = earliest.toUtc.toIso
+      ms := (Duration.now - t0).toMillis
+      line = "pastData: '$group' $month points=${ids.size} written=${total.rows} " +
+             "err=${notHere.size} elapsedMs=$ms"
+    }
+    catch (Err e)
+    {
+      // Plenum stops the request and shows this, until a person tries it again.
+      report["error"] = e.msg
+      line = "pastData: '$group' $month not sent: ${e.msg}"
+    }
+    PlenumHttp.plenum(cfg, "/api/sync/past", report)
+    return line
   }
 
   private HxContext cx

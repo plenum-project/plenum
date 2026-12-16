@@ -73,6 +73,22 @@ EPOCH = dt.datetime(1970, 1, 1)  # noqa: DTZ001  "from the first sample"
 _T = "toDateTime64({%s:String}, 3, 'UTC')"
 _COLS = ", ".join(design.POINT_DATA.column_names)
 
+# Which landing rows a copy takes: see `_COPY`. `%(map)s` is the list of which id
+# feeds which point: the store's table for a copy, a table sent along for a count.
+_TAKES = (
+    "FROM {db}.history_landing AS l FINAL "  # noqa: S608 - constants; values are parameters
+    "INNER JOIN %(map)s AS m ON m.source_id = l.source_id "
+    f"WHERE l.ts >= {_T % 'a'} AND l.ts < {_T % 't'} "
+    "AND l.ts >= m.from_ts AND l.ts < m.until_ts AND m.source_id != '' "
+    "AND multiIf(m.kind = 'number', l.val_num IS NOT NULL, "
+    "m.kind = 'bool', l.val_bool IS NOT NULL OR l.val_num IS NOT NULL, "
+    "m.kind = 'string', l.val_str IS NOT NULL, "
+    "l.val_num IS NOT NULL OR l.val_str IS NOT NULL) "
+    "AND (m.point_id, l.ts) NOT IN (SELECT point_id, ts FROM {db}.point_data "
+    f"WHERE ts >= {_T % 'a'} AND ts < {_T % 't'} "
+    "AND point_id IN (SELECT point_id FROM %(map)s) "
+    "AND (source = 'historian' OR quality IS NOT NULL))"
+)
 # The copy of one stretch of time. `l` is a landing row, `m` the point that
 # claims it. The value goes to the column the point's kind reads; a row with
 # no value of that kind is not copied. The last condition is what makes a
@@ -84,19 +100,15 @@ _COPY = (
     "if(m.kind = 'bool', if(l.val_bool IS NOT NULL, l.val_bool, "
     "CAST(l.val_num != 0 AS Nullable(Bool))), NULL), "
     "if(m.kind = 'string' OR (m.kind = 'enum' AND l.val_num IS NULL), l.val_str, NULL), "
-    f"NULL, NULL, NULL, NULL, NULL, 'historian', {_T % 's'} "
-    "FROM {db}.history_landing AS l FINAL "
-    "INNER JOIN {db}.history_map AS m ON m.source_id = l.source_id "
-    f"WHERE l.ts >= {_T % 'a'} AND l.ts < {_T % 't'} "
-    "AND l.ts >= m.from_ts AND l.ts < m.until_ts AND m.source_id != '' "
-    "AND multiIf(m.kind = 'number', l.val_num IS NOT NULL, "
-    "m.kind = 'bool', l.val_bool IS NOT NULL OR l.val_num IS NOT NULL, "
-    "m.kind = 'string', l.val_str IS NOT NULL, "
-    "l.val_num IS NOT NULL OR l.val_str IS NOT NULL) "
-    "AND (m.point_id, l.ts) NOT IN (SELECT point_id, ts FROM {db}.point_data "
-    f"WHERE ts >= {_T % 'a'} AND ts < {_T % 't'} "
-    "AND point_id IN (SELECT point_id FROM {db}.history_map) "
-    "AND (source = 'historian' OR quality IS NOT NULL))"
+    f"NULL, NULL, NULL, NULL, NULL, 'historian', {_T % 's'} " + _TAKES % {"map": "{db}.history_map"}
+)
+# What a copy would add, by month, without writing anything: the same rows
+# the copy takes, counted. The map is sent along with the query (`hm`), so a
+# dry run leaves the store's own map as it is (0.41.0).
+_WOULD = (
+    "SELECT toYYYYMM(l.ts) AS k, count() "  # noqa: S608 - constants
+    + _TAKES % {"map": "hm"}
+    + " GROUP BY k"
 )
 _COPIED = (
     "SELECT count() FROM {db}.point_data "  # noqa: S608 - constants
@@ -245,6 +257,7 @@ class Month:
     landed: int  # rows of it in the landing table
     state: str  # waiting | copied | failed | copying
     copied: int | None = None  # samples the last copy of it added
+    would_add: int | None = None  # a dry run of a copy: samples it would add now
     copied_at: dt.datetime | None = None
     copied_by: str | None = None
     cleared_at: dt.datetime | None = None
@@ -636,6 +649,8 @@ class CopyResult(Result):
     months: list[Month] = field(default_factory=list)  # the months of this run
     landed: int = 0  # landing rows in those months
     samples: int = 0  # samples added to point data
+    # a dry run: samples the copy would add (what the points do not already have)
+    would_add: int | None = None
     points: int = 0  # points history is copied for
     left_out: list[LeftOut] = field(default_factory=list)
     no_history: list[str] = field(default_factory=list)
@@ -667,13 +682,13 @@ def _unlock(conn: psycopg.Connection) -> None:
         pass  # the lock goes with the connection
 
 
-def _write_map(
+def _map_rows(
     store: Store, b: _Building, lines: dict[str, tuple[float, float]] | None = None
-) -> None:
-    """The store's list of which id feeds which point, for this building.
-    `lines` None: every claimed point as it is (for a clear, which only needs
-    the ids). Otherwise only the points in `lines`, each stopped at its first
-    sample of its own."""
+) -> list[dict[str, Any]]:
+    """Which id feeds which point, for this building. `lines` None: every
+    claimed point as it is (for a clear, which only needs the ids).
+    Otherwise only the points in `lines`, each stopped at its first sample
+    of its own."""
     own: dict[str, dt.datetime] = {}
     if lines:
         given = Given("p", (("point_id", "UUID"),), [(p,) for p in lines])
@@ -693,7 +708,42 @@ def _write_map(
                 "until_ts": own.get(p.id, FAR),
             }
         )
-    store.replace_table(design.HISTORY_MAP, rows)
+    return rows
+
+
+def _write_map(
+    store: Store, b: _Building, lines: dict[str, tuple[float, float]] | None = None
+) -> None:
+    """The store's list of which id feeds which point (`_map_rows`)."""
+    store.replace_table(design.HISTORY_MAP, _map_rows(store, b, lines))
+
+
+_HM = (
+    ("point_id", "UUID"),
+    ("source_id", "String"),
+    ("kind", "String"),
+    ("from_ts", "DateTime64(3, 'UTC')"),
+    ("until_ts", "DateTime64(3, 'UTC')"),
+)
+
+
+def _would_add(
+    store: Store, b: _Building, lines: dict[str, tuple[float, float]], months: list[Month]
+) -> int:
+    """What a copy of `months` would add now, counted in the store and
+    written on each month. Nothing is written: the map goes with the query."""
+    rows = [r for r in _map_rows(store, b, lines) if r["source_id"]]
+    firsts = [parse_month(m.month) for m in months]
+    given = Given("hm", _HM, [tuple(r[c] for c, _ in _HM) for r in rows])
+    got = store.query(
+        _WOULD,
+        {"a": _text(_start(min(firsts))), "t": _text(_start(_next_month(max(firsts))))},
+        given,
+    )
+    by_month = {_month_of(int(k)).strftime("%Y-%m"): int(n) for k, n in got}
+    for m in months:
+        m.would_add = by_month.get(m.month, 0)
+    return sum(m.would_add or 0 for m in months)
 
 
 def _copy_month(store: Store, month: dt.date, landed: int, stamp: dt.datetime) -> int:
@@ -723,8 +773,10 @@ def copy_history(
     or with rows that arrived since), or only `month` ('2025-03'). `again`
     takes every month that has rows, copied or not: for after a historian
     id was put right. Only what a point does not already have is added, so
-    a repeat is safe. A dry run (the default) says which months and how
-    many rows, and which points would be left out and why."""
+    a repeat is safe. A dry run (the default) says which months, how many
+    landing rows, how many samples the copy would add (`would_add`: less
+    than the rows when the points already have some), and which points
+    would be left out and why."""
     result = CopyResult()
     with conn.cursor() as cur:
         try:
@@ -785,6 +837,16 @@ def copy_history(
             )
             return result
         if not commit:
+            # count what it would add: the landing rows are not the answer when
+            # the points already have some of them (a month copied before)
+            result.would_add = _would_add(store, b, lines, todo)
+            result.note = f"A copy would add {result.would_add:,} samples to point data" + (
+                f"; the other {result.landed - result.would_add:,} landing rows are "
+                "there already, were sent twice, are of a point that is left out, or fall "
+                "after a point's first sample of its own."
+                if result.landed > result.would_add
+                else "."
+            )
             return result
         locked = _lock(conn)
         if not locked:
