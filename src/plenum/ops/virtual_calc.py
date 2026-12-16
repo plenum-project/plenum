@@ -53,7 +53,8 @@ from typing import Any
 import psycopg
 
 from plenum import formula as fx
-from plenum.ops import core, jobs, quality, virtual
+from plenum.ops import jobs, quality, virtual
+from plenum.ops import publish as core
 from plenum.ops.quality_checks import _VALUE
 from plenum.ops.results import Result
 from plenum.publish import design

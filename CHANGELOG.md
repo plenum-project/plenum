@@ -5,6 +5,33 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.40.3
+
+### Correcting stored samples and working out virtual points open the store
+
+Two parts of Plenum failed the first time they opened the analytics store
+themselves. Both looked for the store connection in a module that does not
+have it, and stopped with `module 'plenum.ops.core' has no attribute
+'open_store'`.
+
+- **Correcting samples after an adjustment.** After a point's Adjust or
+  Convert is changed and published, **Correct them…** on the point (also
+  `plenum points correct`, `plenum points undo-correction` and the
+  assistant's tools for them) rewrites what is already in the store. It
+  failed for every point, on the count before anything is written, so no
+  sample was changed by a failed try.
+- **Working out virtual points.** The run that follows each stream of
+  samples, and `plenum virtual run`, stopped with the same error as soon as
+  one virtual point was ready to be worked out. Drawing a formula before
+  saving it failed the same way.
+- The tests handed a store in, so they never took the path a person takes.
+  There is now a test of each with no store handed in, and one that reads
+  every module of the service layer and checks that each name it takes from
+  an imported module is there.
+
+No migration. Nothing in the store or the model needs putting right: a
+correction that failed can simply be run again.
+
 ## 0.40.2
 
 ### History in a unit spelled another way is copied

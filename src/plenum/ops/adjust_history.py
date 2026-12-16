@@ -47,7 +47,8 @@ from typing import Any
 
 import psycopg
 
-from plenum.ops import adjust, core, quality
+from plenum.ops import adjust, quality
+from plenum.ops import publish as core
 from plenum.ops.mechanical import _resolve
 from plenum.ops.results import Result
 from plenum.publish import design
