@@ -40,6 +40,30 @@ from plenum.publish import design
 SETUP = "_point_setup"  # kept in Postgres; not a store table
 
 
+def states(kind: str, labels: Any) -> str | None:
+    """The `states` of a point's row (0.41.1): its state names as the device
+    gave them when it was learned, keyed by the value a sample carries. A
+    multi-state point counts its states from 1, so the first name is "1"; a
+    binary point's two names are its inactive and its active text, so
+    "false" and "true". A state the device gave no name is left out. None
+    when there is nothing to say, and the row then has no such key, so a
+    point with no names reads as it did before."""
+    if not isinstance(labels, list):
+        return None
+    if kind == "bool":
+        keys = ["false", "true"]
+    elif kind == "enum":
+        keys = [str(i + 1) for i in range(len(labels))]
+    else:
+        return None
+    named = {
+        k: str(v).strip()
+        for k, v in zip(keys, labels, strict=False)
+        if v is not None and str(v).strip()
+    }
+    return json.dumps(named, ensure_ascii=False) if named else None
+
+
 @dataclass
 class Model:
     scopes: dict[str, core._Scope]  # by building, for the buildings asked for
@@ -127,7 +151,8 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                (select min(i.external_id) from identifier i
                  where i.entity_id = p.id and i.source_system = %s),
                v.formula, v.inputs::text[], v.step_s,
-               p.adjust_mul, p.adjust_div, p.adjust_add, p.convert_from
+               p.adjust_mul, p.adjust_div, p.adjust_add, p.convert_from,
+               cp.enum_labels
         from point p
         left join virtual_point v on v.point_id = p.id
         join entity e on e.id = p.id
@@ -174,6 +199,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
         inputs,
         step_s,
         *adjustment,
+        labels,
     ) in points:
         if equipment_id:
             if equipment_id not in equipment:
@@ -249,6 +275,9 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
             "historian_id": historian_id,
             "removed_at": None,
         }
+        names = states(kind, labels)
+        if names:
+            row["states"] = names
         if formula is not None:
             from plenum.ops import virtual
 

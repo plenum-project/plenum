@@ -787,6 +787,15 @@ POINT = Table(
         ),
         _c("unit", "text", "The unit of val_num, from Plenum's unit list. Null when it has none."),
         _c(
+            "states",
+            "text",
+            "The names of the point's states, as the device gives them, in JSON. For an "
+            'enum: the number in val_num to its name, as {"1": "Occupied", "2": '
+            '"Unoccupied"}. For a bool: {"false": "Off", "true": "On"}. Read a name with '
+            "JSONExtractString(states, toString(toInt32(val_num))). Null when Plenum does "
+            "not know the names: report the number, and do not guess what it means.",
+        ),
+        _c(
             "origin",
             "text",
             "device (read from a device by Plenum, which stamps the time), sync (sent to "
