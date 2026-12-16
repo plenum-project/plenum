@@ -30,6 +30,19 @@ unoccupied.
   device again, then publish the building's point data. Nothing else about
   the points changes, and no sample is rewritten.
 
+- **Fixed: on a host not kept in UTC, copied history ran past a point's own
+  samples.** History is copied up to a point's first sample of its own. That
+  time was handed to the store with no time zone, and the store's client
+  reads such a time as the host's local time, so on a host eight hours
+  behind UTC the copy stopped eight hours late and left copied samples among
+  the point's own. Every time Plenum writes to the store now says it is UTC.
+  Hosts kept in UTC were never affected.
+- **A copy takes the overlap out.** Copying a month now removes any copied
+  sample that lies at or after its point's first sample of its own; a dry
+  run counts them (`overlap`). On an affected host, after upgrading, copy
+  again the month in which each building began streaming:
+  `plenum history copy BUILDING --month YYYY-MM --again` (a dry run first,
+  then `--commit`). The point's own samples are not touched.
 - **The UI's build tool is updated** past an advisory on its development
   server (GHSA-p4f5-76q4-ffq7). The development server is not part of an
   installed Plenum; the built pages are unchanged in what they do.

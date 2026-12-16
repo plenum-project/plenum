@@ -4768,3 +4768,18 @@ got there.
     kind of device that has them. A controller read over REST is now asked
     as a BACnet device already was, in a request of its own, so a
     controller that will not answer is still learned.
+- **2026-12-16, 0.41.1: every time written to the store says it is UTC.**
+  Plenum keeps times in UTC and often carries them with no zone. The
+  store's client reads a time with no zone as the local time of the host,
+  so one such time, where a point's own samples begin, moved by the host's
+  offset and a history copy overran it. The tests ran on hosts in UTC and
+  could not see it.
+  - **Fixed where times leave Plenum**, in the two calls that write rows,
+    not at each caller: a caller added later cannot bring the fault back.
+  - **A test now runs a copy with the host's zone set away from UTC.**
+  - **The copy enforces its own rule.** "Nothing copied at or after a
+    point's first sample of its own" is now checked after each month and
+    what breaks it is taken out, so a store left wrong by an earlier
+    release is put right by the operation a person would run anyway, with
+    a dry run that counts first. A separate repair command would have been
+    one more thing to know about.

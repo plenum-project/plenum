@@ -831,6 +831,10 @@ The rules:
   sample of its own: the oldest row in `point_data` whose source is not
   `historian`. A point with no sample of its own yet takes all of its
   history.
+  The copy of a month also takes out any copied sample found at or after
+  that time (`overlap` in the result; a dry run counts them). There are
+  none after a copy by 0.41.1 or later; a copy by an earlier release on a
+  host not kept in UTC stopped late by the host's offset.
 - **One point, one unit.** Where the landing rows carry a unit other than
   the point's, a number is converted by Plenum's unit table. A point whose
   history is in a unit that cannot be converted, or in more than one unit,

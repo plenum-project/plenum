@@ -115,6 +115,21 @@ _COPIED = (
     f"WHERE ts >= {_T % 'a'} AND ts < {_T % 't'} AND sent_at = {_T % 's'} "
     "AND point_id IN (SELECT point_id FROM {db}.history_map)"
 )
+# Copied samples at or after a point's first sample of its own, in a stretch of
+# time: there should be none. A copy made by a release before 0.41.1 on a host
+# not kept in UTC stopped late by the host's offset and left some; the copy of
+# a month now takes them out (`_trim`). `%(map)s` as in `_TAKES`.
+_OVER = (
+    "FROM {db}.point_data AS d INNER JOIN %(map)s AS m ON m.point_id = d.point_id "  # noqa: S608
+    f"WHERE d.source = 'historian' AND d.ts >= {_T % 'a'} AND d.ts < {_T % 't'} "
+    "AND d.ts >= m.until_ts AND m.source_id != ''"
+)
+_OVER_COUNT = "SELECT count() " + _OVER
+_TRIM = (
+    "DELETE FROM {db}.point_data "  # noqa: S608 - constants; values are parameters
+    f"WHERE source = 'historian' AND ts >= {_T % 'a'} AND ts < {_T % 't'} "
+    "AND (point_id, ts) IN (SELECT d.point_id, d.ts " + _OVER % {"map": "{db}.history_map"} + ")"
+)
 # What of a set of source ids (`p`) is in the landing table, by month ...
 _MONTHS = (
     "SELECT toYYYYMM(ts) AS m, count(), max(loaded_at) FROM {db}.history_landing "  # noqa: S608
@@ -651,6 +666,9 @@ class CopyResult(Result):
     samples: int = 0  # samples added to point data
     # a dry run: samples the copy would add (what the points do not already have)
     would_add: int | None = None
+    # copied samples at or after a point's first sample of its own, in those months:
+    # taken out by the copy (a dry run counts them). None from a copy before 0.41.1
+    overlap: int = 0
     points: int = 0  # points history is copied for
     left_out: list[LeftOut] = field(default_factory=list)
     no_history: list[str] = field(default_factory=list)
@@ -746,9 +764,11 @@ def _would_add(
     return sum(m.would_add or 0 for m in months)
 
 
-def _copy_month(store: Store, month: dt.date, landed: int, stamp: dt.datetime) -> int:
+def _copy_month(store: Store, month: dt.date, landed: int, stamp: dt.datetime) -> tuple[int, int]:
     """Copy one month, in stretches of about SLICE_ROWS landing rows so that
-    no one statement runs long. Returns the samples it added."""
+    no one statement runs long, then take out any copied sample that lies at
+    or after its point's first sample of its own (`_trim`). Returns the
+    samples it added and the samples it took out."""
     a, t = _start(month), _start(_next_month(month))
     n = max(1, math.ceil(landed / SLICE_ROWS))
     step = (t - a) / n
@@ -756,7 +776,34 @@ def _copy_month(store: Store, month: dt.date, landed: int, stamp: dt.datetime) -
         lo, hi = a + step * i, (t if i == n - 1 else a + step * (i + 1))
         store.change(_COPY, {"a": _text(lo), "t": _text(hi), "s": _text(stamp)})
     ((added,),) = store.query(_COPIED, {"a": _text(a), "t": _text(t), "s": _text(stamp)})
-    return int(added)
+    return int(added), _trim(store, month)
+
+
+def _trim(store: Store, month: dt.date) -> int:
+    """Take out of one month the copied samples that overlap a point's own.
+    The map in the store says where each point's own samples begin. There are
+    none to take out after a copy by this release; nothing is deleted then."""
+    span = {"a": _text(_start(month)), "t": _text(_start(_next_month(month)))}
+    ((over,),) = store.query(_OVER_COUNT % {"map": "{db}.history_map"}, span)
+    if over:
+        store.change(_TRIM, span)
+    return int(over)
+
+
+def _overlap(
+    store: Store, b: _Building, lines: dict[str, tuple[float, float]], months: list[Month]
+) -> int:
+    """What `_trim` would take out of `months`, counted with the map sent
+    along: a dry run writes nothing."""
+    rows = [r for r in _map_rows(store, b, lines) if r["source_id"]]
+    given = Given("hm", _HM, [tuple(r[c] for c, _ in _HM) for r in rows])
+    total = 0
+    for m in months:
+        first = parse_month(m.month)
+        span = {"a": _text(_start(first)), "t": _text(_start(_next_month(first)))}
+        ((over,),) = store.query(_OVER_COUNT % {"map": "hm"}, span, given)
+        total += int(over)
+    return total
 
 
 def copy_history(
@@ -847,6 +894,12 @@ def copy_history(
                 if result.landed > result.would_add
                 else "."
             )
+            result.overlap = _overlap(store, b, lines, todo)
+            if result.overlap:
+                result.note += (
+                    f" It would also take out {result.overlap:,} copied samples that lie at or "
+                    "after a point's first sample of its own (left by a copy before 0.41.1)."
+                )
             return result
         locked = _lock(conn)
         if not locked:
@@ -868,7 +921,8 @@ def copy_history(
                 )
             conn.commit()  # the record first: the store is never ahead of it
             try:
-                added = _copy_month(store, first, m.landed, stamp)
+                added, over = _copy_month(store, first, m.landed, stamp)
+                result.overlap += over
             except StoreError as exc:
                 with conn.cursor() as cur:
                     cur.execute(
@@ -897,6 +951,11 @@ def copy_history(
                 f"{result.samples:,} samples were added to point data. Look at the building "
                 "in Trends, then clear its landing rows."
             )
+            if result.overlap:
+                result.note += (
+                    f" {result.overlap:,} copied samples that lay at or after a point's first "
+                    "sample of its own were taken out."
+                )
     except StoreError as exc:
         result.problems.append(str(exc))
     finally:
