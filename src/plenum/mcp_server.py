@@ -2906,12 +2906,19 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "`owner` is the equipment, meter, space, loop or system the point would belong "
             "to. The formula is arithmetic over points named in [square brackets]: "
             "[Point name] for a point of the same owner, [Owner: Point name] for another's, "
-            "or [a point id]; with + - * / ( ), abs(x), min(a, b), max(a, b). Example: "
+            "or [a point id]. The owner may be written by its name, its meter ID, another "
+            "name it goes by, or as Name (Building); a name several owners share is refused "
+            "with the choices listed, never guessed. Allowed: numbers, + - * / ( ), abs(x), "
+            "min(a, b), max(a, b), true/false or on/off read as 1/0; at most 12 points, "
+            "virtual points reading virtual points at most 5 deep. Example: "
             "[Chiller 1: Electric Power Sensor] + [Chiller 2: Electric Power Sensor]. "
-            "Returns the formula as Plenum reads it, the points it names, the step, what is "
-            "wrong in words (problems), and with draw=true the values it gives over "
-            "start..end (UTC; by default the last day in the store) with each input's "
-            "values beneath. Changes nothing."
+            "Returns the formula as Plenum reads it, the points it names (with "
+            "synced_every_s for an input from a sync source), the step and the suggested "
+            "step (for synced inputs it follows their spacing), what is wrong in words "
+            "(problems), and with draw=true the values it gives over start..end (UTC; by "
+            "default the last day in the store) with each input's values beneath. A synced "
+            "input's samples that arrive late are worked out again when they come. Changes "
+            "nothing."
         ),
     )
     @guard
@@ -2936,6 +2943,22 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 dt.datetime.fromisoformat(start) if start else None,
                 dt.datetime.fromisoformat(end) if end else None,
             )
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Before writing a meter's formula: the meter above it, the meters under it "
+            "with their building, meter ID, what each measures and its points (each "
+            "written as a formula writes it), the formula adding the submeters' points of "
+            "one kind (brick_class, or the one kind they all have) in usage, and for a "
+            "meter marked virtual why no total is suggested (why_no_total). `owner` is the "
+            "meter. meter is null when the owner is not a meter. Changes nothing."
+        ),
+    )
+    @guard
+    def virtual_meter(owner: str, brick_class: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.virtual_meter_context(conn, owner, brick_class)
 
     @server.tool(
         annotations=WRITE,

@@ -103,7 +103,8 @@ A virtual point is a point like any other: it has a name, a unit and an equipmen
 It is not for a device value that reads wrong. That is **Adjust value…** on the point itself.
 
 1. Click **New virtual point**.
-2. **Belongs to**: the equipment, meter, loop or space it is a point of. Type a few letters of its name or its kind ("ahu 3", "chiller", "main elec") and choose. The buttons above the list narrow it to **Equipment**, **Meters**, **Loops and systems** or **Spaces**. Every meter on Utilities is under Meters.
+2. **Belongs to**: the equipment, meter, loop or space it is a point of. Type a few letters of its name or its kind ("ahu 3", "chiller", "main elec") and choose. The buttons above the list narrow it to **Equipment**, **Meters**, **Loops and systems** or **Spaces**. Every meter on Utilities is under Meters. Each meter shows its building and meter ID beside it, so meters with the same name can be told apart.
+   When it belongs to a meter, the form shows the meter it is under and the meters under it: each one's building, meter ID, what it measures and its points. **Add the submeters' usage points** writes the sum of the submeters' points of the kind chosen in **What it is** (or the one kind they all have) into the formula. For a meter marked virtual, the form points to **Suggested totals** and, when there is no suggestion, says why: for instance a submeter that has no points yet.
 3. **What it is**: type a few letters and choose from Brick's point names. **Name** starts as that name; change it if the owner has one already.
 4. **Unit**: the unit of the result. Plenum does not convert inside a formula. If you add points that are in different units, it says so and still lets you save.
 5. **Formula**: name each point the value is made of in square brackets, with arithmetic between them. Use the **Add a point** box under the formula to find one. It opens on the points of what you chose in Belongs to; **Whole building** shows every point, grouped by the kind of thing that owns it. Type a point's name, its owner, what it is or its unit ("supply air temp", "kW", "AHU-3"). Each row shows the owner, the unit, and *held* or *not published* when the point is not going to the store. Choosing one puts it into the formula where the cursor was, and the list stays open for the next; press Esc or click away to close it.
@@ -113,9 +114,12 @@ It is not for a device value that reads wrong. That is **Adjust value…** on th
 Writing a formula:
 
 - A point of the same owner is written by its name: `[Supply Air Temperature Sensor]`. A point of another owner is written with the owner first: `[Chiller 1: Electric Power Sensor]`.
+- The owner may be written by its name, by its meter ID (`[CHW-12: Chilled Water Flow Sensor]`), by another name it goes by, or with its building in parentheses: `[Chilled Water Meter (Building B): Chilled Water Flow Sensor]`. When several owners share the name you wrote, Plenum does not guess: it lists them with their building and meter ID and asks you to write the one you mean. **Add a point** writes it that way for you. Plenum saves the formula by point, so renaming changes nothing.
 - Between them: `+ - * /`, parentheses, and `abs(x)`, `min(a, b)`, `max(a, b)`. Numbers are written plainly: `([A] + [B]) / 2`.
 - A formula reads at most 12 points. It may read another virtual point, but not itself, and not through a chain more than five deep.
-- A true/false point counts as 1 or 0.
+- A true/false point counts as 1 or 0, and so do the words `true`/`false` and `on`/`off`.
+- Nothing else is understood: no comparisons, no `if`, no other functions. Anything else is refused with what is allowed.
+- Examples: `[Meter A: Energy] + [Meter B: Energy] - [Meter C: Energy]`, `max([Pump 1: Speed], [Pump 2: Speed]) / 100`.
 - Under the formula Plenum says which points it read the names as, or what is wrong, as you type.
 
 How it is worked out:
@@ -125,6 +129,13 @@ How it is worked out:
 - If a point it reads has no recent sample, or its sample there was excluded on Data quality, the virtual point has no value at that step. It is a gap, not a guess. Fix the point it reads, and the gap closes.
 - If a point it reads was filled on Data quality, the virtual point's value there is marked estimated.
 - It is worked out again after every few minutes' new samples. When a point it reads is filled, excluded or corrected, that stretch is worked out again.
+
+Points from a sync source (another historian, MQTT, Haystack):
+
+- They have no sampling interval of their own in Plenum, and their samples may arrive hours or days after their time.
+- Left as it is, **One value every** follows how far apart their samples are, rounded up to a step the list offers (a meter sent every 15 minutes gives 15 minutes). Under the formula Plenum says how often each synced point's samples come. The suggested setting is that: match the source's interval. A shorter step only repeats the same value; a longer one skips samples.
+- "Recent enough" is counted from each step's time, not from when the sample arrived: the latest sample at or before that time, within three steps. With the step matched to the source, that is three of its samples.
+- Steps worked out before a synced point's samples arrived are gaps at first. When the late samples arrive, those steps are worked out again and the gaps close. Samples older than what Plenum keeps (90 days by default) do not come in this way; they come through past data.
 - Renaming a point it reads changes nothing: the formula follows the new name.
 
 The list shows each virtual point's **Calculation**: *not published* until the building's points are published, *waiting* or *calculating* while its history is worked out, *up to date*, *held*, or *stopped* with the reason when you hover it.
@@ -134,7 +145,7 @@ The list shows each virtual point's **Calculation**: *not published* until the b
 - A point that a formula reads cannot be removed or unbound until the formula is changed.
 - Data quality does not check a virtual point's samples. A fault in one is a fault in a point it reads or in its formula.
 
-**Suggested totals**: for each meter marked virtual on Utilities (a sum of the meters under it), Plenum lists the sums it would make, one for each thing every meter under it measures. Click **Review…** to open one, check or change it, and make it. Nothing is made until you do.
+**Suggested totals**: for each meter marked virtual on Utilities (a sum of the meters under it), Plenum lists the sums it would make, one for each thing every meter under it measures. Click **Review…** to open one, check or change it, and make it. Nothing is made until you do. No suggestion appears until every meter under it has points, and the meters under it share a kind of value; the form for that meter says which is missing.
 
 ## Templates: one virtual point for every equipment of a kind
 

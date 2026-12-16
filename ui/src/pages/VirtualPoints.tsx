@@ -13,6 +13,7 @@ import {
   type Meter,
   type PointRow,
   type VirtualCheck,
+  type VirtualMeter,
   type VirtualPoint,
   type VirtualPreview,
   type VirtualProposal,
@@ -133,6 +134,71 @@ function Line({ values, start, end, height, label, unit }: { values: [string, nu
   );
 }
 
+// The meter a virtual point belongs to, with the meter above it and the
+// meters under it, so a sum is written without going to Utilities (0.42.0).
+function MeterAround({ ctx, canAdd, onAdd, hasTotals }: { ctx: VirtualMeter; canAdd: boolean; onAdd: (formula: string) => void; hasTotals: boolean }) {
+  const where = (m: { building: string | null; meter_id: string | null }) => [m.building, m.meter_id ? `meter ID ${m.meter_id}` : ""].filter(Boolean).join(" · ");
+  const m = ctx.meter!;
+  const subs = ctx.submeters ?? [];
+  return (
+    <div className="vp-meter" data-testid="vp-meter">
+      <div className="muted">
+        {m.name}
+        {where(m) ? ` (${where(m)})` : ""}
+        {ctx.parent ? (
+          <>
+            {" "}is under <b>{ctx.parent.name}</b>
+            {where(ctx.parent) ? ` (${where(ctx.parent)})` : ""}.
+          </>
+        ) : (
+          " is under no other meter."
+        )}
+      </div>
+      {subs.length ? (
+        <>
+          <div className="muted">Meters under it:</div>
+          <ul className="vp-subs">
+            {subs.map((s) => (
+              <li key={s.id}>
+                <b>{s.name}</b>
+                {where(s) ? <span className="muted"> · {where(s)}</span> : null}
+                {s.measures.length ? <span className="muted"> · measures {s.measures.join(", ")}</span> : null}
+                <div className="muted">
+                  {s.points.length
+                    ? s.points.map((p) => `${p.name}${p.unit ? ` (${p.unit})` : ""}`).join(", ")
+                    : "no points yet"}
+                </div>
+              </li>
+            ))}
+          </ul>
+          {ctx.usage ? (
+            <div className="row" style={{ gap: 8, alignItems: "baseline" }}>
+              <button
+                type="button"
+                className="small"
+                disabled={!canAdd || !ctx.usage.formula}
+                data-tip="writes the sum of the submeters' points of the kind chosen in What it is (or the one kind they all have) where the cursor is"
+                onClick={() => ctx.usage?.formula && onAdd(ctx.usage.formula)}
+              >
+                Add the submeters' usage points
+              </button>
+              {ctx.usage.note ? <span className="muted">{ctx.usage.note[0].toUpperCase() + ctx.usage.note.slice(1)}.</span> : null}
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <div className="muted">No meters are under it on Utilities.</div>
+      )}
+      {m.virtual ? (
+        <div className="muted">
+          It is marked virtual: {hasTotals ? "see Suggested totals on the left for the sums Plenum offers." : "Suggested totals on the left has nothing for it"}
+          {!hasTotals && ctx.why_no_total ? `, because ${ctx.why_no_total}.` : !hasTotals ? "." : ""}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export default function VirtualPoints({ building, buildingName, owners, canEdit }: { building: string; buildingName?: string; owners: Owner[]; canEdit: boolean }) {
   const [templates, setTemplates] = useState<VirtualTemplate[]>([]);
   // the template open on the right: its id, "new", or null
@@ -145,6 +211,7 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
   const [drawn, setDrawn] = useState<VirtualPreview | null>(null);
   const [drawing, setDrawing] = useState(false);
   const [meters, setMeters] = useState<Meter[]>([]);
+  const [meterCtx, setMeterCtx] = useState<VirtualMeter | null>(null); // the meter it belongs to, above and below (0.42.0)
   const [wide, setWide] = useState(false); // the point list: the whole building, not the owner's own
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -183,7 +250,23 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
     for (const o of owners) if (!out.has(o.id)) out.set(o.id, o);
     return [...out.values()];
   }, [owners, offers, meters]);
-  const ownerRows = useMemo<FindRow[]>(() => all.map((o) => ({ id: o.id, name: o.name, group: o.kind, detail: o.label })), [all]);
+  // a meter says its building and meter ID, so two meters of one name can be told apart (0.42.0)
+  const meterById = useMemo(() => new Map(meters.map((m) => [m.id, m])), [meters]);
+  const ownerRows = useMemo<FindRow[]>(
+    () =>
+      all.map((o) => {
+        const m = meterById.get(o.id);
+        if (!m) return { id: o.id, name: o.name, group: o.kind, detail: o.label };
+        return {
+          id: o.id,
+          name: o.name,
+          group: o.kind,
+          detail: [o.label, m.building?.name, m.meter_id ? `meter ID ${m.meter_id}` : ""].filter(Boolean).join(" · "),
+          hay: [m.meter_id, ...(m.aliases ?? [])].filter(Boolean).join(" "),
+        };
+      }),
+    [all, meterById],
+  );
   const ownerById = useMemo(() => new Map(all.map((o) => [o.id, o])), [all]);
   const editing = form?.id ? (list ?? []).find((p) => p.id === form.id) : undefined;
 
@@ -205,6 +288,22 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asked]);
+
+  // when it belongs to a meter: the meter above it and the meters under it
+  const ctxAsk = form?.owner ? `${form.owner}|${form.cls?.curie ?? ""}` : "";
+  useEffect(() => {
+    setMeterCtx(null);
+    if (!form?.owner || !meterById.has(form.owner)) return;
+    let live = true;
+    api
+      .virtualMeter(form.owner, form.cls?.curie)
+      .then((r) => live && setMeterCtx(r.meter ? r : null))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ctxAsk, meterById]);
 
   function open(p: VirtualPoint) {
     caret.current = null;
@@ -229,14 +328,26 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
     });
   }
   // a point chosen from the list goes into the formula where the cursor was
+  function insert(ref: string) {
+    setForm((f) => {
+      if (!f) return f;
+      const [at, end] = caret.current ?? [f.formula.length, f.formula.length];
+      caret.current = [at + ref.length, at + ref.length];
+      return { ...f, formula: f.formula.slice(0, at) + ref + f.formula.slice(end) };
+    });
+  }
+  // Plenum says how the point is written: by its owner's meter ID or building
+  // when the owner's name is shared (0.42.0)
   function put(id: string) {
     if (!form) return;
     const p = points.find((x) => x.id === id);
     if (!p) return;
-    const ref = p.owner_id === form.owner ? `[${p.name}]` : `[${p.owner}: ${p.name}]`;
-    const [at, end] = caret.current ?? [form.formula.length, form.formula.length];
-    setForm({ ...form, formula: form.formula.slice(0, at) + ref + form.formula.slice(end) });
-    caret.current = [at + ref.length, at + ref.length];
+    const plain = p.owner_id === form.owner ? `[${p.name}]` : `[${p.owner}: ${p.name}]`;
+    if (p.owner_id === form.owner) return insert(plain);
+    api
+      .virtualRef(form.owner, id)
+      .then((r) => insert(r.ref))
+      .catch(() => insert(`[${id}]`));
   }
   const mark = () => {
     const el = box.current;
@@ -245,18 +356,38 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
   // the points a formula can read: the owner's own first, the building's on asking
   const own = useMemo(() => (form?.owner ? points.filter((p) => p.owner_id === form.owner && p.id !== form.id) : []), [points, form?.owner, form?.id]);
   const everyPoint = wide || own.length === 0;
+  const sharedName = useMemo(() => {
+    const seen = new Map<string, Set<string>>();
+    for (const p of points) {
+      const k = p.owner.toLowerCase();
+      if (!seen.has(k)) seen.set(k, new Set());
+      seen.get(k)!.add(p.owner_id);
+    }
+    for (const o of all) {
+      const k = o.name.toLowerCase();
+      if (!seen.has(k)) seen.set(k, new Set());
+      seen.get(k)!.add(o.id);
+    }
+    return new Set([...seen].filter(([, ids]) => ids.size > 1).map(([k]) => k));
+  }, [points, all]);
+  const ownerSaid = (p: PointRow) => {
+    if (!sharedName.has(p.owner.toLowerCase())) return p.owner;
+    const m = meterById.get(p.owner_id);
+    return `${p.owner} (${[p.building, m?.meter_id ? `meter ID ${m.meter_id}` : ""].filter(Boolean).join(", ")})`;
+  };
   const pointRows = useMemo<FindRow[]>(
     () =>
       (everyPoint ? points.filter((p) => p.id !== form?.id) : own).map((p) => ({
         id: p.id,
         name: p.name,
         group: p.owner_id === form?.owner ? "own" : p.owner_kind === "room" ? "location" : p.owner_kind === "loop" || p.owner_kind === "system" ? "collection" : p.owner_kind,
-        detail: [p.owner_id === form?.owner ? "" : p.owner, p.class_label !== p.name ? p.class_label : ""].filter(Boolean).join(" · "),
+        detail: [p.owner_id === form?.owner ? "" : ownerSaid(p), p.class_label !== p.name ? p.class_label : ""].filter(Boolean).join(" · "),
         end: [p.unit ?? "no unit", p.store === "flowing" ? "" : p.store].filter(Boolean).join(" · "),
         dim: p.store !== "flowing",
-        hay: `${p.owner} ${p.class_label} ${p.unit ?? ""} ${p.device_name ?? ""}`,
+        hay: `${p.owner} ${p.building} ${meterById.get(p.owner_id)?.meter_id ?? ""} ${p.class_label} ${p.unit ?? ""} ${p.device_name ?? ""}`,
       })),
-    [points, own, everyPoint, form?.owner, form?.id],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [points, own, everyPoint, form?.owner, form?.id, sharedName, meterById],
   );
   async function draw() {
     if (!form) return;
@@ -382,7 +513,12 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
                     <a className="link">{p.name}</a>
                     {p.unit ? <span className="muted"> · {p.unit}</span> : null}
                   </td>
-                  <td>{p.owner}</td>
+                  <td>
+                    {p.owner}
+                    {meterById.get(p.owner_id) && sharedName.has(p.owner.toLowerCase()) ? (
+                      <div className="muted">{[meterById.get(p.owner_id)!.building?.name, meterById.get(p.owner_id)!.meter_id].filter(Boolean).join(" · ")}</div>
+                    ) : null}
+                  </td>
                   <td className="mono vp-formula">
                     {p.formula}
                     {p.template ? (
@@ -469,6 +605,12 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
                 onChoose={(o) => setForm({ ...form, owner: o.id })}
               />
             )}
+            {meterCtx?.meter ? (
+              <>
+                <span />
+                <MeterAround ctx={meterCtx} canAdd={mayEdit} onAdd={(f) => insert(f)} hasTotals={offers.proposals.some((o) => o.owner === meterCtx.meter!.id)} />
+              </>
+            ) : null}
             <label>What it is</label>
             <ClassPicker kind="Point" value={form.cls} placeholder="type to find a Brick point name" onChange={(c) => setForm({ ...form, cls: c, name: form.name || c?.label || "" })} />
             <label htmlFor="vp-name">Name</label>
@@ -477,7 +619,9 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
             <span data-tip="the unit of the result. Plenum does not convert inside a formula">
               <UnitPicker value={form.unit} placeholder="the unit of the result" onChange={(u) => setForm({ ...form, unit: u })} />
             </span>
-            <label htmlFor="vp-step">One value every</label>
+            <label htmlFor="vp-step" data-tip="left as it is: the longest interval among the points it reads; for points from a sync source, how far apart their samples are. Each point counts at a step if its latest sample is within three steps">
+              One value every
+            </label>
             <select id="vp-step" value={form.step} disabled={!mayEdit} onChange={(e) => setForm({ ...form, step: e.target.value })}>
               {STEPS.map(([v, words]) => (
                 <option key={v} value={v}>
@@ -524,8 +668,26 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
                     </>
                   }
                 />
-                <span className="muted">+ - * / ( ) abs( ) min( , ) max( , )</span>
               </div>
+              <details className="vp-syntax">
+                <summary className="muted">What a formula can use</summary>
+                <ul>
+                  <li>
+                    Points in square brackets: <code>[Point name]</code> for one of its own, <code>[Owner: Point name]</code> for another's. The owner can be its name, its meter ID, or{" "}
+                    <code>Name (Building)</code> when several share the name.
+                  </li>
+                  <li>
+                    Numbers, <code>+ - * /</code> and parentheses; <code>abs(x)</code>, <code>min(a, b)</code>, <code>max(a, b)</code>.
+                  </li>
+                  <li>
+                    <code>true</code>/<code>false</code> and <code>on</code>/<code>off</code> read as 1/0, and so does a true/false point.
+                  </li>
+                  <li>At most 12 points; virtual points reading virtual points at most 5 deep. Nothing else: no comparisons, no if.</li>
+                  <li>
+                    Examples: <code>[Meter A: Energy] + [Meter B: Energy] - [Meter C: Energy]</code>, <code>max([Pump 1: Speed], [Pump 2: Speed]) / 100</code>
+                  </li>
+                </ul>
+              </details>
             </div>
           </div>
 
@@ -541,8 +703,19 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
             ) : (
               <>
                 <div>
-                  Reads {check.inputs.map((i) => `${i.owner}: ${i.name}${i.unit ? ` (${i.unit})` : ""}`).join(", ")}; one value every {every(check.step_s)}.
+                  Reads {check.inputs.map((i) => `${i.written && i.written.includes(":") ? i.written : `${i.owner}: ${i.name}`}${i.unit ? ` (${i.unit})` : ""}`).join(", ")}; one value every {every(check.step_s)}.
                 </div>
+                {check.inputs.some((i) => i.synced_every_s) ? (
+                  <div className="muted" data-testid="vp-synced">
+                    From a sync source:{" "}
+                    {check.inputs
+                      .filter((i) => i.synced_every_s)
+                      .map((i) => `${i.name}, a sample about every ${every(i.synced_every_s!)}`)
+                      .join("; ")}
+                    . Suggested: one value every {every(check.suggested_step_s ?? check.step_s)}, to match the source.
+                    {form.step && check.suggested_step_s && Number(form.step) !== check.suggested_step_s ? " A shorter step repeats values; a longer one skips samples." : ""} Steps worked out before late samples arrive are gaps at first, and are worked out again when the samples come.
+                  </div>
+                ) : null}
                 {check.notes.map((n) => (
                   <div key={n} className="warn">
                     {n[0].toUpperCase() + n.slice(1)}.

@@ -281,7 +281,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
         if formula is not None:
             from plenum.ops import virtual
 
-            row["formula"] = virtual.shown(formula, virtual._inputs(cur, inputs), owner_id)
+            row["formula"] = virtual.shown(formula, virtual._inputs(cur, inputs), owner_id, cur)
         setup = {"point_id": pid, "setup": model.setups[building][pid]}
         if keep:
             setup["keep"] = keep

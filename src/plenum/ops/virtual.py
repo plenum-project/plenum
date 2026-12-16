@@ -43,6 +43,7 @@ Like every edit, a dry run unless `commit=True`.
 from __future__ import annotations
 
 import datetime as dt
+import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -61,6 +62,12 @@ MAX_INPUTS = 12  # points one formula may read
 MAX_DEPTH = 5  # a virtual point reading a virtual point reading ...
 DEFAULT_STEP_S = 300
 STEPS = (60, 300, 900, 1800, 3600, 86400)  # what the page offers; any 1..86400 is taken
+SYNTAX = (
+    "a formula can use: points in [square brackets], numbers, + - * /, ( ), "
+    "abs(x), min(a, b), max(a, b), and true/false or on/off read as 1/0; "
+    f"at most {MAX_INPUTS} points, and virtual points reading virtual points "
+    f"at most {MAX_DEPTH} deep"
+)
 
 
 def parse(text: str) -> fx.Formula:
@@ -108,9 +115,74 @@ def _owner_building(cur: psycopg.Cursor, owner_id: str, places: dict) -> str | N
     return places[place].building if place in places else None
 
 
+def _building_name(cur: psycopg.Cursor, owner_id: str, places: dict) -> str | None:
+    b = _owner_building(cur, owner_id, places)
+    return places[b].name if b in places else None
+
+
+_OWNED = (
+    "(exists (select 1 from equipment q where q.id = e.id) "
+    "or exists (select 1 from location l where l.id = e.id) "
+    "or exists (select 1 from collection c where c.id = e.id))"
+)
+
+
+def _owners_called(cur: psycopg.Cursor, text: str, places: dict) -> list[str]:
+    """The equipment, meters, loops and spaces `text` can mean as the owner in
+    [Owner: Point] (0.42.0): by name, by meter ID, by another name it goes
+    by, or as `Name (Building)`."""
+    cur.execute(
+        "select e.id::text from entity e where e.origin <> 'operator-removed' and "  # noqa: S608
+        + _OWNED
+        + " and (lower(e.name) = lower(%(t)s)"
+        " or exists (select 1 from identifier i where i.entity_id = e.id "
+        "            and i.source_system = 'meter-id' and lower(i.external_id) = lower(%(t)s))"
+        " or exists (select 1 from alt_name a where a.entity_id = e.id "
+        "            and lower(a.name) = lower(%(t)s)))",
+        {"t": text},
+    )
+    ids = [r[0] for r in cur.fetchall()]
+    m = re.fullmatch(r"(.+?)\s*\(([^()]+)\)", text)
+    if m:
+        name, building = m.group(1).strip(), m.group(2).strip().lower()
+        cur.execute(
+            "select e.id::text from entity e where e.origin <> 'operator-removed' and "  # noqa: S608
+            + _OWNED
+            + " and lower(e.name) = lower(%s)",
+            (name,),
+        )
+        for (oid,) in cur.fetchall():
+            if oid not in ids and (_building_name(cur, oid, places) or "").lower() == building:
+                ids.append(oid)
+    return ids
+
+
+def _meter_ids(cur: psycopg.Cursor, ids: list[str]) -> dict[str, str]:
+    cur.execute(
+        "select entity_id::text, external_id from identifier "
+        "where source_system = 'meter-id' and entity_id = any(%s::uuid[])",
+        (ids,),
+    )
+    return dict(cur.fetchall())
+
+
+def _which(cur: psycopg.Cursor, owner_ids: list[str], places: dict) -> str:
+    """The owners, said so a person can tell them apart."""
+    ids = _meter_ids(cur, owner_ids)
+    cur.execute("select id::text, name from entity where id = any(%s::uuid[])", (owner_ids,))
+    names = dict(cur.fetchall())
+    out = []
+    for oid in owner_ids:
+        where = [w for w in (_building_name(cur, oid, places), ids.get(oid)) if w]
+        where = [f"meter ID {w}" if w == ids.get(oid) else w for w in where]
+        out.append(f"{names.get(oid)} ({', '.join(where)})" if where else str(names.get(oid)))
+    return "; ".join(out)
+
+
 def _find(cur: psycopg.Cursor, ref: str, owner_id: str, building: str | None, places: dict):
     """The point a [name] means, for a virtual point on `owner_id` -> Input.
-    Raises ValueError in words."""
+    Raises ValueError in words. An owner whose name is shared is never
+    guessed (0.42.0): the person names it by meter ID or `Name (Building)`."""
     try:
         cur.execute(_POINT + " and p.id = %s", (str(uuid.UUID(ref)),))
         row = cur.fetchone()
@@ -124,30 +196,39 @@ def _find(cur: psycopg.Cursor, ref: str, owner_id: str, building: str | None, pl
     rows = cur.fetchall()
     if len(rows) == 1:
         return Input(*rows[0])
-    found: list[tuple] = []
     at = ref.find(":")
-    while at > 0 and not found:
+    while at > 0:
         own, name = ref[:at].strip(), ref[at + 1 :].strip()
-        if own and name:
-            cur.execute(
-                _POINT + " and lower(o.name) = lower(%s) and lower(e.name) = lower(%s)",
-                (own, name),
-            )
-            found = cur.fetchall()
         at = ref.find(":", at + 1)
-    if len(found) > 1:
-        here = [r for r in found if _owner_building(cur, r[2], places) == building]
-        if len(here) != 1:
-            raise ValueError(
-                f"[{ref}] is in more than one building: give the point's id in the brackets"
-            )
-        found = here
-    if not found:
-        raise ValueError(
-            f"there is no point [{ref}]: write a point of the same owner by its name, "
-            "or another's as [Owner: Point name]"
+        if not (own and name):
+            continue
+        owners = _owners_called(cur, own, places)
+        if not owners:
+            continue
+        cur.execute(
+            _POINT + " and o.id = any(%s::uuid[]) and lower(e.name) = lower(%s)", (owners, name)
         )
-    return Input(*found[0])
+        found = cur.fetchall()
+        if len(found) == 1:
+            return Input(*found[0])
+        if len(found) > 1:
+            many = sorted({r[2] for r in found})
+            if len(many) == 1:
+                raise ValueError(
+                    f"{found[0][3]} has more than one point named {name}: "
+                    "add it with Add a point, which writes its id"
+                )
+            raise ValueError(
+                f"[{ref}]: {len(many)} owners called {own} have a point {name}: "
+                f"{_which(cur, many, places)}. Write the one you mean by its meter ID or as "
+                f"[Name (Building): {name}], or add it with Add a point"
+            )
+        cands = _which(cur, owners, places)
+        raise ValueError(f"[{ref}]: {cands} has no point named {name}")
+    raise ValueError(
+        f"there is no point [{ref}]: write a point of the same owner by its name, "
+        "or another's as [Owner: Point name]"
+    )
 
 
 def _inputs(cur: psycopg.Cursor, ids: list[str]) -> list[Input]:
@@ -158,14 +239,77 @@ def _inputs(cur: psycopg.Cursor, ids: list[str]) -> list[Input]:
             for i in ids]  # fmt: skip
 
 
-def _ref_names(inputs: list[Input], owner_id: str | None) -> list[str]:
-    return [i.name if i.owner_id == owner_id or i.gone else f"{i.owner}: {i.name}" for i in inputs]
+def _owner_texts(cur: psycopg.Cursor, owner_ids: list[str]) -> dict[str, str | None]:
+    """How each owner is written in [Owner: Point] (0.42.0): its name when no
+    other owner goes by it; else its meter ID; else `Name (Building)`; else
+    None, and the point is written by its id."""
+    owner_ids = sorted({o for o in owner_ids if o})
+    if not owner_ids:
+        return {}
+    cur.execute("select id::text, name from entity where id = any(%s::uuid[])", (owner_ids,))
+    names = dict(cur.fetchall())
+    cur.execute(
+        "select lower(e.name), count(*) from entity e "  # noqa: S608
+        "where e.origin <> 'operator-removed' and "
+        + _OWNED
+        + " and lower(e.name) = any(%s) group by 1",
+        ([n.lower() for n in names.values() if n],),
+    )
+    count = dict(cur.fetchall())
+    out: dict[str, str | None] = {}
+    places = None
+    for oid in owner_ids:
+        name = names.get(oid)
+        if name is None:
+            out[oid] = None
+            continue
+        if count.get(name.lower(), 0) <= 1:
+            out[oid] = name
+            continue
+        if places is None:
+            places = pm._places(cur)
+        b = _building_name(cur, oid, places)
+        tries = [_meter_ids(cur, [oid]).get(oid), f"{name} ({b})" if b else None]
+        out[oid] = next((t for t in tries if t and _owners_called(cur, t, places) == [oid]), None)
+    return out
 
 
-def shown(text: str, inputs: list[Input], owner_id: str | None) -> str:
+def _ref_names(
+    inputs: list[Input], owner_id: str | None, cur: psycopg.Cursor | None = None
+) -> list[str]:
+    """Each input as written in brackets. With `cur`, an owner whose name is
+    shared is written so that it cannot be mistaken (0.42.0)."""
+    texts = _owner_texts(cur, [i.owner_id for i in inputs if i.owner_id]) if cur else {}
+    out = []
+    for i in inputs:
+        if i.owner_id == owner_id or i.gone:
+            out.append(i.name)
+            continue
+        own = texts.get(i.owner_id, i.owner) if cur else i.owner
+        out.append(f"{own}: {i.name}" if own else i.id)
+    return out
+
+
+def ref_text(cur: psycopg.Cursor, point_id: str, owner_id: str | None) -> str:
+    """How a point is written in a formula for a virtual point on `owner_id`,
+    brackets included (Add a point, 0.42.0)."""
+    got = _inputs(cur, [point_id])
+    return f"[{_ref_names(got, owner_id, cur)[0]}]"
+
+
+def point_ref(conn: psycopg.Connection, owner: str, point: str) -> dict[str, str]:
+    """How `point` is written in a formula for a virtual point on `owner`."""
+    with conn.cursor() as cur:
+        _, target = _owner(cur, owner)
+        out = {"ref": ref_text(cur, point, target.id)}
+    conn.rollback()
+    return out
+
+
+def shown(text: str, inputs: list[Input], owner_id: str | None, cur=None) -> str:
     """A saved formula with its points' present names."""
     try:
-        return fx.written(parse(text), _ref_names(inputs, owner_id))
+        return fx.written(parse(text), _ref_names(inputs, owner_id, cur))
     except fx.FormulaError:
         return text
 
@@ -244,9 +388,41 @@ class Draft:
     problems: list[str] = field(default_factory=list)
 
 
+def synced_spacing(cur: psycopg.Cursor, ids: list[str]) -> dict[str, int]:
+    """For inputs that come from a sync source (another historian, MQTT,
+    Haystack; 0.42.0): how far apart their samples usually are, in seconds,
+    from the median gap of their latest samples. Such a point has no sampling
+    interval of its own, and its samples can arrive hours or days late."""
+    cur.execute(
+        """
+        select p.id::text, percentile_cont(0.5) within group (order by g.gap)
+        from point p
+        join connection_point cp on cp.id = p.connection_point_id
+        join connection k on k.id = cp.connection_id
+        join acquisition_node n on n.id = k.node_id and n.kind = 'sync'
+        join volttron.topics t on t.topic_name = p.topic
+        cross join lateral (
+            select extract(epoch from d.ts - lag(d.ts) over (order by d.ts)) as gap
+            from (select ts from volttron.data where topic_id = t.topic_id
+                  order by ts desc limit 50) d
+        ) g
+        where p.id = any(%s::uuid[]) and g.gap > 0
+        group by p.id
+        """,
+        (ids,),
+    )
+    return {pid: int(round(gap)) for pid, gap in cur.fetchall() if gap}
+
+
+def _snap(seconds: int) -> int:
+    """The step the page offers that is the nearest at or above `seconds`."""
+    return next((s for s in STEPS if s >= seconds * 0.95), STEPS[-1])
+
+
 def default_step(cur: psycopg.Cursor, ids: list[str]) -> int:
-    """The longest interval among the inputs' published sampling, or five
-    minutes when none has one."""
+    """The longest interval among the inputs' published sampling; for an
+    input from a sync source, the spacing of its samples, rounded up to a
+    step the page offers (0.42.0); five minutes when none says."""
     cur.execute(
         "select max(coalesce((ps.row ->> 'sample_interval_s')::int, v.step_s)) "
         "from unnest(%s::uuid[]) as i(id) "
@@ -255,7 +431,11 @@ def default_step(cur: psycopg.Cursor, ids: list[str]) -> int:
         (ids,),
     )
     got = cur.fetchone()[0]
-    return max(int(got), 1) if got else DEFAULT_STEP_S
+    synced = synced_spacing(cur, ids)
+    longest = int(got) if got else 0
+    if synced:
+        longest = max(longest, _snap(max(synced.values())))
+    return max(longest, 1) if longest else DEFAULT_STEP_S
 
 
 def draft(
@@ -271,7 +451,7 @@ def draft(
     try:
         d.formula = parse(text)
     except fx.FormulaError as exc:
-        d.problems.append(str(exc))
+        d.problems.append(f"{exc}. {SYNTAX[0].upper()}{SYNTAX[1:]}")
         return d
     if not d.formula.refs:
         d.problems.append("the formula reads no point: name at least one in [square brackets]")
@@ -302,7 +482,7 @@ def draft(
     d.step_s = step_s if step_s is not None else default_step(cur, ids)
     if not 1 <= d.step_s <= 86400:
         d.problems.append("the step is between 1 second and 1 day")
-    d.shown = fx.written(d.formula, _ref_names(d.inputs, owner_id))
+    d.shown = fx.written(d.formula, _ref_names(d.inputs, owner_id, cur))
     if _mixed(d.formula.tree, [i.unit for i in d.inputs]):
         units = sorted({i.unit for i in d.inputs if i.unit})
         d.notes.append(
@@ -457,7 +637,7 @@ def _set(
                 cur,
                 formula
                 if formula is not None
-                else shown(old_formula, _inputs(cur, old_inputs), owner_id),
+                else shown(old_formula, _inputs(cur, old_inputs), owner_id, cur),
                 owner_id,
                 step_s if step_s is not None else (old_step if formula is None else None),
                 pid,
@@ -514,7 +694,7 @@ def _set(
             before["class"], after["class"] = curie, new_curie
         if new_unit != old_unit:
             before["unit"], after["unit"] = old_unit, new_unit
-        was_shown = shown(old_formula, _inputs(cur, old_inputs), owner_id)
+        was_shown = shown(old_formula, _inputs(cur, old_inputs), owner_id, cur)
         if d is not None:
             if d.shown != was_shown or [i.id for i in d.inputs] != old_inputs:
                 before["formula"], after["formula"] = was_shown, d.shown
@@ -599,7 +779,8 @@ def remove_virtual_point(
             result.problems.append(why)
             return _finish(conn, result, commit)
         owner_id = next(o for o in row[4:] if o)
-        result.before = {"name": name, "formula": shown(row[0], _inputs(cur, row[1]), owner_id)}
+        was = shown(row[0], _inputs(cur, row[1]), owner_id, cur)
+        result.before = {"name": name, "formula": was}
         _log(cur, owner_id, "remove", {"point": pid, **result.before}, {}, by, note)
         cur.execute(
             "update virtual_point_formula set to_at = now() where point_id = %s and to_at is null",
@@ -726,7 +907,7 @@ def virtual_points(
                     owner=owner,
                     building_id=b,
                     building=places[b].name if b in places else None,
-                    formula=shown(text, inputs, owner_id),
+                    formula=shown(text, inputs, owner_id, cur),
                     inputs=inputs,
                     step_s=step,
                     state=state,
@@ -760,14 +941,27 @@ def check_formula(
             conn.rollback()
             return {"ok": False, "problems": [str(exc)], "notes": [], "inputs": []}
         d = draft(cur, formula, target.id, step_s, point)
+        ids = [i.id for i in d.inputs]
+        synced = synced_spacing(cur, ids) if ids else {}
+        suggested = default_step(cur, ids) if ids and not d.problems else None
+        written = _ref_names(d.inputs, target.id, cur) if d.inputs else []
     conn.rollback()
     return {
         "ok": not d.problems,
         "formula": d.shown,
         "step_s": d.step_s,
+        "suggested_step_s": suggested,
         "inputs": [
-            {"id": i.id, "name": i.name, "owner": i.owner, "unit": i.unit, "virtual": i.virtual}
-            for i in d.inputs
+            {
+                "id": i.id,
+                "name": i.name,
+                "owner": i.owner,
+                "unit": i.unit,
+                "virtual": i.virtual,
+                "synced_every_s": synced.get(i.id),
+                "written": written[n],  # as the formula writes it: [written]
+            }
+            for n, i in enumerate(d.inputs)
         ],
         "notes": d.notes,
         "problems": d.problems,
@@ -804,6 +998,142 @@ def published(cur: psycopg.Cursor, setups: dict[str, str]) -> None:
         )
 
 
+# --- a meter on the form (0.42.0) ------------------------------------------------
+
+
+def meter_context(
+    conn: psycopg.Connection, owner: str, brick_class: str | None = None
+) -> dict[str, Any]:
+    """What a person writing a meter's formula needs without leaving the
+    form: the meter above it, the meters under it with what each measures
+    and its points (each written as the formula would write it), the
+    formula adding the submeters' points of one kind (`brick_class`, or the
+    one kind every submeter has), and for a meter marked virtual why no
+    total is suggested. `meter` is null when the owner is not a meter."""
+    from plenum.ops.utilities import utilities
+
+    u = utilities(conn)
+    by_id = {m.id: m for m in u.meters}
+    with conn.cursor() as cur:
+        try:
+            _, target = _owner(cur, owner)
+        except ValueError as exc:
+            conn.rollback()
+            return {"meter": None, "problems": [str(exc)]}
+        m = by_id.get(target.id)
+        if m is None:
+            conn.rollback()
+            return {"meter": None}
+
+        def said(x) -> dict[str, Any]:
+            full = by_id.get(x.id)
+            return {
+                "id": x.id,
+                "name": x.name,
+                "building": full.building.name if full and full.building else None,
+                "meter_id": full.meter_id if full else None,
+                "utility": full.utility_label if full else None,
+                "virtual": bool(full and full.virtual),
+            }
+
+        subs = [s.id for s in m.submeters]
+        cur.execute(
+            """
+            select p.id::text, p.equipment_id::text, e.name, b.curie,
+                   coalesce(b.label, replace(b.local_name, '_', ' ')), p.unit, p.kind
+            from point p
+            join entity e on e.id = p.id
+            join brick_class b on b.iri = e.brick_class
+            where p.equipment_id = any(%s::uuid[]) and e.origin <> 'operator-removed'
+            order by e.name
+            """,
+            (subs,),
+        )
+        rows = cur.fetchall()
+        texts = _owner_texts(cur, subs)
+    conn.rollback()
+
+    def ref(pid: str, owner_id: str, name: str) -> str:
+        own = texts.get(owner_id)
+        return f"[{own}: {name}]" if own else f"[{pid}]"
+
+    points: dict[str, list[dict[str, Any]]] = {s: [] for s in subs}
+    for pid, oid, name, curie, label, unit, kind in rows:
+        points[oid].append(
+            {"id": pid, "name": name, "brick_class": curie, "class_label": label,
+             "unit": unit, "kind": kind, "ref": ref(pid, oid, name)}
+        )  # fmt: skip
+    submeters = []
+    for s in m.submeters:
+        full = by_id.get(s.id)
+        submeters.append(
+            {**said(s), "measures": [x.name for x in (full.meters if full else [])],
+             "points": points.get(s.id, [])}
+        )  # fmt: skip
+
+    # the submeters' usage: one point of the same kind on each
+    numeric = {s: [p for p in ps if p["kind"] == "number"] for s, ps in points.items()}
+    shared = None
+    if subs:
+        # over the submeters that have points: one with none is said as missing
+        kinds = [{p["brick_class"] for p in numeric[s]} for s in subs if numeric[s]]
+        shared = sorted(set.intersection(*kinds)) if kinds else []
+    usage: dict[str, Any] | None = None
+    if subs:
+        kind = brick_class or (shared[0] if shared and len(shared) == 1 else None)
+        if kind is None:
+            usage = {"formula": None, "missing": [], "note": (
+                "choose What it is first: the meters under it read more than one kind "
+                "of value" if shared else "the meters under it have no kind of value in common"
+            )}  # fmt: skip
+        else:
+            picked, missing = [], []
+            for s in m.submeters:
+                one = [p for p in numeric[s.id] if p["brick_class"] == kind]
+                if len(one) == 1:
+                    picked.append(one[0])
+                else:
+                    missing.append(s.name)
+            note = None
+            if missing:
+                note = f"no single point of that kind on {', '.join(missing)}"
+            if len(picked) > MAX_INPUTS:
+                note = f"{len(picked)} points: a formula reads at most {MAX_INPUTS}"
+                picked = []
+            units = {p["unit"] for p in picked}
+            if len(units) > 1:
+                said = ", ".join(sorted(x or "none" for x in units))
+                note = f"the points are in different units ({said}): Plenum does not convert"
+            usage = {
+                "brick_class": kind,
+                "formula": " + ".join(p["ref"] for p in picked) or None,
+                "missing": missing,
+                "note": note,
+            }
+
+    why = None
+    if m.virtual:
+        empty = [s.name for s in m.submeters if not numeric.get(s.id)]
+        if not m.submeters:
+            why = "it has no meters under it on Utilities yet, so there is nothing to add up"
+        elif empty:
+            why = (
+                "a total is suggested once every meter under it has points: "
+                f"{', '.join(empty)} {'has' if len(empty) == 1 else 'have'} none yet"
+            )
+        elif not shared:
+            why = "the meters under it have no kind of value in common to add up"
+        else:
+            why = None  # a suggestion is there, or the meter already has those points
+    return {
+        "meter": said(m),
+        "parent": said(m.submeter_of) if m.submeter_of else None,
+        "submeters": submeters,
+        "usage": usage,
+        "why_no_total": why,
+    }
+
+
 # --- building totals --------------------------------------------------------------
 
 
@@ -826,7 +1156,7 @@ def total_proposals(conn: psycopg.Connection, building: str | None = None) -> di
             cur.execute(
                 """
                 select p.equipment_id::text, o.name, e.name, b.curie,
-                       coalesce(b.label, replace(b.local_name, '_', ' ')), p.unit
+                       coalesce(b.label, replace(b.local_name, '_', ' ')), p.unit, p.id::text
                 from point p
                 join entity e on e.id = p.id
                 join entity o on o.id = p.equipment_id
@@ -839,11 +1169,15 @@ def total_proposals(conn: psycopg.Connection, building: str | None = None) -> di
             )
             mine: set[str] = set()
             by_class: dict[str, list[tuple]] = {}
-            for owner_id, owner, name, curie, label, unit in cur.fetchall():
+            got = cur.fetchall()
+            texts = _owner_texts(cur, [r[0] for r in got if r[0] != m.id])
+            for owner_id, _owner_name, name, curie, label, unit, pid in got:
                 if owner_id == m.id:
                     mine.add(curie)
                 else:
-                    by_class.setdefault(curie, []).append((owner_id, owner, name, label, unit))
+                    own = texts.get(owner_id)
+                    ref = f"{own}: {name}" if own else pid
+                    by_class.setdefault(curie, []).append((owner_id, ref, name, label, unit))
             for curie, rows in by_class.items():
                 if curie in mine:
                     continue
@@ -870,7 +1204,7 @@ def total_proposals(conn: psycopg.Connection, building: str | None = None) -> di
                         "class_label": rows[0][3],
                         "name": rows[0][3],
                         "unit": rows[0][4],
-                        "formula": " + ".join(f"[{r[1]}: {r[2]}]" for r in rows),
+                        "formula": " + ".join(f"[{r[1]}]" for r in rows),
                     }
                 )
     conn.rollback()
