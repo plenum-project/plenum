@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A reference sender for a Plenum sync source (Plenum 0.30.0).
+"""A reference sender for a Plenum sync source (Plenum 0.30.0; past data 0.41.0).
 
 A sync source is a system that already holds samples with their own times.
 A sender is the small program on that system's side that sends them to
@@ -27,7 +27,18 @@ What it does on each run:
    (`POST /api/sync/samples`), oldest first, in parts. A sample older than
    `keep_from` is not sent: Plenum does not take it here. Years of history
    go to the landing table in the analytics store (docs/publish.md,
-   History import).
+   History import);
+4. when a person has asked Plenum for past data (the answer of step 2 has
+   `past`), asks which month to send (`GET /api/sync/past`), writes that
+   month's samples of the ids it is given to the landing table in the
+   store, and says so (`POST /api/sync/past`). One month a run. This step
+   needs the store's address and an account that may insert into the
+   landing table:
+
+    export PLENUM_STORE_URL=http://store.example.org:8123
+    export PLENUM_STORE_DATABASE=plenum
+    export PLENUM_STORE_USER=history_sender
+    export PLENUM_STORE_PASSWORD=...
 """
 
 from __future__ import annotations
@@ -42,7 +53,7 @@ import time
 import urllib.error
 import urllib.request
 
-SENDER = "sync_sender.py 1 (reference)"
+SENDER = "sync_sender.py 2 (reference)"
 POINTS_A_CALL = 2000
 SAMPLES_A_CALL = 20000
 
@@ -103,7 +114,7 @@ def send_points(path: str) -> None:
         print(f"  units Plenum does not know yet: {', '.join(got['unmapped_units'])}")
 
 
-def send_samples(path: str) -> int:
+def send_samples(path: str) -> tuple[int, bool]:
     want = call("GET", "/api/sync/wanted")
     keep_from = when(want["keep_from"])
     marks = {
@@ -153,7 +164,80 @@ def send_samples(path: str) -> int:
     print(f"samples: {len(marks)} bound points, {sent} new samples taken")
     if too_old:
         print(f"  {too_old} samples are older than Plenum takes here: use history import for them")
-    return want["interval_s"]
+    return want["interval_s"], bool(want.get("past"))
+
+
+def to_store(statement: str, rows: str = "") -> None:
+    """One statement to the analytics store over HTTP, with rows after it."""
+    request = urllib.request.Request(  # noqa: S310 - the address is the operator's own
+        os.environ["PLENUM_STORE_URL"].rstrip("/") + "/",
+        method="POST",
+        data=(statement + "\n" + rows).encode(),
+        headers={
+            "X-ClickHouse-User": os.environ.get("PLENUM_STORE_USER", "default"),
+            "X-ClickHouse-Key": os.environ.get("PLENUM_STORE_PASSWORD", ""),
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=600) as answer:  # noqa: S310
+            answer.read()
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"the store answered {exc.code}: {exc.read().decode()[:300]}") from exc
+
+
+def send_past(path: str) -> bool:
+    """One month of the past data a person asked Plenum for. Plenum names the
+    month and the ids; the rows go to the landing table as an id, a time and
+    a value, and Plenum copies them to the points that claim the ids. Sending
+    a month twice does no harm. -> whether a month was sent."""
+    ask = call("GET", "/api/sync/past")
+    if not ask.get("request"):
+        return False
+    report = {"sender": SENDER, "request": ask["request"], "month": ask["month"]}
+    try:
+        if not os.environ.get("PLENUM_STORE_URL"):
+            raise RuntimeError("this sender has no store settings (PLENUM_STORE_URL)")
+        start, end, ids = when(ask["from"]), when(ask["until"]), set(ask["ids"])
+        lines, earliest = [], None
+        with open(path, newline="") as f:
+            for row in csv.DictReader(f):
+                if row["id"] not in ids or (row.get("group") or "") != ask["group"]:
+                    continue
+                ts = when(row["ts"])
+                earliest = ts if earliest is None else min(earliest, ts)
+                if not start <= ts < end:
+                    continue
+                v = value(row["value"])
+                column = (
+                    "val_bool"
+                    if isinstance(v, bool)
+                    else "val_num"
+                    if isinstance(v, float)
+                    else "val_str"
+                )
+                lines.append(
+                    json.dumps(
+                        {
+                            "source_id": row["id"],
+                            "ts": ts.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3],
+                            column: v,
+                            "sender": SENDER,
+                        }
+                    )
+                )
+        if lines:
+            table = f"{os.environ.get('PLENUM_STORE_DATABASE', 'plenum')}.{ask['table']}"
+            to_store(f"INSERT INTO {table} FORMAT JSONEachRow", "\n".join(lines))
+        report["rows"] = len(lines)
+        if earliest is not None:
+            # the oldest sample held: Plenum does not ask for the months before it
+            report["earliest"] = earliest.isoformat().replace("+00:00", "Z")
+        print(f"past data: {ask['group'] or '(no group)'} {ask['month']}: {len(lines)} rows sent")
+    except (RuntimeError, OSError) as exc:
+        report["error"] = str(exc)  # Plenum stops the request and shows this to a person
+        print(f"past data: {ask['month']} not sent: {exc}")
+    call("POST", "/api/sync/past", report)
+    return True
 
 
 def main() -> int:
@@ -170,10 +254,13 @@ def main() -> int:
             return 2
     while True:
         send_points(args.points)
-        interval_s = send_samples(args.samples)
+        interval_s, past = send_samples(args.samples)
+        if past:
+            past = send_past(args.samples)
         if not args.loop:
             return 0
-        time.sleep(interval_s)
+        # while past data is being brought in, a month a minute; else Plenum's pace
+        time.sleep(60 if past else interval_s)
 
 
 if __name__ == "__main__":

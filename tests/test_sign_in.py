@@ -25,6 +25,7 @@ PUBLIC = {
     "/api/sync/wanted",
     "/api/sync/points",
     "/api/sync/samples",
+    "/api/sync/past",
     "/api/ping",
 }
 

@@ -4716,3 +4716,36 @@ got there.
     nothing to convert: the number is the same. The rule names that pair
     rather than dropping the quantity test, which still keeps volts from
     amps.
+
+
+- **2026-12-15, 0.41.0: past data is asked for in Plenum, and the sender
+  picks the request up.** Bringing a building's years in took a person at
+  the source to run the sender for a span, and a person at Plenum to copy.
+  - **Plenum does not reach into the source.** It holds the request and the
+    sender asks, as with Learn (0.30.2). A sync source is a system Plenum
+    has no login to, and that stays so.
+  - **The rows still go straight to the store.** A request changes who
+    starts the work, not where the samples travel: hundreds of millions of
+    rows a building-year do not pass through the web service. So a sender
+    keeps its own account in the store, and Plenum hands out no store
+    credentials.
+  - **Which points is not a new mapping.** A published point claims a
+    source id by its historian id, and binding fills that in. The request
+    asks for exactly those ids, so a point that is bound, or that carries
+    the source's id, has its past data found with nothing more said, and
+    nothing is read that no point would take.
+  - **A month at a time, newest first, each copied as it lands.** A month is
+    the unit the landing table and the copy already work in. Newest first
+    shows the recent past soonest and leaves no hole when a request is
+    cancelled.
+  - **A month is handed out again until it is reported.** The sender keeps
+    no state for this either. Sending a month twice costs time and nothing
+    else.
+  - **How far back each point was sent is kept**, so that binding fifty
+    more points and asking again reads fifty points and not the site.
+  - **A failure stops the request and waits for a person.** A store that
+    refuses will refuse the next month too; trying each month in turn would
+    only spend the source's time.
+  - **A dry run of a copy counts in the store.** It used to report the
+    landing rows and no number of samples, which read as "nothing to add"
+    when a month had been copied before.

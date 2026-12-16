@@ -45,6 +45,9 @@ class PlenumSync
   ** A person asked Plenum for the point list (Learn) since the last one.
   Bool pointsAsked := false
 
+  ** A person asked Plenum for past data and a month of it waits.
+  Bool pastAsked := false
+
   new make(HxContext cx, PlenumConfig cfg)
   {
     this.cx  = cx
@@ -60,6 +63,7 @@ class PlenumSync
       every := want["interval_s"] as Num
       if (every != null) intervalS = every.toInt.max(60)
       pointsAsked = want["send_points"] == true
+      pastAsked   = want["past"] != null
       keepFrom := DateTime.fromIso((Str)want["keep_from"]).toUtc
       // Never past this run's start: a sample stamped ahead of the clock
       // would move Plenum's mark ahead and hide what comes before it.

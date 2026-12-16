@@ -73,6 +73,7 @@ _TABLE = {
     "history_copy": "History import",
     "history_start": "History import",
     "history_removal": "History import",
+    "history_request": "Past data",
     "wiki_page": "Wiki",
     "publish": "Publish",
     "brick_deviation": "Brick deviations",
@@ -107,6 +108,9 @@ NOT_KEPT = {
     "haystack_cursor": "written by the Haystack reader, with every request",
     "mqtt_broker_status": "written by the part of Plenum that runs its broker, every few seconds",
     "sync_list": "a point list that is still arriving",
+    "history_request_month": "a past data request's months, written as it goes; "
+    "`history_request` is kept",
+    "history_sent": "how far back each source point has been sent, written with every month",
     "quality_building": "written by the data quality job",
     "quality_point": "written by the data quality job",
     "quality_trust": "written by the data quality job",

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { can, useMe } from "./auth";
 import { CHANGED, syncApi, type SyncBoundPoint, type SyncSource, type SyncSourceWrite } from "./api";
+import { PastData } from "./PastData";
 import { Empty, Loading } from "./States";
 
 // Sync sources (0.30.0; docs/data-integration.md, Sync sources). A sync
@@ -54,7 +55,7 @@ function Token({ made, onClose }: { made: SyncSourceWrite; onClose: () => void }
             </tr>
             <tr>
               <td className="muted">The sender calls</td>
-              <td className="mono">/api/sync/points · /api/sync/wanted · /api/sync/samples</td>
+              <td className="mono">/api/sync/points · /api/sync/wanted · /api/sync/samples · /api/sync/past</td>
             </tr>
           </tbody>
         </table>
@@ -153,6 +154,7 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState<SyncSourceWrite | null>(null);
   const [pointsOf, setPointsOf] = useState<string | null>(null);
+  const [pastOf, setPastOf] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ code: string; scope: string } | null>(null);
 
   const load = useCallback(() => {
@@ -307,6 +309,13 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
                   <span className="muted"> · {n(s.groups)} {s.groups === 1 ? "site" : "sites"}</span>{" "}
                   <button className="small" data-tip="its points that are in the model" onClick={() => setPointsOf(pointsOf === s.code ? null : s.code)}>
                     Points
+                  </button>{" "}
+                  <button
+                    className="small"
+                    data-tip="bring in what the source holds from before: pick a site and how far back, and its sender sends it a month at a time"
+                    onClick={() => setPastOf(pastOf === s.code ? null : s.code)}
+                  >
+                    Past data
                   </button>
                   <div className="small" style={{ marginTop: 2 }}>
                   {s.points_asked_at ? (
@@ -398,6 +407,7 @@ export function SyncSourcesTool({ onDone }: { onDone: () => void }) {
       </p>
       {made && made.token ? <Token made={made} onClose={() => setMade(null)} /> : null}
     </div>
+    {list?.filter((s) => s.code === pastOf).map((s) => <PastData key={s.code} source={s} admin={admin} onClose={() => setPastOf(null)} />)}
     {list?.filter((s) => s.code === pointsOf).map((s) => <BoundPoints key={s.code} source={s} onClose={() => setPointsOf(null)} />)}
     </div>
   );

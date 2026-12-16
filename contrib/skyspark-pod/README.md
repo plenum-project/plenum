@@ -8,7 +8,7 @@ records and history in place, and does three things:
 |---|---|---|
 | The project's **point list** | Plenum (`/api/sync/points`) | `plenumHistoryPoints()` |
 | **New data** of the points a person bound in Plenum | Plenum (`/api/sync/samples`) | `plenumHistorySync()` |
-| **Past data**, years of it | The landing table in the analytics store | `plenumHistoryPast(points, start, end)` |
+| **Past data**, years of it | The landing table in the analytics store | Asked for in Plenum and sent by the scheduled `plenumHistorySync()` (0.41.0); by hand, `plenumHistoryPast(points, start, end)` |
 
 It keeps no state. Plenum holds how far each point has been received, so
 the pod can be stopped, moved or reinstalled without losing or repeating a
@@ -24,6 +24,7 @@ their history in one.
 - The built `plenumHistory.pod`, in this folder. You do not compile it.
 - For the point list and new data: Plenum 0.30.2 or later, reachable from
   the SkySpark server over HTTP(S), and a sync source's token.
+- For past data asked for in Plenum: Plenum 0.41.0 or later.
 - For past data only: the analytics store (ClickHouse) Plenum publishes to,
   reachable from the SkySpark server on its HTTP port, and a user that may
   `INSERT` into and `SELECT` from `history_landing`.
@@ -90,7 +91,28 @@ sent again once a day, so new and renamed points reach Plenum.
 Plenum takes samples here only as far back as it keeps them in Postgres
 (Settings, "Keep samples in Plenum"). Anything older is past data.
 
-**Send past data.**
+**Send past data: ask for it in Plenum (0.41.0).** In Plenum, on Data
+sources, Sync sources, click **Past data** on the source, pick a site and
+how far back, and click **Bring in past data**. Nothing is run here. The
+scheduled task's next run sees the request and sends one month of it,
+newest first, to the landing table; each later run sends the next month,
+and Plenum copies each month to its points as it arrives. Plenum names the
+points to send: the ones a published point there claims, so nothing is
+read that Plenum would not take. The task's answer says what it did:
+
+```
+pastData: 'East Campus' 2026-10 points=3918 written=36021440 err=0 elapsedMs=1012040; not due: next run in 540 s
+```
+
+This needs the `store…` settings, Plenum 0.41.0 or later and this pod at
+0.41.0 or later. While a month is being sent the task sends nothing else,
+so new data can run a month's reading behind (some minutes for a large
+site) until the request is done. If a month cannot be sent (the store
+refuses, a setting is missing), Plenum shows the reason on the request and
+waits for **Try again** there.
+
+**Send past data by hand.** The function still works, for a span or a
+filter Plenum does not ask for:
 
 ```
 plenumHistoryPast(null, 2024-01-01, 2025-01-01)          // every point

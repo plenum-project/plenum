@@ -80,6 +80,11 @@ const class PlenumHistoryFuncs
   ** minutes.  Pass true to run now whatever the pace.  The point list is
   ** sent again once a day (pointsEveryHours).
   **
+  ** The same schedule also carries past data a person asked for in Plenum
+  ** (Bring in past data): each run sends one month of it, newest first,
+  ** to the landing table, until the request is done.  That needs the
+  ** store settings (storeUri and the rest).
+  **
   @Axon { admin = true }
   static Str plenumHistorySync(Bool now := false)
   {
@@ -89,19 +94,31 @@ const class PlenumHistoryFuncs
     if (!now && nowMs < nextRunMs.val)
     {
       // Not time to send samples, but a person may have asked Plenum for
-      // the point list (Learn): one light call finds out.
+      // the point list (Learn) or for past data: one light call finds out.
       left := (nextRunMs.val - nowMs) / 1000
       notDue := "not due: next run in $left s (plenumHistorySync(true) runs now)"
       asked := false
-      try { asked = PlenumHttp.plenum(cfg, "/api/sync/wanted")["send_points"] == true }
+      past  := false
+      try
+      {
+        want := PlenumHttp.plenum(cfg, "/api/sync/wanted")
+        asked = want["send_points"] == true
+        past  = want["past"] != null
+      }
       catch (Err e) { return notDue + "; Plenum: ${e.msg}" }
-      if (!asked) return notDue
+      if (!asked && !past) return notDue
       if (!running.compareAndSet(false, true)) return "a run is still going"
       try
       {
-        res := PlenumPoints.send(cx, cfg)
-        pointsAtMs.val = nowMs
-        return "pointList (asked for in Plenum): " + res + "; " + notDue
+        out := notDue
+        if (asked)
+        {
+          res := PlenumPoints.send(cx, cfg)
+          pointsAtMs.val = nowMs
+          out = "pointList (asked for in Plenum): " + res + "; " + out
+        }
+        if (past) out = pastPart(cx, cfg) + out
+        return out
       }
       finally { running.val = false }
     }
@@ -126,9 +143,23 @@ const class PlenumHistoryFuncs
       }
       // A little early, so a task on the same interval does not skip a turn.
       nextRunMs.val = nowMs + sync.intervalS * 1000 - 30_000
-      return pointsPart + res
+      // Past data a person asked for in Plenum: one month a run, after the
+      // new samples, so the request is worked through between syncs.
+      pastLine := sync.pastAsked ? pastPart(cx, cfg) : ""
+      return pastLine + pointsPart + res
     }
     finally { running.val = false }
+  }
+
+  ** One month of past data that Plenum asked for, as a part of a run's line.
+  private static Str pastPart(HxContext cx, PlenumConfig cfg)
+  {
+    try
+    {
+      line := PlenumPast.asked(cx, cfg)
+      return line.isEmpty ? "" : line + "; "
+    }
+    catch (Err e) { return "pastData: ${e.msg}; " }
   }
 
   **

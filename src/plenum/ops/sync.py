@@ -918,6 +918,8 @@ def wanted(
     in the store, not here. `interval_s` is how long to wait before asking
     again. A point's `group` is the name the sender gave it, empty for a
     point it sent with none, whatever the group is called in Plenum now.
+    `past` is set when a person asked for past data and a month of it waits
+    (`ops.past`).
     Raises `Denied` for a token that is not a sync source's."""
     with conn.cursor() as cur:
         try:
@@ -961,6 +963,9 @@ def wanted(
         keep_from = _keep_from(cur)
         cur.execute("select now() at time zone 'UTC'")
         now = cur.fetchone()[0]
+        from plenum.ops import past
+
+        waiting = past.pending(cur, nid)
     conn.commit()
     return {
         "source": code,
@@ -972,6 +977,10 @@ def wanted(
         # has asked for the point list since the last whole one
         "scope": set_scope,
         "send_points": bool(send_points),
+        # a person asked for past data and a month of it waits for the sender
+        # (0.41.0, ops.past): {"request", "group", "month"}, or null. The sender
+        # then asks `past_next` what to send
+        "past": waiting,
         "points": points,
     }
 

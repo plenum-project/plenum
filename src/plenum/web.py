@@ -56,6 +56,7 @@ from plenum.ops import diagnostics as diagnostics_ops
 from plenum.ops import haystack as haystack_ops
 from plenum.ops import mqtt as mqtt_ops
 from plenum.ops import node_sync
+from plenum.ops import past as past_ops
 from plenum.ops import publish as publish_ops
 from plenum.ops import quality as quality_ops
 from plenum.ops import quality_auto as quality_auto_ops
@@ -184,6 +185,15 @@ class SyncSourceIn(BaseModel):
 
 class SyncSourceSetIn(BaseModel):
     scope: str | None = None
+    commit: bool = False
+
+
+class PastDataIn(BaseModel):
+    """Ask a sync source for its past data (ops.past)."""
+
+    site: str | None = None  # a site's name or id; none: every site with points ready
+    since: str | None = None  # the first month wanted, 2024-01; none: two years
+    again: bool = False
     commit: bool = False
 
 
@@ -658,9 +668,10 @@ def _me(who) -> dict:
 
 
 # What a sync source's sender calls, with its own token (0.30.0, ops/sync.py).
-SYNC_ROUTES = ("/api/sync/wanted", "/api/sync/points", "/api/sync/samples")
+SYNC_ROUTES = ("/api/sync/wanted", "/api/sync/points", "/api/sync/samples", "/api/sync/past")
 SYNC_SCOPE_HEADER = "X-Plenum-Sync-Scope"
 SYNC_BODY_MAX = 8 * 1024 * 1024  # one call of points or samples
+PAST_EVERY_S = 20  # how often the web app looks for a month of past data to copy
 
 
 def required_role(method: str, path: str) -> str | None:
@@ -1035,8 +1046,24 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             except Exception:  # noqa: BLE001, S110 - a missed minute is a gap on a chart
                 pass
 
+    # Past data (0.41.0): a month a sender has sent is copied to the points
+    # here, a little after it says so. One worker copies (past._LOCK), so a
+    # second web worker finds nothing to do.
+    def copy_past_forever() -> None:
+        while not stop_collecting.wait(PAST_EVERY_S):
+            try:
+                conn = connect(database_url)
+                try:
+                    past_ops.work(conn)
+                finally:
+                    conn.close()
+            except Exception:  # noqa: BLE001, S110 - the month stays sent and is tried again
+                pass
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        if os.environ.get("PLENUM_PAST_DATA", "on").strip().lower() != "off":
+            threading.Thread(target=copy_past_forever, name="plenum-past", daemon=True).start()
         collector = None
         if os.environ.get("PLENUM_DIAGNOSTICS", "on").strip().lower() != "off":
             collector = threading.Thread(
@@ -2719,6 +2746,35 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             lambda c: sync_ops.ask_points(c, code, by=_who(request), commit=body.commit).to_dict()
         )
 
+    # Bring in past data (0.41.0, ops/past.py): a person asks on the source,
+    # its sender picks the request up and sends a month at a time, and Plenum
+    # copies each month to the points. Asking is an admin's, like Learn: it
+    # sets the source system reading for hours.
+
+    @app.get("/api/sync-sources/{code}/past")
+    def sync_sources_past(code: str):
+        return run(lambda c: past_ops.past_data(c, code).to_dict())
+
+    @app.post("/api/sync-sources/{code}/past")
+    def sync_sources_past_ask(code: str, body: PastDataIn, request: Request):
+        return run(
+            lambda c: past_ops.ask_past(
+                c, code, body.site, body.since, body.again, by=_who(request), commit=body.commit
+            ).to_dict()
+        )
+
+    @app.post("/api/sync-sources/{code}/past/{rid}/cancel")
+    def sync_sources_past_cancel(code: str, rid: str, body: CommitIn, request: Request):
+        return run(
+            lambda c: past_ops.cancel_past(c, rid, by=_who(request), commit=body.commit).to_dict()
+        )
+
+    @app.post("/api/sync-sources/{code}/past/{rid}/retry")
+    def sync_sources_past_retry(code: str, rid: str, body: CommitIn, request: Request):
+        return run(
+            lambda c: past_ops.retry_past(c, rid, by=_who(request), commit=body.commit).to_dict()
+        )
+
     @app.post("/api/sync-sources/{code}/token")
     def sync_sources_token(code: str, body: CommitIn, request: Request):
         return run(
@@ -2949,6 +3005,20 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
         """Samples of bound points, with the source's own times."""
         return await _from_sender(
             request, lambda c, t, b, p, s: sync_ops.receive_samples(c, t, b, peer=p, scope=s)
+        )
+
+    @app.get("/api/sync/past")
+    async def sync_past_next(request: Request):
+        """The next month of past data to send, with the ids to send it for."""
+        return await _from_sender(
+            request, lambda c, t, _b, p, s: past_ops.past_next(c, t, peer=p, scope=s)
+        )
+
+    @app.post("/api/sync/past")
+    async def sync_past_report(request: Request):
+        """A month of past data is in the landing table (or could not be sent)."""
+        return await _from_sender(
+            request, lambda c, t, b, p, s: past_ops.past_report(c, t, b, peer=p, scope=s)
         )
 
     # --- Diagnostics (0.24.0, docs/diagnostics.md) --------------------------------

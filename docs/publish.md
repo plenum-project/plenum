@@ -779,6 +779,12 @@ a sender                    the store                    the store
 that can insert)            source id, time, value       point id, time, value
 ```
 
+From 0.41.0 a sync source's past data needs none of the steps below done
+by hand: a person asks on the source (**Past data**), its sender sends a
+month at a time, and Plenum runs this same copy for each month as it comes
+in (`data-integration.md`, Bring in past data). What follows is what that
+runs on, and the way for a file or any other sender.
+
 **The landing table**, `history_landing`, is the one table of the store
 that something other than Plenum writes to. Plenum makes it the first time
 history import is opened.
