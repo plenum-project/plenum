@@ -104,6 +104,33 @@ def test_what_cannot_be_corrected_says_why(bound):  # noqa: F811
     ]
 
 
+@needs_store
+def test_a_correction_opens_the_store_itself(real, monkeypatch):  # noqa: F811
+    """0.40.3: from the command line, the web app and an assistant's tools no
+    store is handed in, and the correction opens it. That path looked for
+    `open_store` in a module that does not have it."""
+    db, store, b, zat = real["db"], real["store"], real["building"], real["zat"]
+    values = [720.0 + (i % 7) for i in range(1800)]
+    _series(db, zat, values)
+    _series(db, real["zsp"], [72.0] * 1800)
+    _go(real)
+    assert ops.adjust_point(db, zat, divide=10, by="sam", commit=True).ok
+    assert pub.publish(db, "points", b, by="sam", commit=True, store=store).committed
+    opened = []
+    monkeypatch.setattr(pub, "open_store", lambda conn, actor=None: opened.append(actor) or store)
+    monkeypatch.setattr(store, "close", lambda: None)
+
+    dry = ops.correct_history(db, zat)
+    assert dry.ok and not dry.committed and dry.samples == 1800, dry.problems
+    done = ops.correct_history(db, zat, by="sam", commit=True)
+    assert done.ok and done.committed and done.samples == 1800, done.problems
+    assert [v for _, v, _ in _store_rows(real, zat)] == pytest.approx([v / 10 for v in values])
+    back = ops.undo_history(db, done.correction, by="sam", commit=True)
+    assert back.ok and back.committed, back.problems
+    assert [v for _, v, _ in _store_rows(real, zat)] == pytest.approx(values)
+    assert opened == ["adjust"] * 3
+
+
 def _store_rows(w, point):
     got = w["store"].query(
         "SELECT ts, val_num, quality FROM {db}.point_data "

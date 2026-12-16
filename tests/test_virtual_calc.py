@@ -90,6 +90,28 @@ def test_a_virtual_point_is_worked_out_from_its_inputs(real):  # noqa: F811
 
 
 @needs_store
+def test_the_run_after_the_stream_opens_the_store_itself(real, monkeypatch):  # noqa: F811
+    """0.40.3: the stream calls `run` with no store, and it opens one. That
+    path looked for `open_store` in a module that does not have it, so no
+    virtual point was ever worked out outside a test."""
+    db, zat, zsp = real["db"], real["zat"], real["zsp"]
+    values = _wiggle(1800)
+    _series(db, zat, values)
+    _series(db, zsp, [72.0] * 1800)
+    err = _make(real)
+    _go(real)
+    opened = []
+    monkeypatch.setattr(
+        pub, "open_store", lambda conn, actor=None: opened.append(actor) or real["store"]
+    )
+    monkeypatch.setattr(real["store"], "close", lambda: None)
+    r = virtual_calc.run(db)
+    assert r.ok and not any(p.error for p in r.points), r
+    assert opened == ["virtual"]
+    assert [v for _, v, _, _ in _rows(real, err)] == pytest.approx([v - 72.0 for v in values])
+
+
+@needs_store
 def test_a_missing_input_is_a_gap_that_closes_when_it_is_filled(real):  # noqa: F811
     db, store, zat = real["db"], real["store"], real["zat"]
     values = _wiggle(1800)
