@@ -93,7 +93,10 @@ def learn_distech(
             unit=o.units or None,
             writable=o.writable,
             description=o.description or None,
-            attributes={"rest_api": api},
+            # the names of its states, as the BACnet learner gives them (0.41.1): a
+            # multi-state point's in order, a binary point's as [inactive, active]
+            attributes={"rest_api": api}
+            | ({"enum_labels": list(o.states)} if getattr(o, "states", None) else {}),
         )
         for o in objects
     ]

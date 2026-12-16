@@ -274,3 +274,46 @@ def test_a_credential_belongs_to_one_kind_of_data_source(store):
         e.credential == "lakeside"
         for e in creds.credential_events(store, source_kind="distech-rest").events
     )
+
+
+def test_learn_carries_the_state_names_the_controller_gave(monkeypatch):
+    """0.41.1: what the controller client read as an object's states becomes the learned
+    point's enum labels, as the BACnet learner's does."""
+    import sys
+    import types
+    from dataclasses import dataclass
+
+    @dataclass
+    class Obj:
+        object_type: str
+        instance: int
+        name: str
+        description: str = ""
+        units: str = ""
+        writable: bool = False
+        states: tuple = ()
+
+    class Client:
+        def __init__(self, *a, **k):
+            pass
+
+        def detect(self):
+            return 1
+
+        def learn(self):
+            return [
+                Obj("multiStateValue", 1, "OccCmd", states=("Occupied", "Unoccupied", "Standby")),
+                Obj("binaryValue", 3, "Fan", states=("Off", "On")),
+                Obj("analogInput", 1, "SpaceTemp", units="°F"),
+                Obj("multiStateValue", 9, "NoNames"),
+            ]
+
+    mod = types.ModuleType("volttron.driver.interfaces.distech.client")
+    mod.EclypseClient, mod.EclypseError = Client, type("EclypseError", (Exception,), {})
+    monkeypatch.setitem(sys.modules, "volttron.driver.interfaces.distech.client", mod)
+    api, points = distech_learn.learn_distech(Target.parse("10.0.0.9"), "u", "p")
+    by = {p.name: p.attributes for p in points}
+    assert api == 1
+    assert by["OccCmd"]["enum_labels"] == ["Occupied", "Unoccupied", "Standby"]
+    assert by["Fan"]["enum_labels"] == ["Off", "On"]
+    assert "enum_labels" not in by["SpaceTemp"] and "enum_labels" not in by["NoNames"]

@@ -26,9 +26,10 @@ def test_discover_one_row_per_point_object(controller):
         if r["property"] == "units"
     ]
     assert {r["type"] for r in units_refs} == {"analogInput", "analogValue"}
-    # one describe RPM per object type present
+    # one describe RPM per object type present, and one more for the state names of each
+    # type that has states (binary, multi-state)
     rpm = [c for c in controller.calls if c[1].endswith("read-property-multiple")]
-    assert len(rpm) == 4
+    assert len(rpm) == 6
 
 
 def test_discover_filters_types(controller):

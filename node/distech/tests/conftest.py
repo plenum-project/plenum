@@ -67,12 +67,15 @@ class FakeController:
                 "presentValue": "active",
                 "statusFlags": "[,,,]",
                 "description": "",
+                "inactiveText": "Unoccupied",
+                "activeText": "Occupied",
             },
             ("multiStateValue", 2): {
                 "objectName": "Mode",
                 "presentValue": "Heating",
                 "statusFlags": "[,,,]",
                 "description": "",
+                "stateText": "[Off,Heating,Cooling]",
             },
             ("trendLog", 1): {"objectName": "TL1"},
         }
@@ -227,6 +230,11 @@ class FakeV2Controller(FakeController):
                 }
                 if "units" in props:
                     obj["units"] = V2_UNITS_OUT.get(props["units"], props["units"])
+                if "stateText" in props:
+                    obj["state-text"] = props["stateText"].strip("[]").split(",")
+                for camel, dashed in (("inactiveText", "inactive-text"), ("activeText", "active-text")):
+                    if camel in props:
+                        obj[dashed] = props[camel]
                 out[str(i)] = obj
             if not out and seg.endswith("s") is False:
                 return FakeResponse(404, "not found")

@@ -568,6 +568,7 @@ NULL`; a reader of history finds what every sample was in one table.
 | `owner_kind` | `equipment`, `meter`, `room`, `loop` or `system`. A meter's `owner_id` is its `meter.meter_id` |
 | `kind` | `number`, `bool`, `enum` or `string`: which value column of `point_data` holds its samples |
 | `unit` | From Plenum's unit list. Null for a point with no unit |
+| `states` | The names of the point's states, as the device gave them when it was learned, in JSON. For an `enum`, the number in `val_num` to its name: `{"1": "Occupied", "2": "Unoccupied"}`. For a `bool`: `{"false": "Off", "true": "On"}`. Null when Plenum does not know the names (0.41.1) |
 | `origin` | `device` (read from a device by Plenum, which stamps the time), `sync` (sent to Plenum by another system that holds it, with that system's times), `generated` (worked out by Plenum from other points) or `historian` (relayed from the existing historian, below) |
 | `sample_interval_s` | How often a sample of it is kept, in seconds: expect one row this often. Null when it is kept on change, and for a synced point, whose samples come at the source's own spacing |
 | `heartbeat_s` | Set for a point kept on change: a row when its value or a status flag changes, and at least this often. Null for a point on a fixed interval |
@@ -830,6 +831,10 @@ The rules:
   sample of its own: the oldest row in `point_data` whose source is not
   `historian`. A point with no sample of its own yet takes all of its
   history.
+  The copy of a month also takes out any copied sample found at or after
+  that time (`overlap` in the result; a dry run counts them). There are
+  none after a copy by 0.41.1 or later; a copy by an earlier release on a
+  host not kept in UTC stopped late by the host's offset.
 - **One point, one unit.** Where the landing rows carry a unit other than
   the point's, a number is converted by Plenum's unit table. A point whose
   history is in a unit that cannot be converted, or in more than one unit,

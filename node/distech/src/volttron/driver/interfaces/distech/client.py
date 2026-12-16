@@ -37,6 +37,7 @@ auth on every request (both APIs accept it). Retries on connection errors and 5x
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import time
@@ -168,6 +169,75 @@ def decode_present_value(object_type: str, value: Any) -> Any:
     return value
 
 
+def _state_name(item: Any) -> str:
+    if isinstance(item, dict):
+        item = next((item[k] for k in ("value", "text", "name") if k in item), "")
+    if item is None or isinstance(item, (dict, list, tuple)):
+        return ""
+    return str(item).strip().strip("\"'").strip()
+
+
+def decode_state_text(value: Any) -> tuple[str, ...]:
+    """The names of a multi-state object's states, in order (the first is state 1), from its
+    state-text property however the controller wrote it: a list, an object keyed by state
+    number, JSON in a string, or one string of names set apart by commas or semicolons, with
+    or without brackets around it. () when there is nothing to read, when it is an error, or
+    when it does not come apart into at least two names: a wrong name is worse than none."""
+    if value is None or is_error_value(value):
+        return ()
+    if isinstance(value, str):
+        text = value.strip()
+        if text[:1] in "[{":
+            try:
+                return decode_state_text(json.loads(text))
+            except ValueError:
+                pass
+        if len(text) >= 2 and text[0] + text[-1] in ("[]", "{}", "()"):
+            text = text[1:-1]
+        sep = ";" if ";" in text else ","
+        names = tuple(_state_name(part) for part in text.split(sep))
+        return names if len(names) >= 2 and any(names) else ()
+    if isinstance(value, dict):
+        numbered = sorted((int(k), v) for k, v in value.items() if str(k).isdigit())
+        if not numbered:
+            return ()
+        names = [""] * numbered[-1][0]
+        for n, v in numbered:
+            if n >= 1:
+                names[n - 1] = _state_name(v)
+        return tuple(names) if any(names) else ()
+    if isinstance(value, (list, tuple)):
+        names = tuple(_state_name(v) for v in value)
+        return names if any(names) else ()
+    return ()
+
+
+def _binary_names(inactive: Any, active: Any) -> tuple[str, ...]:
+    """(inactive text, active text) of a binary object, or () when the controller gave neither."""
+    off = "" if inactive is None or is_error_value(inactive) else _state_name(inactive)
+    on = "" if active is None or is_error_value(active) else _state_name(active)
+    return (off or "inactive", on or "active") if off or on else ()
+
+
+def _states(object_type: str, props: dict[str, Any]) -> tuple[str, ...]:
+    """An object's state names from its properties, whichever spelling they came back in."""
+    by = {_norm(str(k)): v for k, v in props.items()}
+    if object_type.startswith("multiState"):
+        return decode_state_text(by.get("statetext"))
+    if object_type.startswith("binary"):
+        return _binary_names(by.get("inactivetext"), by.get("activetext"))
+    return ()
+
+
+def state_properties(object_type: str) -> list[str]:
+    """The properties that name an object's states: none for an analog object."""
+    if object_type.startswith("multiState"):
+        return ["stateText"]
+    if object_type.startswith("binary"):
+        return ["inactiveText", "activeText"]
+    return []
+
+
 class EclypseError(Exception):
     def __init__(self, message: str, *, status: int | None = None, path: str | None = None):
         super().__init__(message)
@@ -186,6 +256,9 @@ class ObjectInfo:
     units: str  # display unit ('' when none)
     present_value: Any
     writable: bool
+    # the names of its states (0.41.1): a multi-state object's in order, the first being state 1;
+    # a binary object's as (inactive, active). () for an analog object, or when not given
+    states: tuple[str, ...] = ()
 
 
 class EclypseClient:
@@ -402,6 +475,7 @@ class EclypseClient:
             for e in self.read_property_multiple(refs):
                 if _norm(e["type"]) == _norm(t) and e["instance"] in got and e["value"] is not None:
                     got[e["instance"]][to_camel(e["property"])] = e["value"]
+        names = self._state_names_v1(t, instances, chunk)
         return [
             ObjectInfo(
                 object_type=t,
@@ -411,9 +485,31 @@ class EclypseClient:
                 units=_text(d.get("units")) if t.startswith("analog") else "",
                 present_value=decode_present_value(t, d.get("presentValue")),
                 writable=t in WRITABLE_TYPES,
+                states=names.get(n, ()),
             )
             for n, d in got.items()
         ]
+
+    def _state_names_v1(self, t: str, instances: list[int], chunk: int) -> dict[int, tuple[str, ...]]:
+        """The state names of every object of one type, by instance. Asked for apart from the
+        rest of Learn, so a controller that refuses the question still gets learned: the
+        points then simply have no names."""
+        props = state_properties(t)
+        if not props or not instances:
+            return {}
+        seen: dict[int, dict[str, Any]] = {}
+        try:
+            for i in range(0, len(instances), chunk):
+                refs = [
+                    {"type": t, "instance": n, "property": p} for n in instances[i : i + chunk] for p in props
+                ]
+                for e in self.read_property_multiple(refs):
+                    if _norm(e["type"]) == _norm(t) and e["value"] is not None:
+                        seen.setdefault(e["instance"], {})[e["property"]] = e["value"]
+        except EclypseError as e:
+            _log.warning("distech %s: no state names for %s (%s)", self.host, t, e)
+            return {}
+        return {n: s for n, d in seen.items() if (s := _states(t, d))}
 
     def _learn_v2(self, t: str, unmapped: set[str]) -> list[ObjectInfo]:
         try:
@@ -454,6 +550,7 @@ class EclypseClient:
                     units=units,
                     present_value=decode_present_value(t, obj.get("present-value")),
                     writable=t in WRITABLE_TYPES,
+                    states=_states(t, obj),
                 )
             )
         return out

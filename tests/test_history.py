@@ -179,6 +179,60 @@ def test_history_stops_at_a_points_first_sample_of_its_own(hist):
 
 
 @needs_store
+def test_history_stops_there_on_a_host_that_is_not_kept_in_utc(hist, monkeypatch):
+    """0.41.1: the store's client reads a time with no zone as the host's local
+    time. Where a point's own samples begin was handed over with no zone, so on
+    a host eight hours behind UTC the copy ran eight hours past it."""
+    import time
+
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    time.tzset()
+    try:
+        before = OWN - dt.timedelta(minutes=1)
+        rows = [
+            (ZAT, before.isoformat() + "Z", 60, ""),
+            (ZAT, (OWN + dt.timedelta(hours=1)).isoformat() + "Z", 62, ""),
+            (ZAT, (OWN + dt.timedelta(hours=7, minutes=59)).isoformat() + "Z", 63, ""),
+        ]
+        _load(hist, rows)
+        got = _copy(hist)
+        assert got.samples == 1 and got.overlap == 0
+        # and the landed samples carry the times the file gave, not shifted ones
+        assert [(t, v) for t, v, _, _ in _data(hist, hist["zat"])] == [(before, 60.0)]
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+@needs_store
+def test_a_copy_takes_out_copied_samples_that_overlap_a_points_own(hist):
+    """What a copy by an earlier release left on such a host: copied samples
+    after the point's first sample of its own. The next copy of that month
+    takes them out; a dry run counts them."""
+    before = OWN - dt.timedelta(minutes=1)
+    _load(hist, [(ZAT, before.isoformat() + "Z", 60, "")])
+    assert _copy(hist).samples == 1
+    store = hist["store"]
+    late = [OWN + dt.timedelta(minutes=30), OWN + dt.timedelta(hours=7)]
+    names = design.POINT_DATA.column_names
+    for t in late:
+        row = dict.fromkeys(names)
+        row.update(point_id=hist["zat"], ts=t, val_num=61.0, source="historian", sent_at=t)
+        store.append_rows(design.POINT_DATA, [tuple(row[n] for n in names)])
+    assert len(_data(hist, hist["zat"])) == 3
+    dry = history.copy_history(hist["db"], hist["building"], again=True, by="sam", store=store)
+    assert dry.ok and dry.overlap == 2 and "take out 2 copied samples" in dry.note
+    assert len(_data(hist, hist["zat"])) == 3  # a dry run writes nothing
+    got = _copy(hist, again=True)
+    assert got.ok and got.samples == 0 and got.overlap == 2, got.problems
+    assert "2 copied samples" in got.note
+    assert [(t, v) for t, v, _, _ in _data(hist, hist["zat"])] == [(before, 60.0)]
+    assert len(_data(hist, hist["zat"], "device")) == 10  # its own samples are untouched
+    # nothing left to take out: the next copy deletes nothing
+    assert _copy(hist, again=True).overlap == 0
+
+
+@needs_store
 def test_a_number_in_another_unit_is_converted_or_left_out(hist):
     _load(
         hist,

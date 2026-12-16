@@ -4749,3 +4749,37 @@ got there.
   - **A dry run of a copy counts in the store.** It used to report the
     landing rows and no number of samples, which read as "nothing to add"
     when a month had been copied before.
+- **2026-12-16, 0.41.1: a point's state names are published with the
+  point, not with each sample.** A multi-state point's samples are the
+  state's number. A reader of the store could not say what a number meant,
+  and an assistant that cannot is tempted to guess.
+  - **On the `point` row, as JSON in one text column (`states`).** The names
+    belong to the point and seldom change, so they are said once. One
+    column keeps the table one row per point, and JSON keyed by the value a
+    sample carries reads in any language and in the store's own functions.
+    A second table of point, number and name was the other choice; it adds
+    a join to every question for no gain at this size.
+  - **Samples stay numbers.** Writing the name on each sample would rewrite
+    history when a name changes and would make a count of states a string
+    comparison.
+  - **Null means not known.** A missing name is said as missing. Plenum
+    does not invent names from a class or from another point.
+  - **The names come from the device at Learn**, the same place for every
+    kind of device that has them. A controller read over REST is now asked
+    as a BACnet device already was, in a request of its own, so a
+    controller that will not answer is still learned.
+- **2026-12-16, 0.41.1: every time written to the store says it is UTC.**
+  Plenum keeps times in UTC and often carries them with no zone. The
+  store's client reads a time with no zone as the local time of the host,
+  so one such time, where a point's own samples begin, moved by the host's
+  offset and a history copy overran it. The tests ran on hosts in UTC and
+  could not see it.
+  - **Fixed where times leave Plenum**, in the two calls that write rows,
+    not at each caller: a caller added later cannot bring the fault back.
+  - **A test now runs a copy with the host's zone set away from UTC.**
+  - **The copy enforces its own rule.** "Nothing copied at or after a
+    point's first sample of its own" is now checked after each month and
+    what breaks it is taken out, so a store left wrong by an earlier
+    release is put right by the operation a person would run anyway, with
+    a dry run that counts first. A separate repair command would have been
+    one more thing to know about.

@@ -5,6 +5,52 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.41.1
+
+### A point's state names reach the store
+
+A multi-state point's samples are numbers: 1, 3, 6. What each number means
+was known only on the controller, so a reader of the store, a person or an
+assistant, could say that a zone was in mode 6 and not that it was
+unoccupied.
+
+- **`point.states` in the store.** The published `point` table has a new
+  column, `states`: the names of the point's states as the device gave them
+  when it was learned, in JSON. For a multi-state point it is the number in
+  `val_num` to its name, `{"1": "Occupied", "2": "Unoccupied"}`; for an
+  on/off point, `{"false": "Off", "true": "On"}`. It is null when Plenum
+  does not know the names. The column says so in its own comment, so an
+  assistant that reads the store's descriptions finds it.
+- **Controllers read over REST give their state names at Learn.** Learn now
+  asks such a controller for each multi-state object's state text and each
+  binary object's active and inactive text, as Learn of a BACnet device
+  already did. The question is asked apart from the rest of Learn: a
+  controller that does not answer it is learned as before, with no names.
+- **To get the names for points learned before this release:** Learn the
+  device again, then publish the building's point data. Nothing else about
+  the points changes, and no sample is rewritten.
+
+- **Fixed: on a host not kept in UTC, copied history ran past a point's own
+  samples.** History is copied up to a point's first sample of its own. That
+  time was handed to the store with no time zone, and the store's client
+  reads such a time as the host's local time, so on a host eight hours
+  behind UTC the copy stopped eight hours late and left copied samples among
+  the point's own. Every time Plenum writes to the store now says it is UTC.
+  Hosts kept in UTC were never affected.
+- **A copy takes the overlap out.** Copying a month now removes any copied
+  sample that lies at or after its point's first sample of its own; a dry
+  run counts them (`overlap`). On an affected host, after upgrading, copy
+  again the month in which each building began streaming:
+  `plenum history copy BUILDING --month YYYY-MM --again` (a dry run first,
+  then `--commit`). The point's own samples are not touched.
+- **The UI's build tool is updated** past an advisory on its development
+  server (GHSA-p4f5-76q4-ffq7). The development server is not part of an
+  installed Plenum; the built pages are unchanged in what they do.
+
+No migration. The node packages carry the same version; the controller
+package changed (it holds the code Learn uses), the credentials package did
+not.
+
 ## 0.41.0
 
 ### Bring in past data: ask a sync source for its history, in Plenum

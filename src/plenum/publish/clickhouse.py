@@ -148,6 +148,16 @@ def create_sql(database: str, table: Table, name: str | None = None) -> str:
     )
 
 
+def _utc(v: Any) -> Any:
+    """A time with no zone is UTC here, and is told so (0.41.1). The store's
+    client reads a time with no zone as the local time of the machine it runs
+    on, so on a host that is not kept in UTC every such time was written
+    shifted by the host's offset."""
+    if isinstance(v, dt.datetime) and v.tzinfo is None:
+        return v.replace(tzinfo=dt.UTC)
+    return v
+
+
 def _value(c: Column, v: Any) -> Any:
     if v is None:
         if not c.nullable:
@@ -156,7 +166,7 @@ def _value(c: Column, v: Any) -> Any:
     if c.type == "id":
         return v if isinstance(v, uuid.UUID) else uuid.UUID(str(v))
     if c.type == "time":
-        return v if isinstance(v, dt.datetime) else dt.datetime.fromisoformat(str(v))
+        return _utc(v if isinstance(v, dt.datetime) else dt.datetime.fromisoformat(str(v)))
     if c.type == "number":
         return float(v)
     if c.type == "int":
@@ -305,6 +315,9 @@ class ClickHouseStore:
             self._made[table.name] = True
         if not rows:
             return 0
+        times = [i for i, c in enumerate(table.columns) if c.type == "time"]
+        if any(isinstance(r[i], dt.datetime) and r[i].tzinfo is None for r in rows for i in times):
+            rows = [tuple(_utc(v) if i in times else v for i, v in enumerate(r)) for r in rows]
         try:
             self.client.insert(
                 table.name,
