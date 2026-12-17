@@ -23,7 +23,15 @@ from typing import Any
 import psycopg
 
 from plenum.ops import publish as core
-from plenum.ops.mechanical import HISTORIAN, INCLUDES, PART
+from plenum.ops.mechanical import (
+    HISTORIAN,
+    INCLUDES,
+    PART,
+    _family,
+    _kinds,
+    _producers,
+    supply_pairs,
+)
 
 NODE, EDGE = "_serves_node", "_serves_edge"  # kept in Postgres; not store tables
 PASSES = "*"  # an edge's medium when the edge is not a link of its own
@@ -255,13 +263,46 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
     def where(node: str) -> str | None:
         return loops[node].building if node in loops else building_of(node)
 
+    # a loop placed on a site (0.43.0): a campus loop, above its buildings. It
+    # is published once, with no building, by every building it reaches
+    on_site = {
+        lid
+        for lid, t in loops.items()
+        if not t.building and t.place in places and places[t.place].kind == "site"
+    }
+    reaches = {
+        lid: {equipment[m].building for m in members.get(lid, []) if equipment[m].building}
+        for lid in loops
+    }
+    # which loop supplies which, worked out the way Mechanical shows it
+    loop_kinds = _kinds(cur, {loops[lid].curie for lid in loops if is_loop[lid]})
+    family = {
+        lid: _family(loop_kinds.get(loops[lid].curie, set())) for lid in loops if is_loop[lid]
+    }
+    producers = _producers(cur, {m: equipment[m].curie for ms in members.values() for m in ms})
+    supplier: dict[str, tuple[str, list[str]]] = {}  # loop -> (its supplier, the joints)
+    for up, down, via in sorted(
+        supply_pairs(
+            {lid: set(members.get(lid, [])) for lid in family},
+            family,
+            producers,
+            {lid: len(b) for lid, b in reaches.items()},
+        ),
+        key=lambda x: (loops[x[0]].name, x[0]),
+    ):
+        supplier.setdefault(down, (up, sorted(via, key=lambda v: (equipment[v].name, v))))
+
     model = Model(
         scopes={},
         counts={},
         unplaced=Unplaced(
             [t.name for t in equipment.values() if not t.building],
             [t.name for t in zones.values() if not t.building],
-            [t.name for t in loops.values() if not t.building],
+            [
+                t.name
+                for lid, t in loops.items()
+                if not t.building and not (lid in on_site and reaches[lid])
+            ],
         ),
     )
     for t in (*equipment.values(), *zones.values(), *loops.values()):
@@ -275,6 +316,9 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
     for t in (*equipment.values(), *zones.values(), *loops.values()):
         if t.building in mine:
             mine[t.building].append(t)
+    for lid in sorted(on_site, key=lambda i: (loops[i].name, i)):
+        for b in reaches[lid] & set(mine):
+            mine[b].append(loops[lid])
     # every place a row names: where things are, the rooms of zones, link ends
     touched = set(asked)
     for b in asked:
@@ -290,7 +334,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
         if building_of(s) in mine:
             touched |= {x for x in (building_of(s), building_of(o)) if x}
     for loop, on in members.items():
-        if loops[loop].building in mine:
+        if loops[loop].building in mine or (loop in on_site and reaches[loop] & set(mine)):
             touched |= {equipment[m].building for m in on if equipment[m].building}
     touched = {p for p in touched if p in places}
     touched |= {places[p].floor for p in touched if places[p].floor}
@@ -343,6 +387,8 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
         for t in mine[b]:
             used[-1].add(t.iri)
             d = details[t.id]
+            # a campus loop's rows name no building: it is on the site
+            rb, rcode, rname = (None, None, None) if t.id in on_site else (b, bcode, bname)
             at = places.get(t.place) if t.place else None
             floor = at.floor if at else None
             if t.id in equipment:
@@ -413,6 +459,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                 kind = "loop" if is_loop[t.id] else "system"
                 system = system_of.get(t.id)
                 medium = media.get(t.iri) if is_loop[t.id] else None
+                up, via = supplier.get(t.id, (None, []))
                 scope.add(
                     "loop",
                     {
@@ -422,11 +469,15 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                         "class_label": t.label,
                         "kind": kind,
                         "medium": medium,
-                        "building_id": b,
-                        "building_code": bcode,
-                        "building_name": bname,
+                        "building_id": rb,
+                        "building_code": rcode,
+                        "building_name": rname,
                         "part_of_id": system,
                         "part_of_name": loops[system].name if system else None,
+                        "supplied_by_loop_id": up,
+                        "supplied_by_loop_name": loops[up].name if up else None,
+                        "via_equipment_id": via[0] if via else None,
+                        "via_equipment_name": equipment[via[0]].name if via else None,
                     },
                 )
                 if system:
@@ -441,8 +492,8 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                             "equipment_id": member,
                             "equipment_name": equipment[member].name,
                             "class_label": equipment[member].label,
-                            "building_id": b,
-                            "building_code": bcode,
+                            "building_id": rb,
+                            "building_code": rcode,
                         },
                     )
                     link(t.id, "includes", member)
@@ -454,8 +505,8 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                     "kind": kind,
                     "class_id": t.curie,
                     "class_label": t.label,
-                    "building_id": b,
-                    "building_code": bcode,
+                    "building_id": rb,
+                    "building_code": rcode,
                     "area": "mechanical",
                 },
             )
@@ -463,7 +514,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
             taken = set()
             core._attribute_rows(scope, t.id, t.name, d, taken, labels)
             core._lookup_rows(
-                scope, t.id, "loop" if kind == "system" else kind, t.name, d, b, bcode
+                scope, t.id, "loop" if kind == "system" else kind, t.name, d, rb, rcode
             )
         for s, o in feeds:  # as stored; owned by the building of the upstream end
             if building_of(s) == b:

@@ -2926,6 +2926,11 @@ def cmd_mech(args: argparse.Namespace) -> int:
             )
             verb = "has as a part" if args.part else "feeds"
             text = f"{args.subject} {'' if a == 'link' else 'no longer '}{verb} {args.object}"
+        elif a == "connect-loops":
+            r = ops.connect_loops(conn, args.loop, args.supplied_by, args.via, **kw)
+            via = ", ".join(r.after.get("via", [])) if r.after else ""
+            text = f"{args.loop} takes its water from {args.supplied_by} across {via}"
+            text += "".join(f"\n  {n}" for n in r.notes)
         elif a == "medium":
             r = ops.set_medium(conn, args.subject, args.object, args.medium, **kw)
             now = (r.after.get("feeds") or {}).get("medium")
@@ -4639,6 +4644,16 @@ def main(argv: list[str] | None = None) -> int:
                 "Water-ChilledWater (`plenum s223 mediums` lists them)",
             )
         c.add_argument("--dry-run", action="store_true")
+    c = ms.add_parser(
+        "connect-loops",
+        help="join LOOP to the loop that supplies it (a building's chilled water loop to the "
+        "campus loop): the VIA equipment (a heat exchanger, or the pumps the campus water "
+        "enters through) goes on both loops",
+    )
+    c.add_argument("loop")
+    c.add_argument("supplied_by")
+    c.add_argument("via", nargs="+")
+    c.add_argument("--dry-run", action="store_true")
     c = ms.add_parser(
         "medium",
         help="say what flows along SUBJECT feeds OBJECT (a medium of ASHRAE 223); "

@@ -1019,6 +1019,8 @@ _ONE_ROW_PER = {
     "meter": ("meter_id",),
     "meter_measures": ("meter_id", "measured_id"),
     "equipment": ("equipment_id",),
+    "loop": ("loop_id",),  # a campus loop: published by each building it reaches
+    "loop_member": ("loop_id", "equipment_id"),
     "entity": ("entity_id",),
     "relationship": ("subject_id", "predicate", "object_id"),
     "attribute": ("entity_id", "key"),

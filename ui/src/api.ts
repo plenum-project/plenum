@@ -1211,6 +1211,9 @@ export const api = {
   removeZone: (id: string) => call<EditResult>(`/api/mechanical/zones/${id}`, { method: "DELETE" }),
   link: (subject: string, object: string, predicate: "feeds" | "hasPart" = "feeds", remove = false) =>
     post<EditResult>("/api/mechanical/links", { subject, object, predicate, remove }),
+  // join a loop to the loop that supplies it, across equipment put on both (0.43.0)
+  connectLoops: (loop: string, supplied_by: string, via: string[]) =>
+    post<EditResult>("/api/mechanical/connect-loops", { loop, supplied_by, via }),
   // what flows along `subject feeds object`; null takes it away
   setMedium: (subject: string, object: string, medium: string | null) =>
     post<EditResult>("/api/mechanical/medium", { subject, object, medium }),
@@ -1395,7 +1398,12 @@ export type MechCollection = {
   loops: MechRef[]; // a system's loops
   members: MechRef[]; // the equipment on a loop
   carries: Medium | null; // a loop's medium, from its Brick class: the colour the diagram draws it in
+  // district loops (0.43.0): worked out from the equipment both loops share
+  supplied_by?: LoopJoin[];
+  supplies?: LoopJoin[];
 };
+// Two loops joined by equipment on both (a heat exchanger, entry pumps)
+export type LoopJoin = { loop: MechRef; via: MechRef[] };
 
 export type MechEquipment = {
   id: string;
@@ -1413,6 +1421,7 @@ export type MechEquipment = {
   historian_id: string | null; // its record id in the system that holds its history today
   aliases?: string[]; // the other names it goes by (0.14.6)
   attributes?: Record<string, EquipmentFact>; // the facts on it, by key (0.17.9)
+  edge?: boolean; // in another building, reached by this one's links: shown, not walked past (0.43.0)
 };
 // A fact on an equipment (0.17.9): its maker, model, asset tag, how it is
 // controlled. `source` is whose value is in force: "operator", or the system

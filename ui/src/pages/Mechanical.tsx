@@ -337,7 +337,7 @@ export function EquipmentRow({
   return (
     <div>
       <div
-        className={"tnode" + (selected === id && !pts.selected ? " sel" : "")}
+        className={"tnode" + (selected === id && !pts.selected ? " sel" : "") + (e.edge ? " edge" : "")}
         style={{ paddingLeft: 8 + depth * 16 }}
         onClick={() => onSelect(id)}
       >
@@ -369,7 +369,11 @@ export function EquipmentRow({
         </span>
         <span>{e.name}</span>
         <span className="cls">{e.label}</span>
-        {e.building && (scope ? e.building.id !== scope : via === "root") ? (
+        {e.edge && e.building ? (
+          <span className="cls" data-tip="in another building: shown where this building's links reach it, and not beyond">
+            (in {e.building.name})
+          </span>
+        ) : e.building && (scope ? e.building.id !== scope : via === "root") ? (
           <span className="cls" data-tip="the building it is in">· {e.building.name}</span>
         ) : null}
         {via === "part" ? <span className="pill">part</span> : null}
@@ -768,7 +772,11 @@ export default function Mechanical() {
   // a selected space: from the Spaces tab, or a room under the equipment that feeds it
   const [space, setSpace] = useState<null | (MechRef & { from: "tab" | "tree" })>(null);
   const [form, setForm] = useState<Form | null>(null);
-  const [picking, setPicking] = useState<null | "source" | "feeds" | "part" | "loop" | "member" | "system" | "zsupply" | "zexhaust">(null);
+  const [picking, setPicking] = useState<
+    null | "source" | "feeds" | "part" | "loop" | "member" | "system" | "zsupply" | "zexhaust" | "supplier" | "joint"
+  >(null);
+  // Connect to a supplying loop (0.43.0): the loop chosen, while its joint is picked
+  const [supplier, setSupplier] = useState<{ id: string; name: string } | null>(null);
   // the Equipment tab: by what feeds what, or by HVAC zone
   const [by, setBy] = useState<"feeds" | "zones" | "types">(() => {
     const v = localStorage.getItem(BY_KEY);
@@ -1919,6 +1927,85 @@ export default function Mechanical() {
                       ) : (
                         <button className="small" disabled={busy} onClick={() => setPicking("system")}>
                           Put under a system…
+                        </button>
+                      )
+                    ) : null}
+                    {(coll.supplied_by ?? []).length || (coll.supplies ?? []).length ? (
+                      <>
+                        <h3>Campus water</h3>
+                        <ul className="links">
+                          {(coll.supplied_by ?? []).map((j) => (
+                            <li key={"s" + j.loop.id}>
+                              Supplied from <a
+                                href="#"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  select(j.loop.id, false);
+                                }}
+                              >
+                                {j.loop.name}
+                              </a> across{" "}
+                              {j.via.map((v) => v.name).join(", ")}
+                            </li>
+                          ))}
+                          {(coll.supplies ?? []).map((j) => (
+                            <li key={"d" + j.loop.id}>
+                              Supplies <a
+                                href="#"
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  select(j.loop.id, false);
+                                }}
+                              >
+                                {j.loop.name}
+                              </a> across{" "}
+                              {j.via.map((v) => v.name).join(", ")}
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    ) : null}
+                    {canEdit && coll.carries && coll.carries !== "air" ? (
+                      picking === "supplier" ? (
+                        <EquipmentPicker
+                          options={withWhere(allLoops.filter((l) => l.id !== coll.id && l.carries === coll.carries))}
+                          placeholder="the loop it takes its water from (the campus loop)"
+                          none="no loop of the same water: add the campus loop on the site, under Systems and loops"
+                          onCancel={() => setPicking(null)}
+                          onPick={(o) => {
+                            setSupplier({ id: o.id, name: o.name });
+                            setPicking("joint");
+                          }}
+                        />
+                      ) : picking === "joint" && supplier ? (
+                        <>
+                          <div className="note-inline">
+                            Joined to {supplier.name} across: the heat exchanger, or the pumps or valve its water enters
+                            through. It goes on both loops.
+                          </div>
+                          <EquipmentPicker
+                            options={withWhere((data?.equipment ?? []).filter((e) => !e.edge))}
+                            placeholder="the equipment on both loops"
+                            onCancel={() => {
+                              setPicking(null);
+                              setSupplier(null);
+                            }}
+                            onPick={(o) => {
+                              const from = supplier.id;
+                              setPicking(null);
+                              setSupplier(null);
+                              void run(() => api.connectLoops(coll.id, from, [o.id]));
+                            }}
+                          />
+                        </>
+                      ) : (
+                        <button
+                          className="small"
+                          disabled={busy}
+                          data-tip="a building's loop that takes its water from a campus loop"
+                          onClick={() => setPicking("supplier")}
+                        >
+                          Connect to a supplying loop…
                         </button>
                       )
                     ) : null}

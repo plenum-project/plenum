@@ -120,7 +120,10 @@ what those feed (terminal units), and the spaces those feed (relate
 subject=the equipment, object=the room). Work one building at a time and
 look up what is there before adding: `collections` (the loops and systems),
 `find_equipment` (equipment by name or class, a line each), `equipment`
-(one in full), `fed_by` (what is upstream). `mechanical` returns the whole
+(one in full), `fed_by` (what is upstream). A campus (district) loop that
+several buildings take water from is one loop placed on the site, with each
+plant's equipment on it; each building's own loop is joined to it with
+connect_loops across the heat exchanger or entry pumps. `mechanical` returns the whole
 building only while it is small; past that it returns a summary that says
 so — never try to read a built-out building whole. A class
 is picked from brick_classes, never invented, and by its `definition`, not
@@ -4209,6 +4212,34 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 note=note,
                 commit=commit,
                 medium=medium,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Join a loop to the loop that supplies it: a building's chilled or hot water loop "
+            "to a campus (district) loop. Brick joins two loops through equipment on both, never "
+            "a loop feeding a loop: `via` is that equipment, a heat exchanger, or where the "
+            "campus water enters directly, the building's pumps or valve (one or more names). "
+            "It is put on both loops. Put the campus loop on the site (add_collection "
+            "located_in the site), not in a building, and each plant's equipment on it. Never "
+            "make a placeholder 'connection' or 'loop piping' equipment. Which loop supplies "
+            "which is worked out from what is on them (the side with the chillers or plant); "
+            "the result notes when it reads the other way. Water loops only. Dry run unless "
+            "commit=true."
+        ),
+    )
+    @guard
+    def connect_loops(
+        loop: str,
+        supplied_by: str,
+        via: list[str],
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.connect_loops(
+                conn, loop, supplied_by, via, by="agent", note=note, commit=commit
             ).to_dict()
 
     @server.tool(

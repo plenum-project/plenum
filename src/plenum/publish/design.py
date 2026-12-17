@@ -275,19 +275,36 @@ LOOP = Table(
     "loop",
     "One row per loop or system. A loop is connected equipment that one medium runs through "
     "(a chilled water loop, an air loop); a system groups loops. Names repeat across "
-    "buildings: tell them apart by building.",
+    "buildings: tell them apart by building. A campus loop placed on the site has no "
+    "building and is one row, whichever buildings it reaches.",
     (
         _c("loop_id", "id", "Plenum's id for the loop or system. It never changes.", True),
         _c("loop_name", "text", "Display name (Chilled Water Loop).", True),
         *_CLASS,
         _c("kind", "text", "'loop' or 'system'.", True),
         _MEDIUM,
-        *_building(),
+        *_building(required=False),
         _c("part_of_id", "id", "The system this loop is a part of. Null when it has none."),
         _c("part_of_name", "text", "That system's name."),
+        _c(
+            "supplied_by_loop_id",
+            "id",
+            "The loop that supplies this one: the campus loop a building's chilled water loop "
+            "takes its water from. Worked out from what is on them (the side with the chillers "
+            "or the plant, else the one reaching more buildings). Null when none does.",
+        ),
+        _c("supplied_by_loop_name", "text", "That loop's name."),
+        _c(
+            "via_equipment_id",
+            "id",
+            "The equipment that joins the two loops (a heat exchanger, or the pumps the campus "
+            "water enters through): it is on both. When there are several, the first by name; "
+            "loop_member lists each.",
+        ),
+        _c("via_equipment_name", "text", "That equipment's name."),
         _PUBLISH_NO,
     ),
-    order=("building_id", "loop_id"),
+    order=("loop_id",),
 )
 
 LOOP_MEMBER = Table(
@@ -301,7 +318,12 @@ LOOP_MEMBER = Table(
         _c("equipment_id", "id", "The equipment on it. Joins to equipment.equipment_id.", True),
         _c("equipment_name", "text", "The equipment's name.", True),
         _c("class_label", "text", "The equipment's type in words.", True),
-        _c("building_id", "id", "The loop's building. Joins to building.building_id.", True),
+        _c(
+            "building_id",
+            "id",
+            "The loop's building. Joins to building.building_id. Null for a campus loop "
+            "placed on the site.",
+        ),
         _c("building_code", "text", "That building's code. Null when the building has none."),
         _PUBLISH_NO,
     ),

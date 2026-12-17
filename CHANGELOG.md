@@ -5,6 +5,51 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.43.0
+
+### Campus loops: plants that serve several buildings
+
+A campus (district) chilled water loop runs from central plants to many
+buildings. Brick already models it: the campus loop and each building's
+loop are loops, and they are joined by equipment that is on both (the
+building's heat exchanger, or, where the campus water runs straight
+through, its entry pumps or valve). Plenum now builds and shows it that
+way, with no made-up "connection" or "piping" equipment.
+
+- **Connect to a supplying loop…** on a selected loop (Mechanical, Systems
+  and loops) joins a building's loop to the campus loop across the
+  equipment both share; that equipment is put on both loops. MCP
+  `connect_loops`, `plenum mech connect-loops LOOP SUPPLIED_BY VIA...`.
+- **Which loop supplies which is worked out**, not stored: the side with
+  the chillers or the plant on it supplies the other, else the loop reaching
+  more buildings. A loop's details show "Supplied from Campus CHW across
+  HX-1"; the campus loop lists what it supplies.
+- **The building filter stops at the building's edge.** With one building
+  showing, equipment in another building that this building's links reach
+  is listed greyed, "(in Plant 2)", and nothing beyond it is followed, so
+  one building on a campus loop no longer shows the whole campus. The
+  plants on the loop that supplies the building are shown the same way.
+- **A loop placed on the site** (the campus loop) shows in each of the
+  site's buildings, ready to join to.
+- **Published once, on the site.** The `loop` table has one row for a
+  campus loop, with no building, whichever buildings are published, and it
+  is no longer counted as "in no building". Each loop row names the loop
+  that supplies it and the equipment it is joined across
+  (`supplied_by_loop_id`, `supplied_by_loop_name`, `via_equipment_id`,
+  `via_equipment_name`). `loop.building_id` and `loop_member.building_id`
+  may be null; `loop` is ordered by `loop_id`.
+
+Help (Mechanical, "Campus loops") walks through it with an example. Not in
+this release: the ASHRAE 223 export does not yet give a heat exchanger its
+two water sides; it lists the exchanger as a member of both loops.
+
+### Upgrading
+
+No migration. Install the Plenum wheel and restart `plenum-web`; the node
+wheels changed only in their version number. Publish the mechanical area of
+the buildings on a campus loop again so the `loop` table takes its new
+columns. Reconnect an AI client to see the new tool.
+
 ## 0.42.1
 
 ### Start streaming all

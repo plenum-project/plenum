@@ -4836,3 +4836,24 @@ got there.
     chilled water loop feeding building loops, directly or across a heat
     exchanger), and a building filter that stops at the building's edge.
     That changes the model and gets its own design first.
+- **2026-12-17, 0.43.0: campus (district) loops.**
+  - **Brick's way, nothing invented.** A campus loop and a building's loop
+    are both loops; they are joined by equipment on both (the heat
+    exchanger, or the building's entry pumps or valve where the campus
+    water runs straight through). Brick has no loop-feeds-loop link, so
+    Plenum stores only that membership. A modeller with no way to say it
+    had invented "connection" and "loop piping" equipment.
+  - **Which loop supplies which is worked out, not stored**: the side with
+    producing equipment (a chiller, a boiler, a heat pump, a plant), else
+    the loop reaching more buildings; a tie says nothing. Nothing to keep
+    in step when equipment moves; `connect_loops` notes when the reading
+    is the other way from what was asked.
+  - **The building filter stops at the building's edge.** Equipment in
+    another building is shown (greyed) where the building's links reach
+    it, and not walked past. Before, one building on a campus loop showed
+    every plant and every building on it.
+  - **A campus loop belongs to the site** and is published once with no
+    building, from every building it reaches (deduplicated in the store),
+    rather than copied per building or left out as "in no building".
+  - Tested against a whole campus with several plants and buildings, not
+    one building: the case the earlier design missed.
