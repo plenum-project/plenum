@@ -121,8 +121,8 @@ function ClassChanges({ rows }: { rows: BrickClassChange[] }) {
     <table className="checks">
       <thead>
         <tr>
-          <th>class the model uses</th>
-          <th>in the model</th>
+          <th>Class the model uses</th>
+          <th>In the model</th>
           <th>Brick says</th>
         </tr>
       </thead>
@@ -161,25 +161,25 @@ function UpgradeSummary({ s }: { s: BrickUpgradeSummary }) {
       </div>
       <dl className="node-facts">
         <div>
-          <dt>violations</dt>
+          <dt>Violations</dt>
           <dd>
             {s.before.violations} → <b>{s.after.violations}</b>
           </dd>
         </div>
         <div>
-          <dt>warnings</dt>
+          <dt>Warnings</dt>
           <dd>
             {s.before.warnings} → <b>{s.after.warnings}</b>
           </dd>
         </div>
         <div>
-          <dt>approved deviations that still apply</dt>
+          <dt>Approved deviations that still apply</dt>
           <dd>
             {s.before.approved} → <b>{s.after.approved}</b>
           </dd>
         </div>
         <div>
-          <dt>classes</dt>
+          <dt>Classes</dt>
           <dd>
             {s.classes.after.toLocaleString()}{" "}
             <span className="muted">
@@ -433,29 +433,32 @@ function TooGeneral({ edit }: { edit: boolean }) {
       .finally(() => setBusy(false));
   };
   return (
-    <div className="panel">
-      <h3>Classes too general for their names</h3>
-      <p className="muted">
-        The check above asks whether each class is one Brick has. This asks whether it says as much as the
-        point&apos;s own names do: a valve point on its box instead of on the valve, an airflow command classed
-        as a valve. Fault rules read the class, not the name.
-      </p>
-      <div className="row">
-        <button disabled={busy} onClick={load}>
-          {busy && !r ? "Looking…" : r ? "Look again" : "Look"}
+    <>
+      <h2 className="check-section">Point class vs. name</h2>
+      <p className="muted check-line">Points whose class says less than their name does.</p>
+      <div className="row" style={{ marginBottom: 10 }}>
+        <button className="primary" disabled={busy} onClick={load}>
+          {busy ? "Checking…" : r ? "Check again" : "Check"}
         </button>
         {r ? (
-          <span className="muted">
-            {r.checked} points looked at:{" "}
-            {Object.entries(r.by_kind)
-              .map(([k, n]) => `${n} ${k}`)
-              .join(", ") || "none too general"}
-          </span>
+          Object.keys(r.by_kind).length ? (
+            <span className="muted">
+              {r.checked.toLocaleString()} points checked:{" "}
+              {Object.entries(r.by_kind)
+                .map(([k, n]) => `${n} ${k}`)
+                .join(", ")}
+            </span>
+          ) : (
+            <>
+              <span className="pill ok">none</span>
+              <span className="muted">{r.checked.toLocaleString()} points checked</span>
+            </>
+          )
         ) : null}
       </div>
       {err ? <div className="err">{err}</div> : null}
       {r && fixable.length && edit ? (
-        <div className="row" style={{ marginTop: 10 }}>
+        <div className="row" style={{ marginBottom: 10 }}>
           {preview ? (
             <>
               <span>
@@ -470,19 +473,20 @@ function TooGeneral({ edit }: { edit: boolean }) {
             </>
           ) : (
             <button disabled={busy} onClick={() => fix(false)}>
-              Give {fixable.length} point{fixable.length === 1 ? "" : "s"} the valve the words name…
+              Give {fixable.length} point{fixable.length === 1 ? "" : "s"} the valve the words name
             </button>
           )}
         </div>
       ) : null}
       {r && r.findings.length ? (
-        <table className="checks" style={{ marginTop: 10 }}>
+        <div className="panel">
+        <table className="checks">
           <thead>
             <tr>
-              <th>point</th>
-              <th>the device calls it</th>
-              <th>what is wrong</th>
-              <th>fix</th>
+              <th>Point</th>
+              <th>The device calls it</th>
+              <th>What is wrong</th>
+              <th>Fix</th>
             </tr>
           </thead>
           <tbody>
@@ -501,8 +505,9 @@ function TooGeneral({ edit }: { edit: boolean }) {
             ))}
           </tbody>
         </table>
+        </div>
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -529,10 +534,13 @@ export default function BrickCheck() {
   return (
     <>
       <h1>Ontology check</h1>
-      <div className="row" style={{ marginBottom: 14 }}>
+      <h2 className="check-section">Brick</h2>
+      <p className="muted check-line">Is every class one Brick has, and is every link one Brick allows?</p>
+      <Release release={release} reload={loadRelease} onLoaded={run} />
+      <div className="row" style={{ marginBottom: 10 }}>
         {edit ? (
           <button className="primary" disabled={busy} onClick={run}>
-            {busy ? "Checking…" : r ? "Run again" : "Run the check"}
+            {busy ? "Checking…" : r ? "Check again" : "Check"}
           </button>
         ) : (
           <span className="muted">An operator runs the check.</span>
@@ -551,9 +559,7 @@ export default function BrickCheck() {
             {r.deviations.length} approved deviation{r.deviations.length === 1 ? "" : "s"}
           </span>
         ) : null}
-        <span className="muted">{r ? `against ${r.brick}` : "ontology: Brick"}</span>
       </div>
-      <Release release={release} reload={loadRelease} onLoaded={run} />
       {err ? <div className="err">{err}</div> : null}
       {r && r.findings.length ? (
         <div className="panel">
@@ -561,7 +567,7 @@ export default function BrickCheck() {
             <thead>
               <tr>
                 <th />
-                <th>what Brick does not accept</th>
+                <th>What Brick does not accept</th>
                 <th />
               </tr>
             </thead>
@@ -590,8 +596,8 @@ export default function BrickCheck() {
           <table className="checks">
             <thead>
               <tr>
-                <th>approved deviation</th>
-                <th>reason</th>
+                <th>Approved deviation</th>
+                <th>Reason</th>
                 <th />
               </tr>
             </thead>
@@ -608,8 +614,8 @@ export default function BrickCheck() {
           <table className="checks">
             <thead>
               <tr>
-                <th>approved, but no longer reported by the check</th>
-                <th>reason</th>
+                <th>Approved, but no longer reported by the check</th>
+                <th>Reason</th>
                 <th />
               </tr>
             </thead>

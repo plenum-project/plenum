@@ -51,7 +51,7 @@ outlets, the ducts, pipes and wires between them, the junctions where they
 branch, the sensors and where each one observes, and the part of each room a
 system serves.
 
-On **Ontology check**, under **223 files read in**, choose the building and
+On **Ontology check**, under **Read in a 223 file**, choose the building and
 **Read a 223 file in** (or `plenum s223 import BUILDING FILE`, or ask the
 assistant). The file is read first and nothing is kept. Plenum says:
 
@@ -121,15 +121,15 @@ but the electric meter, which the file does not describe.
 
 - **Drawing connections by hand.** Inlets, outlets and connections come
   from a file. A building modelled only in Plenum has none, and the check
-  lists them as **not recorded yet**, apart from real faults (**against
-  the standard**). Nothing is invented to satisfy the standard.
+  lists them as **missing info**, apart from real faults (**fails the
+  standard**). Nothing is invented to satisfy the standard.
 - **A hand-recorded medium is not in the 223 file.** 223 puts a medium on
   an inlet, an outlet or a connection. A medium a person picked on a feeds
   link is in Postgres and the published tables only. A medium that came
   from a file is on its connection points and is written.
 - **Quantity kinds only from a file.** A point read from a 223 file keeps
   its quantity kind (temperature, pressure). A point made in Plenum has a
-  unit and no quantity kind, and the check lists that as not recorded.
+  unit and no quantity kind, and the check lists that as missing info.
 - **One building per file.** A file is read into the building you name.
 - **Matching is by name and by BACnet object.** A point the file describes
   with no BACnet reference, or under another name than the building's, is

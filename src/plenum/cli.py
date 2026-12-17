@@ -285,11 +285,11 @@ def _s223(args: argparse.Namespace) -> int:
                 return 1
             lines = [
                 f"{r.building} against {r.release}: {r.statements} statements, {r.seconds} s",
-                f"  {r.broken} against the standard, {r.missing} not recorded yet, "
+                f"  {r.broken} fail the standard, {r.missing} missing info, "
                 f"{r.warnings} warning(s); {r.untyped} thing(s) with no 223 class",
             ]
             for g in r.groups:
-                what = "not recorded" if g["kind"] == "missing" else g["severity"]
+                what = "missing info" if g["kind"] == "missing" else g["severity"]
                 lines.append(f"  {g['count']:>6}  {what}: {g['message']}")
             _emit(args, r, "\n".join(lines))
             return 0 if r.ok else 1
@@ -2137,6 +2137,9 @@ def _render_node(n: ops.core.Node, indent: int, out: list[str]) -> None:
 def cmd_tree(args: argparse.Namespace) -> int:
     with connect(args.database_url) as conn:
         r = ops.tree(conn, root=args.root, depth=args.depth, attributes=not args.no_attributes)
+    if args.root is not None and not r.roots:
+        _emit(args, r, "", [r.refusal(args.root)])
+        return 1
     out: list[str] = []
     for n in r.roots:
         _render_node(n, 0, out)

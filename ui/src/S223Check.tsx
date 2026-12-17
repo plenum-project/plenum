@@ -17,6 +17,10 @@ import { can, useMe } from "./auth";
 // model says that 223 refuses, and what 223 requires that the model does not
 // hold yet (the inlets, outlets and connections Plenum does not record).
 
+// The standard's own words, readable: its class names come in backticks, and
+// a rule about one thing calls that thing X (the names are listed under it).
+const tidy223 = (m: string) => m.replace(/`([^`]+)`/g, "$1").replace(/^X\b/, "It");
+
 function Groups({ c }: { c: S223Check }) {
   if (!c.groups.length) return <div className="muted">Nothing was reported.</div>;
   return (
@@ -26,14 +30,14 @@ function Groups({ c }: { c: S223Check }) {
           <tr key={i}>
             <td style={{ whiteSpace: "nowrap" }}>
               {g.kind === "missing" ? (
-                <span className="pill">not recorded</span>
+                <span className="pill">missing info</span>
               ) : (
                 <span className={"pill " + (g.severity === "violation" ? "blocking" : "advisory")}>{g.severity}</span>
               )}
             </td>
             <td style={{ textAlign: "right" }}>{g.count.toLocaleString()}</td>
             <td>
-              {g.message}
+              {tidy223(g.message)}
               <div className="muted">
                 {g.examples.map((e) => e.name).join(", ")}
                 {g.count > g.examples.length ? ", …" : ""}
@@ -131,12 +135,12 @@ function ImportLines({ r }: { r: S223Import }) {
         <div style={{ marginTop: 6 }}>
           The file against 223's own rules:{" "}
           {r.check.broken ? (
-            <span className="pill blocking">{r.check.broken.toLocaleString()} against the standard</span>
+            <span className="pill blocking">{r.check.broken.toLocaleString()} fail the standard</span>
           ) : (
-            <span className="pill ok">nothing against the standard</span>
+            <span className="pill ok">nothing fails the standard</span>
           )}{" "}
           <span className="muted">
-            {r.check.missing.toLocaleString()} required and not said, {r.check.warnings.toLocaleString()} warning
+            {r.check.missing.toLocaleString()} missing info, {r.check.warnings.toLocaleString()} warning
             {r.check.warnings === 1 ? "" : "s"}
           </span>
           {r.check.groups
@@ -144,7 +148,7 @@ function ImportLines({ r }: { r: S223Import }) {
             .slice(0, 8)
             .map((g, i) => (
               <div key={i} className="muted">
-                {g.count.toLocaleString()} × {g.message}
+                {g.count.toLocaleString()} × {tidy223(g.message)}
               </div>
             ))}
         </div>
@@ -209,12 +213,9 @@ function Imports({ state, edit, onChange }: { state: S223State; edit: boolean; o
   };
   return (
     <>
-      <h3 style={{ marginTop: 22 }}>223 files read in</h3>
-      <p className="muted" style={{ maxWidth: 760 }}>
-        When a project hands over its building as a 223 model, read the file into the building here. Plenum reads it
-        first and says what it would make and what it matches to things already in the building (equipment and spaces
-        by name, points by their BACnet object). Nothing is kept until you say so, and an import can be taken out
-        again.
+      <h2 className="check-section">Read in a 223 file</h2>
+      <p className="muted check-line">
+        Bring in a building handed over as a 223 model. Nothing is kept until you say so.
       </p>
       {edit && state.buildings.length ? (
         <div className="row" style={{ marginBottom: 8 }}>
@@ -240,7 +241,7 @@ function Imports({ state, edit, onChange }: { state: S223State; edit: boolean; o
             }}
           />
           <button className="small" disabled={busy || read !== null} onClick={() => pick.current?.click()}>
-            {busy && !read && !going ? "Reading…" : "Read a 223 file in…"}
+            {busy && !read && !going ? "Reading…" : "Read a 223 file in"}
           </button>
           <button
             className="small"
@@ -248,7 +249,7 @@ function Imports({ state, edit, onChange }: { state: S223State; edit: boolean; o
             data-tip="the file that comes with Plenum: the air system of the sample building of `plenum demo`, in full 223. Read it into that building to see what a handover looks like."
             onClick={() => run(null, false)}
           >
-            Try the sample file…
+            Try the sample file
           </button>
         </div>
       ) : null}
@@ -308,7 +309,7 @@ function Imports({ state, edit, onChange }: { state: S223State; edit: boolean; o
                     <td style={{ textAlign: "right" }}>
                       {edit ? (
                         <button className="small" disabled={busy} onClick={() => remove(i.import_id!, false)}>
-                          Take out…
+                          Take out
                         </button>
                       ) : null}
                     </td>
@@ -411,20 +412,18 @@ export default function Standard223() {
   };
   return (
     <>
-      <h2 style={{ marginTop: 28 }}>ASHRAE 223</h2>
-      <p className="muted" style={{ maxWidth: 760 }}>
-        The same model, said in ASHRAE Standard 223 and checked against that standard's own rules, one building at a
-        time. Brick stays the model's ontology. 223 also describes each equipment's inlets and outlets and the ducts and
-        pipes between them. Plenum holds those where a 223 file read in below gave them; where nobody recorded them, the
-        check lists them as not recorded, not as faults.
-      </p>
+      <h2 className="check-section">ASHRAE 223</h2>
+      <p className="muted check-line">The same model, checked against Standard 223&apos;s rules, one building at a time.</p>
       <div className="panel release">
         <div className="row" style={{ justifyContent: "space-between" }}>
           <span>
-            <b>{rel.release}</b>{" "}
+            <b>{rel.release.replace(/\s*\(.*\)$/, "")}</b>{" "}
             <span className="muted">
-              {rel.loaded_by && !rel.packaged ? `by ${rel.loaded_by} · ` : ""}
-              {rel.classes.toLocaleString()} classes, {(rel.by_family["Medium"] ?? 0).toLocaleString()} mediums ·{" "}
+              {rel.packaged
+                ? "the copy packaged with Plenum"
+                : `${rel.source}, loaded ${rel.loaded_at ? new Date(rel.loaded_at).toLocaleDateString() : ""}${rel.loaded_by ? ` by ${rel.loaded_by}` : ""}`}
+              {" · "}
+              {rel.classes.toLocaleString()} classes · {(rel.by_family["Medium"] ?? 0).toLocaleString()} mediums ·{" "}
               {rel.crosswalk + rel.own} Brick classes have a 223 class
             </span>
           </span>
@@ -441,12 +440,12 @@ export default function Standard223() {
                   if (f) release(f, false);
                 }}
               />
-              <button className="small" disabled={busy !== null} data-tip="the standard's ontology file, 223p.ttl from data.ashrae.org. It is read first: nothing is loaded until you say so." onClick={() => pick.current?.click()}>
-                {busy === "release" ? "Reading…" : "Check a newer release…"}
+              <button disabled={busy !== null} data-tip="the standard's ontology file, 223p.ttl from data.ashrae.org. It is read first: nothing is loaded until you say so." onClick={() => pick.current?.click()}>
+                {busy === "release" ? "Checking the release…" : "Check a newer release"}
               </button>
               {!rel.packaged ? (
-                <button className="small" disabled={busy !== null} data-tip="go back to the release that ships inside Plenum" onClick={() => release(null, false)}>
-                  Use the packaged copy…
+                <button disabled={busy !== null} data-tip="go back to the release that ships inside Plenum" onClick={() => release(null, false)}>
+                  Use the packaged copy
                 </button>
               ) : null}
             </span>
@@ -509,9 +508,13 @@ export default function Standard223() {
             <thead>
               <tr>
                 <th>Building</th>
-                <th>Last 223 check</th>
-                <th style={{ textAlign: "right" }}>Against the standard</th>
-                <th style={{ textAlign: "right" }}>Not recorded yet</th>
+                <th>Last check</th>
+                <th style={{ textAlign: "right" }} data-tip="what the model says that 223 does not accept">
+                  Fails the standard
+                </th>
+                <th style={{ textAlign: "right" }} data-tip="what 223 asks for that nobody has recorded yet, such as inlets, outlets and the ducts between them: not a fault">
+                  Missing info
+                </th>
                 <th style={{ textAlign: "right" }}>No 223 class</th>
                 <th></th>
               </tr>

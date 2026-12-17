@@ -61,7 +61,7 @@ If the equipment above is on any loops, the form shows them as tick boxes. Tick 
 
 ### Inlets and outlets
 
-When a 223 model was read into the building (Ontology check, 223 files read in), a selected equipment shows **Inlets and outlets**: each opening the model gave it, what flows through it, the duct, pipe or wire it is on, and what is at the other end. Click an equipment at the other end to go to it. They come from the project's file and are not edited here. An equipment no file described has none.
+When a 223 model was read into the building (Ontology check, Read in a 223 file), a selected equipment shows **Inlets and outlets**: each opening the model gave it, what flows through it, the duct, pipe or wire it is on, and what is at the other end. Click an equipment at the other end to go to it. They come from the project's file and are not edited here. An equipment no file described has none.
 
 ### Part or feeds?
 
@@ -74,7 +74,7 @@ Each link under **Feeds** and **Fed by** has a small list beside it that starts 
 
 Pick one only where you know it. Plenum never guesses a medium, and a link with none is simply not recorded. An air handler fed by a plant and feeding boxes has chilled water on the first link and air on the second.
 
-A 223 model read into the building (Ontology check, 223 files read in) fills the medium of the links it describes where nobody had picked one.
+A 223 model read into the building (Ontology check, Read in a 223 file) fills the medium of the links it describes where nobody had picked one.
 
 The medium goes to the published tables: each feeds link carries it, and a chain from one thing to another carries it when every link of the chain has the same one. To take a medium away, pick **medium not recorded**.
 
