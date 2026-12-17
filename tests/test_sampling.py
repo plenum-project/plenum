@@ -252,7 +252,7 @@ def test_an_interval_holds_across_batches_and_gaps(bound, monkeypatch):
     _samples(db, zat, [70.0 + i for i in range(60)], start=start)
     monkeypatch.setattr(stream, "TARGET_ROWS", 40)  # twenty minutes a batch for two points
     r = _run(bound)
-    assert r.buildings[0].batches > 3
+    assert r.buildings[0].batches >= 3  # 8:07 to 9:06, twenty minutes a batch
     mine = sorted(d["ts"] for d in store.rows("point_data") if str(d["point_id"]) == bound["zat"])
     assert [(t.hour, t.minute) for t in mine] == [(8, 7), (8, 15), (8, 30), (8, 45), (9, 0)]
     # a gap over a mark: the first sample after it stands for that interval

@@ -1834,8 +1834,8 @@ export default function Mechanical() {
                   <Layers className="ico" size={18} strokeWidth={1.75} aria-hidden="true" /> {zone.name}
                 </h2>
                 <div className="muted" data-tip={zone.curie}>
-                  {zone.label}
-                  {zone.located_in ? ` · ${zone.located_in.name}` : ""}
+                  class {zone.label}
+                  {zone.located_in ? ` · in ${zone.located_in.name}` : ""}
                 </div>
                 {linkList(
                   "Supplied by",
@@ -2049,7 +2049,7 @@ export default function Mechanical() {
                   <Cog className="ico" size={18} strokeWidth={1.75} aria-hidden="true" /> {eq.name}
                 </h2>
                 <div className="muted" data-tip={eq.curie}>
-                  {eq.label} · {eq.points} point{eq.points === 1 ? "" : "s"}
+                  class {eq.label} · {eq.points} point{eq.points === 1 ? "" : "s"}
                 </div>
 
                 <HistorianId id={eq.id} value={eq.historian_id} canEdit={canEdit} busy={busy} run={run} />

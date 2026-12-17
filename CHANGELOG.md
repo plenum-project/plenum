@@ -5,6 +5,35 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.43.1
+
+### Fixed: a building's point data stuck behind a point with no samples
+
+- When one point of a streaming building had never had a sample (for
+  example a utility meter that reports nothing), the send started that
+  building from the oldest sample in Postgres on every run and walked the
+  empty days a window at a time. With many buildings streaming, each run
+  ran out of its share of time before it reached the waiting samples, so
+  the building's other points stopped reaching the analytics store, and
+  Diagnostics warned that its newest sample there was days old.
+- Each run now goes straight to the earliest sample still waiting. A
+  building that was stuck catches up within a few runs of the upgrade;
+  nothing needs doing by hand. Samples that reach Postgres late are still
+  sent as before.
+
+### Labelled: building codes and entity classes
+
+- A building's code is shown as "code 1234" (with a tip saying what it
+  is) on Home, Publish and Wiki, not as a bare number beside the name.
+- The detail panels say what their first line is: "class ..." for a
+  location, point, equipment, zone, meter and custom item, "in ..." for
+  where it is, and "its id there" for a point's id on its device.
+
+### Upgrading
+
+No migration. Install the Plenum wheel and restart `plenum-web`; the node
+wheels are unchanged but for the version.
+
 ## 0.43.0
 
 ### Campus loops: plants that serve several buildings

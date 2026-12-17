@@ -959,9 +959,9 @@ function Detail({
         </div>
       ) : null}
       <div className="muted">
-        {node.curie}
+        class {node.curie}
         {node.space_type ? <> · space type <code>{node.space_type}</code></> : null}
-        {node.child_count ? <> · {node.child_count} children</> : null}
+        {node.child_count ? <> · {node.child_count} {node.child_count === 1 ? "child" : "children"}</> : null}
       </div>
       <Provenance node={node} />
       {node.hidden ? (
@@ -1225,7 +1225,7 @@ function PointDetail({ node }: { node: Node }) {
       <h2>
         <ClassIcon curie={node.curie} size={18} kind="point" /> {node.name}
       </h2>
-      <div className="muted">{node.curie}</div>
+      <div className="muted">class {node.curie}</div>
       {p ? (
         <table className="facts">
           <tbody>
@@ -1248,7 +1248,12 @@ function PointDetail({ node }: { node: Node }) {
               <th>read from</th>
               <td>
                 {p.connection ?? <span className="muted">unbound</span>}
-                {p.external_id ? <span className="mono muted"> {p.external_id}</span> : null}
+                {p.external_id ? (
+                  <span className="muted">
+                    {" "}
+                    · its id there <span className="mono">{p.external_id}</span>
+                  </span>
+                ) : null}
                 {p.source_name && p.source_name !== node.name ? (
                   <span className="muted"> (the device calls it {p.source_name})</span>
                 ) : null}

@@ -197,8 +197,8 @@ export default function Utilities() {
             <ClassIcon curie={m.curie} size={18} /> {m.name}
           </h2>
           <div className="muted">
-            {m.label}
-            {m.building ? ` · ${m.building.name}` : ""}
+            class {m.label}
+            {m.building ? ` · in ${m.building.name}` : ""}
             {m.points ? ` · ${m.points} point${m.points === 1 ? "" : "s"}` : ""}
           </div>
           {m.building_meter ? <p className="muted small">Building meter: the building's total is read from this meter.</p> : null}
@@ -311,8 +311,8 @@ export default function Utilities() {
             <ClassIcon curie={c.curie} kind="equipment" size={18} /> {c.name}
           </h2>
           <div className="muted">
-            {c.label}
-            {c.building ? ` · ${c.building.name}` : ""} · custom item
+            class {c.label}
+            {c.building ? ` · in ${c.building.name}` : ""} · custom item
           </div>
           <HistorianId id={c.id} value={c.historian_id} canEdit={canEdit} busy={busy} run={run} />
           <Aliases id={c.id} aliases={c.aliases} canEdit={canEdit} busy={busy} run={run} />

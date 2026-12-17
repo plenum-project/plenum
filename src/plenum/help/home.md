@@ -6,7 +6,7 @@ Home is where every building stands, on one page. Plenum does two things: it bui
 
 - At the top, the owner and the totals: sites, buildings, floors and rooms, points, and devices. Buildings and floors and rooms count what the table shows.
 - **Ask the agent** (operators and admins): type a question or what you want done and press Enter. It goes to the agent panel, which answers there.
-- **Buildings**: one row per building. Hidden buildings are left out, as in Spatial; **Show hidden (n)** above the table brings them in, dimmed. It is the same switch as the one over Spatial's tree, so it is on or off in both.
+- **Buildings**: one row per building, with its code ("code 1234": what the building's space inventory calls it, set under Identifiers in Spatial) and its site under the name. Hidden buildings are left out, as in Spatial; **Show hidden (n)** above the table brings them in, dimmed. It is the same switch as the one over Spatial's tree, so it is on or off in both.
   - Under **Model**: **Spatial** is its floors and rooms, **Mechanical** is its equipment, zones, loops and systems, **Utilities** is its meters and what they measure. A dash means nothing is built there yet. Click a number to go to that page.
   - Under **Point data**: **Points** is how many of the building's points are bound to a data source, out of how many the model holds. **Devices** is how many devices those points are read from, and how many of them are failing. **Sampling** is when the newest sample arrived from those devices.
   - **Published**: *nothing to publish*, *needs publishing* (built, none of it published), *changes to publish*, or *up to date*, over the areas that hold anything. Click it to go to **Publish**.

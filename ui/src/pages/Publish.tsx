@@ -4,6 +4,7 @@ import { can, useMe } from "../auth";
 import { publishApi, type AreaState, type PointsState, type PublishArea, type PublishBuilding, type PublishChangedResult, type PublishResult, type PublishStatus, type StartAllResult } from "../api";
 import { Loading } from "../States";
 import { ImportHistory } from "../ImportHistory";
+import { BuildingCode } from "../BuildingCode";
 
 // Publish (0.14.0; docs/publish.md): what readers of the analytics store
 // see. A person publishes, one building's area at a time, after a look at
@@ -333,7 +334,7 @@ function ConfirmChanged({ onClose, onDone }: { onClose: () => void; onDone: (r: 
             <ul style={{ maxHeight: 260, overflow: "auto" }}>
               {dry.areas.map((a) => (
                 <li key={a.building + a.area}>
-                  {a.building} <span className="muted">{a.code}</span>, {AREA_WORDS[a.area] ?? a.area}
+                  {a.building} <BuildingCode code={a.code} />, {AREA_WORDS[a.area] ?? a.area}
                   {a.first ? <span className="pill advisory" style={{ marginLeft: 8 }}>first time</span> : null}
                 </li>
               ))}
@@ -411,7 +412,7 @@ function ConfirmStreamAll({ onClose, onDone }: { onClose: () => void; onDone: (r
               <ul style={{ maxHeight: 220, overflow: "auto" }}>
                 {dry.buildings.map((b) => (
                   <li key={b.building + (b.code ?? "")}>
-                    {b.building} <span className="muted">{b.code}</span>, {b.points.toLocaleString()} points
+                    {b.building} <BuildingCode code={b.code} />, {b.points.toLocaleString()} points
                     {b.again ? <span className="pill" style={{ marginLeft: 8 }} data-tip="it streamed before and was stopped: it goes on from where it stopped">again</span> : null}
                   </li>
                 ))}
@@ -856,7 +857,7 @@ export default function Publish() {
                   {bs.map((b) => (
                     <tr key={b.id}>
                       <td>
-                        {b.name} <span className="muted">{b.code}</span>
+                        {b.name} <BuildingCode code={b.code} />
                         {b.hidden ? <span className="muted small"> · hidden</span> : null}
                       </td>
                       {AREAS.map((a) => cell(b, a))}

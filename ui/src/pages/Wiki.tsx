@@ -6,6 +6,7 @@ import { renderMarkdown } from "../markdown";
 import { CHANGED, notifyChanged, setScreenContext, wikiApi, type WikiLine, type WikiPage } from "../api";
 import { can, useMe } from "../auth";
 import { Loading } from "../States";
+import { BuildingCode } from "../BuildingCode";
 
 // Wiki (0.15.0, decisions 2026-11-17): one page per building for what the
 // model cannot hold — the building's naming conventions, its history, its
@@ -158,7 +159,7 @@ export default function Wiki() {
               <div key={b.id} className={`tnode${b.id === selected ? " sel" : ""}`} onClick={() => pick(b.id)}>
                 <Building2 className="ico" size={14} strokeWidth={1.75} aria-hidden="true" />
                 <span>{b.name}</span>
-                <span className="muted small">{b.code}</span>
+                <BuildingCode code={b.code} className="muted small" />
                 {b.hidden ? <span className="muted small">· hidden</span> : null}
                 {b.has_page ? <span className="wiki-dot" data-tip={`has a page · saved ${when(b.updated_at, b.updated_by)}`} aria-label="has a page" /> : null}
               </div>
@@ -176,7 +177,7 @@ export default function Wiki() {
             <div className="detail">
               <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
                 <h2 style={{ margin: 0 }}>
-                  {page.building?.name} <span className="muted small">{page.code ?? line?.code}</span>
+                  {page.building?.name} <BuildingCode code={page.code ?? line?.code} className="muted small" />
                 </h2>
                 {canEdit && draft === null && !old ? (
                   <button

@@ -4857,3 +4857,16 @@ got there.
     rather than copied per building or left out as "in no building".
   - Tested against a whole campus with several plants and buildings, not
     one building: the case the earlier design missed.
+- **2026-12-17, 0.43.1: the send jumps to the earliest waiting sample.**
+  - Found on a real install: 63 buildings of utility meters started at
+    once, one gas meter with no samples in a building, and that building's
+    other ten meters stuck five days behind in the store. How far a
+    building is sent was the least of its points' marks, and a point with
+    no mark fell back to the oldest sample in Postgres. A run walked the
+    empty days from there a window at a time and did not remember how far
+    it got, so with a few seconds per building it never arrived.
+  - The run now asks each point's (topic, time) index for its first
+    sample after its mark and starts the window there. No mark is moved
+    over a stretch with nothing in it, so a sample that comes late still
+    finds its point's mark behind it and is sent.
+
