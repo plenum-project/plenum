@@ -85,6 +85,13 @@ def test_words_name_the_valve():
     assert valve_class(words("Vlv1Cmd"), terminal=False) is None
 
 
+def test_heat_flow_is_power_not_flow():
+    from plenum.ops.too_general import families, words
+
+    assert families(words("chA heat flow")) == {"power"}
+    assert families(words("SupAirFlowCmd")) == {"flow"}
+
+
 def test_the_check_finds_what_the_brick_check_passes_and_the_move_fixes_it(db, tmp_path):
     building, vav, pts = _world(db, tmp_path)
     r = ops.too_general(db, building)
