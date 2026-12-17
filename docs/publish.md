@@ -907,7 +907,11 @@ streaming.
 - **A building catching up** is sent a window of time at a time, oldest
   first, about 200,000 samples a batch. A run works for about four minutes
   and the next goes on from where it stopped, so weeks of stored samples
-  take several runs and do not hold another building back.
+  take several runs and do not hold another building back. Each window
+  starts at the earliest sample still waiting, so a point that reports
+  nothing (a meter with no readings) or a stretch with no samples is jumped
+  over, not walked a window at a time (0.43.1: before, one silent point
+  could keep a building from ever being sent).
 - **When the store does not answer**, nothing is recorded as sent, the page
   shows the building as not sending with the store's error, and the next
   run sends it. Nothing is lost while Postgres holds the sample.

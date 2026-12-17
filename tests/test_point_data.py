@@ -629,3 +629,27 @@ def test_start_streaming_all_leaves_out_a_building_that_waits(world):  # noqa: F
     assert len(r.skipped) == 1 and "first" in r.skipped[0]["why"]
     db.rollback()
     _clear(db)
+
+
+def test_a_point_with_no_samples_holds_no_one_back(bound):
+    """0.43.1: a point that has never had a sample (a meter that reports
+    nothing) left the building's mark at the oldest sample in Postgres, and a
+    run that walked the empty days a window at a time ran out of time before
+    reaching what was waiting. A run now goes straight to the earliest sample
+    that waits, so one batch is enough."""
+    db = bound["db"]
+    zat = _topic(db, bound["zat"])  # zsp never has a sample
+    base = NOW.replace(tzinfo=None)
+    _samples(db, "somewhere/else/point", [1.0], start=base - dt.timedelta(days=6))
+    _samples(db, zat, [70.0] * 10, start=base - dt.timedelta(hours=1))
+    _start(bound)
+    r = _run(bound, budget_s=0)  # one batch a run
+    assert r.rows == 10
+    # days later, the next run still needs only one batch
+    later = NOW + dt.timedelta(days=3)
+    _samples(db, zat, [71.0] * 5, start=later.replace(tzinfo=None) - dt.timedelta(hours=1))
+    r = _run(bound, now=later, budget_s=0)
+    assert r.rows == 5
+    assert _state(db, bound["building"]).newest_sent == (
+        later - dt.timedelta(hours=1) + dt.timedelta(minutes=4)
+    )

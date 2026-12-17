@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { ASK_AGENT, CHANGED, api, diagnosticsApi, type DiagWarning, type HomeAttention, type HomeBuilding, type HomeResult } from "../api";
 import { can, useMe } from "../auth";
 import { Loading } from "../States";
+import { BuildingCode } from "../BuildingCode";
 
 // Home (0.17.5): where every building stands. Plenum does two things, builds
 // the model and brings in point data, so the page is laid out in those two.
@@ -73,7 +74,7 @@ function Row({ b }: { b: HomeBuilding }) {
     <tr className={b.hidden ? "dim" : undefined}>
       <td>
         <b>{b.name}</b>
-        {b.code ? <span className="muted"> {b.code}</span> : null}
+        {b.code ? <> <BuildingCode code={b.code} /></> : null}
         {b.site ? <div className="muted small">{b.site}</div> : null}
       </td>
       <td className="num grp">

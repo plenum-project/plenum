@@ -258,6 +258,23 @@ _FETCH = """
     order by s.point_id, s.ts_stored
 """
 
+# the earliest sample still waiting across a building's points: per point, the
+# first entry of its (topic_id, ts) index after how far it has been sent
+_NEXT = """
+    select min(n.ts)
+    from point_stream ps
+    join point p on p.id = ps.point_id
+    join volttron.topics t on t.topic_name = p.topic
+    cross join lateral (
+        select d.ts from volttron.data d
+        where d.topic_id = t.topic_id
+          and d.ts > coalesce(ps.sent_through, %(floor)s) and d.ts <= %(through)s
+        order by d.ts limit 1
+    ) n
+    where ps.point_id = any(%(ids)s::uuid[])
+      and (ps.sent_through is null or ps.sent_through < %(through)s)
+"""
+
 
 def _utc(ts: dt.datetime) -> dt.datetime:
     return ts.replace(tzinfo=dt.UTC)
@@ -324,6 +341,14 @@ def _send(
                     (oldest - _TICK, ids, cutoff),
                 )
                 behind = cur.fetchone()[0]
+                if behind is not None:
+                    # go straight to the earliest sample that is waiting: a point
+                    # that has never had a sample (or has been quiet for days)
+                    # holds the mark back, and walking the empty days a window at
+                    # a time can take longer than a run has (0.43.1)
+                    cur.execute(_NEXT, {"ids": ids, "floor": oldest - _TICK, "through": cutoff})
+                    nxt = cur.fetchone()[0]
+                    behind = None if nxt is None else max(behind, nxt - _TICK)
                 start = max(behind, at) if behind and at else behind
                 if start is None or start >= cutoff:
                     conn.rollback()
