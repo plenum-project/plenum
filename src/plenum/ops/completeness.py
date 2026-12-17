@@ -71,17 +71,56 @@ def _location_check(
     closes_by: str,
     root: str,
     gap_where: str,
+    population_where: str | None = None,
 ) -> Check:
+    population = _LOCATIONS_OF_CLASS
+    if population_where:
+        population += " and " + population_where.format(healthcare=_HEALTHCARE_ROOM)
     return Check(
         code=code,
         stage=stage,
         severity=severity,
         description=description,
         closes_by=closes_by,
-        population_sql=_LOCATIONS_OF_CLASS,
-        gap_sql=_LOCATIONS_OF_CLASS + " and " + gap_where,
+        population_sql=population,
+        gap_sql=population + " and " + gap_where,
         params={"root": root},
     )
+
+
+# ASHRAE 170 is the ventilation standard for health care facilities: its
+# space types are asked of a room only where they mean something. That is a
+# healthcare room, a room of a building classed or described as healthcare,
+# or a room of a building where some room already has one (the owner records
+# them there). An academic or office building is not asked.
+_HEALTHCARE_ROOM = """
+(e.brick_class in (
+    with recursive t as (
+        select iri from brick_class where curie = 'rec:HealthcareRoom'
+        union
+        select s.class_iri from brick_subclass s join t on t.iri = s.parent_iri
+    ) select iri from t)
+ or e.id in (
+    select la.location_id from location_ancestor la
+    where la.ancestor_id in (
+        select be.id from entity be where be.brick_class in (
+            with recursive t as (
+                select iri from brick_class where curie = 'rec:Hospital'
+                union
+                select s.class_iri from brick_subclass s join t on t.iri = s.parent_iri
+            ) select iri from t)
+        union
+        select a.entity_id from attribute_current a
+        where a.key = 'primary_function'
+          and a.value::text ~* '(hospital|medical|clinic|health|surg|outpatient)'
+        union
+        select lb.ancestor_id from location_ancestor lb
+        join location l2 on l2.id = lb.location_id
+        join entity bb on bb.id = lb.ancestor_id
+        join brick_class bc on bc.iri = bb.brick_class
+         and bc.curie in ('rec:Building', 'rec:Hospital')
+        where l2.space_type is not null)))
+"""
 
 
 _NO_ATTRIBUTE = (
@@ -150,10 +189,11 @@ CHECKS: tuple[Check, ...] = (
         "room_without_space_type",
         "spatial",
         "advisory",
-        "room with no ASHRAE 170 space type",
+        "room with no ASHRAE 170 space type (healthcare buildings)",
         "the mapping's room-type table, or a space_type review decision",
         "rec:Room",
         "l.space_type is null",
+        population_where="{healthcare}",
     ),
 )
 

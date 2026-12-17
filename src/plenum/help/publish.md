@@ -61,6 +61,8 @@ Every sample is sent unless a sampling rule says to keep fewer for a group of po
 
 **Publish all** publishes a change to point data that is streaming, with everything else that changed. It never starts a building's point data.
 
+**Start streaming all (n)…** starts every building whose point data is not streaming yet, in one step: each one's points are published and its samples start flowing, as **Start streaming…** does for one building. It lists the buildings first, with their point counts, and names the ones left out because an area their points are on is not published yet (run **Publish all** first, then this). Hidden buildings are left out; start one from its row. If one building fails, the others still start and the message names it. On the command line: `plenum publish start --all`.
+
 Plenum keeps a sample for 90 days after it is in the store, then deletes its own copy. A sample that was not sent is never deleted by age. An admin changes the number of days in **Settings**, under **Analytics store**.
 
 ## Import history

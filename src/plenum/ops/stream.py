@@ -50,6 +50,7 @@ import json
 import time
 import uuid
 from dataclasses import dataclass, field
+from typing import Any
 
 import psycopg
 from psycopg import sql
@@ -95,6 +96,80 @@ def start_streaming(
     r = core.publish(conn, design.POINTS, building, by=by, commit=commit, store=store, start=True)
     r.action = "start_streaming"
     return r
+
+
+@dataclass
+class StartAllResult(Result):
+    """Start streaming every building that can and is not (0.42.1)."""
+
+    action: str = "start_streaming_all"
+    committed: bool = False
+    # each building that would start: {building, code, points, again}; `again`
+    # when it streamed before and was stopped
+    buildings: list[dict[str, Any]] = field(default_factory=list)
+    # buildings left out, with why: {building, code, why}
+    skipped: list[dict[str, Any]] = field(default_factory=list)
+    started: list[str] = field(default_factory=list)  # with commit: the ones that started
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+
+def start_streaming_all(
+    conn: psycopg.Connection,
+    by: str | None = None,
+    commit: bool = False,
+    store: Store | None = None,
+    hidden: bool = False,
+) -> StartAllResult:
+    """Start the point data of every building that has bound points and is
+    not streaming: each one as `start_streaming` does it, one after another.
+    A building whose points wait on an area not yet published is left out
+    and named (Publish all first). Hidden buildings are left out unless
+    `hidden`. A dry run (the default) lists them. With `commit`, a building
+    that fails is named in `problems` and the others still start."""
+    result = StartAllResult()
+    state = core.publish_status(conn)
+    todo = []
+    for b in state.buildings:
+        p = b.points
+        if p.streaming or not p.count or (b.hidden and not hidden):
+            continue
+        if p.blocked:
+            result.skipped.append({"building": b.name, "code": b.code, "why": p.blocked})
+            continue
+        todo.append(b)
+        result.buildings.append(
+            {
+                "building": b.name,
+                "code": b.code,
+                "points": p.count,
+                "again": p.status != "never",
+            }
+        )
+    if not commit or not todo:
+        return result
+    opened = None
+    if store is None:
+        try:
+            store = opened = core.open_store(conn, by)
+        except StoreError as exc:
+            result.problems.append(f"nothing was started: {exc}")
+            return result
+    try:
+        for b in todo:
+            r = start_streaming(conn, b.id, by=by, commit=True, store=store)
+            if r.committed:
+                result.started.append(b.name)
+            else:
+                result.problems.append(f"{b.name}: {'; '.join(r.problems) or 'not started'}")
+    finally:
+        if opened is not None:
+            opened.close()
+    result.committed = bool(result.started)
+    return result
 
 
 @dataclass

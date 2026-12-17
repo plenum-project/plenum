@@ -63,8 +63,22 @@ def words(text: str | None) -> list[str]:
     return [w for w in re.split(r"[^A-Za-z]+", spaced.lower()) if w]
 
 
+# Word pairs that name a quantity other than their parts: "heat flow" is
+# thermal power (a heat meter's BTU/h), not a fluid flow.
+_PAIRS: dict[tuple[str, str], str] = {
+    ("heat", "flow"): "power",
+    ("energy", "flow"): "power",
+}
+
+
 def families(ws: list[str]) -> set[str]:
-    return {f for f, keys in FAMILIES.items() if keys & set(ws)}
+    found: set[str] = set()
+    rest = list(ws)
+    for i, pair in enumerate(zip(ws, ws[1:], strict=False)):
+        if pair in _PAIRS:
+            found.add(_PAIRS[pair])
+            rest[i] = rest[i + 1] = ""
+    return found | {f for f, keys in FAMILIES.items() if keys & set(rest)}
 
 
 def valve_class(ws: list[str], terminal: bool) -> str | None:

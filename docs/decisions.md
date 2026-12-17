@@ -4814,3 +4814,25 @@ got there.
     words in no vendor's dialect and changes nothing; a finding is a
     question for a person, as a Brick finding is. Kept apart from the SHACL
     check so that check stays Brick's own verdict.
+- **2026-12-16, 0.42.1: fixes from a second campus modelling over MCP.**
+  - **Mechanical refuses a meter.** Mechanical leaves meters out, so a
+    meter linked there was written and never seen. A meter's links are
+    Utilities' (`meter_link`); refusing says where to go.
+  - **Making a zone keeps the medium.** The box-to-room links a zone
+    replaces may say what flows (air); that moves to the box's one link
+    with the zone when the box's links agree, and is reported when they do
+    not. Removing a zone puts it back on the room links.
+  - **The ASHRAE 170 space type is asked only of healthcare rooms.** 170
+    is the ventilation standard for health care; on an academic campus the
+    advisory was on every room and meant nothing. Healthcare is read from
+    what the model already says (a healthcare room class, a Hospital
+    building, a primary function naming health care, or a building where
+    rooms already have one), not from a new per-site switch, so there is
+    nothing to set.
+  - **A blank room name falls back to the room number** (`name_fallback`
+    in a mapping, written by the mapping builder), not to the load's key,
+    which joins building, level and room.
+  - **Not in this release: a loop supplied by another loop** (a campus
+    chilled water loop feeding building loops, directly or across a heat
+    exchanger), and a building filter that stops at the building's edge.
+    That changes the model and gets its own design first.

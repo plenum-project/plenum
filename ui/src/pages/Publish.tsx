@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { can, useMe } from "../auth";
-import { publishApi, type AreaState, type PointsState, type PublishArea, type PublishBuilding, type PublishChangedResult, type PublishResult, type PublishStatus } from "../api";
+import { publishApi, type AreaState, type PointsState, type PublishArea, type PublishBuilding, type PublishChangedResult, type PublishResult, type PublishStatus, type StartAllResult } from "../api";
 import { Loading } from "../States";
 import { ImportHistory } from "../ImportHistory";
 
@@ -368,6 +368,97 @@ function ConfirmChanged({ onClose, onDone }: { onClose: () => void; onDone: (r: 
   );
 }
 
+// Start streaming all (0.42.1): every building with bound points that is not
+// streaming, in one step. Lists them (and the ones left out, with why) and
+// asks twice, as a single start does.
+function ConfirmStreamAll({ onClose, onDone }: { onClose: () => void; onDone: (r: StartAllResult) => void }) {
+  const [dry, setDry] = useState<StartAllResult | null>(null);
+  const [sure, setSure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    publishApi
+      .streamAll(false)
+      .then((r) => (r.problems.length ? setErr(r.problems.join("; ")) : setDry(r)))
+      .catch((e) => setErr(e.message));
+  }, []);
+  async function go() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await publishApi.streamAll(true);
+      if (r.committed) onDone(r);
+      else setErr(r.problems.join("; ") || "nothing was started");
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const total = (dry?.buildings ?? []).reduce((n, b) => n + b.points, 0);
+  return (
+    <div className="modal-back" onClick={busy ? undefined : onClose}>
+      <div className="modal" style={{ width: "min(560px, 94vw)" }} onClick={(e) => e.stopPropagation()}>
+        <h2 style={{ marginTop: 0 }}>Start streaming every building that can?</h2>
+        {dry ? (
+          <>
+            <p>
+              {dry.buildings.length
+                ? `${dry.buildings.length.toLocaleString()} ${dry.buildings.length === 1 ? "building" : "buildings"}, ${total.toLocaleString()} points. Each building's points are published as they are now, then their samples are sent every few minutes, with nobody publishing.`
+                : "No building is waiting to start."}
+            </p>
+            {dry.buildings.length ? (
+              <ul style={{ maxHeight: 220, overflow: "auto" }}>
+                {dry.buildings.map((b) => (
+                  <li key={b.building + (b.code ?? "")}>
+                    {b.building} <span className="muted">{b.code}</span>, {b.points.toLocaleString()} points
+                    {b.again ? <span className="pill" style={{ marginLeft: 8 }} data-tip="it streamed before and was stopped: it goes on from where it stopped">again</span> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {dry.skipped.length ? (
+              <>
+                <p className="muted small">Left out until their areas are published (Publish all first):</p>
+                <ul className="muted small" style={{ maxHeight: 120, overflow: "auto" }}>
+                  {dry.skipped.map((b) => (
+                    <li key={b.building + (b.code ?? "")}>
+                      {b.building}: {b.why}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+            {sure ? (
+              <p>
+                <b>Are you sure?</b> Readers see these buildings' points and their samples as soon as each one starts.
+              </p>
+            ) : null}
+          </>
+        ) : err ? null : (
+          <p className="muted">Working out what would start…</p>
+        )}
+        {err ? <div className="err">{err}</div> : null}
+        <div className="row" style={{ marginTop: 14 }}>
+          {dry && dry.buildings.length && !sure ? (
+            <button className="primary" onClick={() => setSure(true)}>
+              Start streaming
+            </button>
+          ) : null}
+          {dry && sure ? (
+            <button className="primary" disabled={busy} onClick={() => void go()}>
+              {busy ? "Starting…" : "Yes, start streaming all"}
+            </button>
+          ) : null}
+          <button disabled={busy} onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Publish() {
   const me = useMe();
   const canPublish = can(me, "operator");
@@ -375,6 +466,7 @@ export default function Publish() {
   const [err, setErr] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [askChanged, setAskChanged] = useState(false);
+  const [askStreamAll, setAskStreamAll] = useState(false);
   const [askStream, setAskStream] = useState<AskStream | null>(null);
   const [askHistory, setAskHistory] = useState<PublishBuilding | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -402,6 +494,11 @@ export default function Publish() {
   const hiddenCount = useMemo(() => st?.buildings.filter((b) => b.hidden && never(b)).length ?? 0, [st]);
   const changedAreas = useMemo(
     () => (st?.buildings ?? []).reduce((n, b) => n + AREAS.filter((a) => needs(b[a.key])).length + (pointsNeed(b.points) ? 1 : 0), 0),
+    [st],
+  );
+  // buildings Start streaming all would start: bound points, not streaming, not waiting on an area
+  const canStart = useMemo(
+    () => (st?.buildings ?? []).filter((b) => !b.hidden && b.points.count > 0 && !b.points.streaming && !b.points.blocked).length,
     [st],
   );
   const view = show ?? (changedAreas ? "needs" : "all");
@@ -643,6 +740,16 @@ export default function Publish() {
             Publish all ({changedAreas.toLocaleString()})…
           </button>
         ) : null}
+        {canPublish && canStart ? (
+          <button
+            className={changedAreas ? undefined : "primary"}
+            disabled={!ready}
+            data-tip="every building with bound points whose point data is not streaming: publishes each one's points and starts its samples flowing. It lists them first"
+            onClick={() => setAskStreamAll(true)}
+          >
+            Start streaming all ({canStart.toLocaleString()})…
+          </button>
+        ) : null}
       </div>
 
       {/* what a person should know before publishing: only what applies */}
@@ -856,6 +963,19 @@ export default function Publish() {
               askStream.on
                 ? `${name}'s point data is streaming: ${(r.rows?.point ?? 0).toLocaleString()} points published as publish ${r.publish_no}.`
                 : `${name}'s point data is stopped. What is in the store stays.`,
+            );
+            void load();
+          }}
+        />
+      ) : null}
+      {askStreamAll ? (
+        <ConfirmStreamAll
+          onClose={() => setAskStreamAll(false)}
+          onDone={(r) => {
+            setAskStreamAll(false);
+            setDone(
+              `Streaming started: ${r.started.length.toLocaleString()} ${r.started.length === 1 ? "building" : "buildings"}.` +
+                (r.problems.length ? ` Not started: ${r.problems.join("; ")}` : ""),
             );
             void load();
           }}

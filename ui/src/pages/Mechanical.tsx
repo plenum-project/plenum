@@ -62,6 +62,7 @@ const SPACES = "__spaces__";
 const OPEN = new Set<string>(); // open rows, by path, so a reload keeps them
 const FIND_MAX = 200;
 const OPEN_IDS = new Set<string>(); // equipment something was just added under: open wherever it shows
+const FOLDED = new Set<string>(); // rows open at first (a system with its loops) that someone folded
 const SCOPE_KEY = "draft.mechanical.scope";
 const TAB_KEY = "draft.mechanical.tab";
 const VIEW_KEY = "draft.mechanical.view";
@@ -142,6 +143,7 @@ export function OwnerRow({
   pts,
   onSelect,
   children,
+  nested,
 }: {
   id: string;
   open0: string; // which list it is in, so the same equipment opens separately in each
@@ -151,19 +153,24 @@ export function OwnerRow({
   pts: Pts;
   onSelect: (id: string) => void;
   children: ReactNode; // its icon, name and class
+  nested?: ReactNode; // rows under it besides its points (a system's loops): open until folded
 }) {
   const key = open0 + "/" + id;
   const own = pts.of.get(id) ?? [];
-  const [open, setOpenState] = useState(OPEN.has(key) || OPEN_IDS.has(id));
+  const opens = own.length > 0 || !!nested;
+  const [open, setOpenState] = useState(OPEN.has(key) || OPEN_IDS.has(id) || (!!nested && !FOLDED.has(key)));
   useEffect(() => {
     if ((OPEN.has(key) || OPEN_IDS.has(id)) && !open) setOpenState(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, pts.of]);
   const setOpen = (v: boolean) => {
-    if (v) OPEN.add(key);
-    else {
+    if (v) {
+      OPEN.add(key);
+      FOLDED.delete(key);
+    } else {
       OPEN.delete(key);
       OPEN_IDS.delete(id);
+      FOLDED.add(key);
     }
     setOpenState(v);
   };
@@ -173,16 +180,16 @@ export function OwnerRow({
         className={"tnode" + (selected ? " sel" : "")}
         style={{ paddingLeft: 8 + depth * 16 }}
         data-tip={tip}
-        onClick={() => (pts.tick ? own.length && setOpen(!open) : onSelect(id))}
+        onClick={() => (pts.tick ? opens && setOpen(!open) : onSelect(id))}
       >
         <span
           className="tw"
           onClick={(ev) => {
             ev.stopPropagation();
-            if (own.length) setOpen(!open);
+            if (opens) setOpen(!open);
           }}
         >
-          {own.length ? (
+          {opens ? (
             open ? (
               <ChevronDown size={18} strokeWidth={2.25} aria-label="collapse" />
             ) : (
@@ -193,6 +200,7 @@ export function OwnerRow({
         {children}
       </div>
       {open ? <PointRows points={own} depth={depth + 1} pts={pts} /> : null}
+      {open ? nested : null}
     </div>
   );
 }
@@ -1318,12 +1326,13 @@ export default function Mechanical() {
   }
 
   // a loop or a system: it opens to the points that are its own (0.18.3)
-  function collRow(c: MechCollection, depth: number) {
+  function collRow(c: MechCollection, depth: number, nested?: ReactNode) {
     return (
       <OwnerRow
         id={c.id}
         open0="c"
         depth={depth}
+        nested={nested}
         selected={selected === c.id && !pt}
         pts={{ of: pointsOf, selected: pt, onSelect: (p, o) => selectPoint(p, o, "tree") }}
         onSelect={(id) => select(id)}
@@ -1494,8 +1503,13 @@ export default function Mechanical() {
                 .filter((c) => !c.part_of || !collById.has(c.part_of.id))
                 .map((c) => (
                   <div key={c.id}>
-                    {collRow(c, 0)}
-                    {c.loops.map((l) => (collById.has(l.id) ? <div key={l.id}>{collRow(collById.get(l.id)!, 1)}</div> : null))}
+                    {collRow(
+                      c,
+                      0,
+                      c.loops.some((l) => collById.has(l.id))
+                        ? c.loops.map((l) => (collById.has(l.id) ? <div key={l.id}>{collRow(collById.get(l.id)!, 1)}</div> : null))
+                        : undefined,
+                    )}
                   </div>
                 ))}
           {tab === "loops" && offLoop.length ? (

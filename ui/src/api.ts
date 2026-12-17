@@ -1882,6 +1882,13 @@ export type PublishChangedResult = {
   areas: { building: string; code: string | null; area: string; first: boolean }[];
   problems: string[];
 };
+export type StartAllResult = {
+  committed: boolean;
+  buildings: { building: string; code: string | null; points: number; again: boolean }[];
+  skipped: { building: string; code: string | null; why: string }[];
+  started: string[];
+  problems: string[];
+};
 export type PublishStoreIn = {
   host: string;
   username: string;
@@ -2504,6 +2511,9 @@ export const publishApi = {
   // Point data: start (publishes the building's points, then its samples flow) or stop
   stream: (building: string, on: boolean, commit: boolean) =>
     call<PublishResult>("/api/publish/stream", { method: "POST", body: JSON.stringify({ building, on, commit }) }),
+  // Start streaming all (0.42.1): every building that can start and is not streaming
+  streamAll: (commit: boolean) =>
+    call<StartAllResult>("/api/publish/stream-all", { method: "POST", body: JSON.stringify({ commit }) }),
   sampling: () => call<SamplingRules>("/api/sampling"),
   store: () => call<PublishStore>("/api/settings/publish"),
   saveStore: (body: PublishStoreIn) =>

@@ -3480,6 +3480,16 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
 
         return run(switch)
 
+    # Start streaming all (0.42.1): every building that can start and is not
+    # streaming, as one confirm; the dry run lists them and the ones left out.
+    @app.post("/api/publish/stream-all")
+    def publish_stream_all_post(body: CommitIn, request: Request):
+        return run(
+            lambda c: stream_ops.start_streaming_all(
+                c, by=_who(request), commit=body.commit
+            ).to_dict()
+        )
+
     # History import (0.29.0; docs/publish.md): past samples wait in a landing
     # table in the store and a person copies them into point data, a month at
     # a time. Reading is anyone's; the rest is an operator's.

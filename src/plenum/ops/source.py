@@ -1166,6 +1166,8 @@ def _assemble(
                 "attributes": {"building_code": f"{{{bldg}}}", **attrs_for("building")},
             }
         )
+        if name_col != bldg:
+            levels[-1]["name_fallback"] = f"{{{bldg}}}"  # a blank name: the building code
     if lvl:
         if not bldg:
             result.problems.append("a level column without a building column cannot be placed")
@@ -1186,6 +1188,10 @@ def _assemble(
         id_parts.append(f"{{{room}}}")
         name_col = one("room_name") or room
         entry: dict[str, Any] = {"id": "-".join(id_parts), "name": f"{{{name_col}}}"}
+        if name_col != room:
+            # a room with a blank name is called by its number, as people call it,
+            # not by the key the load makes (building-level-room)
+            entry["name_fallback"] = f"{{{room}}}"
         attrs: dict[str, Any] = {}
         if type_column and class_map:
             entry["class"] = {"column": type_column, "default": "rec:Room", "map": class_map}

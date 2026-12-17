@@ -33,8 +33,13 @@ def predicate_iri(name: str) -> URIRef:
 
 UNIT_IRIS = {
     "ft2": UNIT["FT2"],
+    "ft²": UNIT["FT2"],
     "sqft": UNIT["FT2"],
+    "sq ft": UNIT["FT2"],
+    "sf": UNIT["FT2"],
     "m2": UNIT["M2"],
+    "m²": UNIT["M2"],
+    "sqm": UNIT["M2"],
     "ft": UNIT["FT"],
     "m": UNIT["M"],
     "in": UNIT["IN"],
@@ -117,7 +122,7 @@ def build_graph(
         shape = BNode()
         g.add((ns[a.entity_id], prop, shape))
         g.add((shape, BRICK.value, Literal(a.value, datatype=XSD.decimal)))
-        unit_iri = UNIT_IRIS.get((a.unit or "").lower())
+        unit_iri = UNIT_IRIS.get((a.unit or "").strip().lower())
         if unit_iri is not None:
             g.add((shape, BRICK.hasUnit, unit_iri))
 
