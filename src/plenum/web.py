@@ -586,6 +586,15 @@ class LinkIn(BaseModel):
     medium: str | None = None  # on a new feeds link: what flows along it (0.36.0)
 
 
+class ConnectLoopsIn(BaseModel):
+    """Join `loop` to the loop that supplies it, across `via` (0.43.0)."""
+
+    loop: str
+    supplied_by: str
+    via: list[str]
+    commit: bool = True
+
+
 class MediumIn(BaseModel):
     """What flows along `subject feeds object`; `medium` None takes it away."""
 
@@ -2045,6 +2054,14 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 by=_who(request),
                 commit=body.commit,
                 **more,
+            ).to_dict()
+        )
+
+    @app.post("/api/mechanical/connect-loops")
+    def mechanical_connect_loops(body: ConnectLoopsIn, request: Request):
+        return run(
+            lambda c: ops.connect_loops(
+                c, body.loop, body.supplied_by, body.via, by=_who(request), commit=body.commit
             ).to_dict()
         )
 

@@ -406,6 +406,10 @@ h2 {
 .tnode .tw:hover {
   background: var(--line);
 }
+/* equipment in another building that this one's links reach (0.43.0) */
+.tnode.edge > span:not(.tw) {
+  opacity: 0.55;
+}
 .tnode.root {
   font-weight: 600;
 }

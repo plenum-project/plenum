@@ -56,6 +56,7 @@ from typing import Any
 import psycopg
 
 from plenum.ops.edit import OPERATOR, Ambiguous, EditResult, _finish, _log
+from plenum.ops.edit import _finish as _edit_finish
 from plenum.ops.edit import _resolve as _resolve_any
 from plenum.ops.results import Result, Sample
 
@@ -120,6 +121,9 @@ class Equipment:
     points: int = 0
     historian_id: str | None = None  # its record id where its history is today
     aliases: list[str] = field(default_factory=list)  # the other names it goes by
+    # with a building chosen (0.43.0): it is in another building and is shown
+    # where the building's links reach it, and not walked past
+    edge: bool = False
     # the facts on it (0.17.9): key -> {value, unit, source}; the value in force
     attributes: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -154,6 +158,10 @@ class Collection:
     loops: list[Ref] = field(default_factory=list)  # a system's loops
     members: list[Ref] = field(default_factory=list)  # the equipment on it
     carries: str | None = None  # a loop's medium, from its class: its colour in the diagram
+    # district loops (0.43.0): loops joined by equipment on both, of one water
+    # medium. Worked out, never stored: {"loop": Ref, "via": [Ref]}
+    supplied_by: list[dict[str, Any]] = field(default_factory=list)
+    supplies: list[dict[str, Any]] = field(default_factory=list)
 
 
 # The diagram draws one loop at a time in the loop's colour (0.9.2), so a
@@ -170,6 +178,64 @@ _LOOP_MEDIA = {
 def _loop_carries(kinds: set[str]) -> str | None:
     found = {medium for cls, medium in _LOOP_MEDIA.items() if cls in kinds}
     return found.pop() if len(found) == 1 else None
+
+
+# What makes the water a loop carries: a chiller, a boiler, a heat pump or a
+# plant of them (0.43.0). Matched on the class or any parent, by local name.
+PRODUCERS = {"Chiller", "Boiler", "Heat_Pump", "Chiller_Plant", "Boiler_Plant", "Central_Plant"}
+
+
+def _family(kinds: set[str]) -> str | None:
+    """The water a loop carries, for joining loops: its medium, or plain
+    water for a Water Loop that says no more. Air loops are never joined:
+    an air handler on a chilled water loop and an air loop is not a district."""
+    carries = _loop_carries(kinds)
+    if carries == "air" or "Air_Loop" in kinds:
+        return None
+    return carries or ("water" if "Water_Loop" in kinds else None)
+
+
+def supply_pairs(
+    members: dict[str, set[str]],
+    family: dict[str, str | None],
+    producers: set[str],
+    spans: dict[str, int],
+) -> list[tuple[str, str, list[str]]]:
+    """Which loop supplies which (0.43.0), from what is there: two loops of
+    one water medium that share equipment (a heat exchanger, a building's
+    entry pumps) are joined by it. The one with producing equipment (a
+    chiller, a plant) of its own supplies the other; when both or neither
+    have, the one reaching more buildings supplies; a tie says nothing.
+    -> [(supplier, supplied, joint equipment ids)]"""
+    out = []
+    loops = sorted(lp for lp in members if family.get(lp))
+    for i, a in enumerate(loops):
+        for b in loops[i + 1 :]:
+            if family[a] != family[b] and "water" not in (family[a], family[b]):
+                continue
+            via = members[a] & members[b]
+            if not via:
+                continue
+            pa, pb = bool((members[a] - via) & producers), bool((members[b] - via) & producers)
+            if pa != pb:
+                up, down = (a, b) if pa else (b, a)
+            elif spans.get(a, 0) != spans.get(b, 0):
+                up, down = (a, b) if spans.get(a, 0) > spans.get(b, 0) else (b, a)
+            else:
+                continue
+            out.append((up, down, sorted(via)))
+    return out
+
+
+def _producers(cur: psycopg.Cursor, curies: dict[str, str]) -> set[str]:
+    """The equipment (id -> class curie) that makes the water a loop carries."""
+    kinds = _kinds(cur, set(curies.values()))
+    return {
+        eid
+        for eid, curie in curies.items()
+        if kinds.get(curie, set()) & PRODUCERS
+        or any(k.endswith("_Plant") for k in kinds.get(curie, set()))
+    }
 
 
 def _kinds(cur: psycopg.Cursor, curies: set[str]) -> dict[str, set[str]]:
@@ -626,6 +692,35 @@ def mechanical(
             if x.located_in:  # the building it is in; above any building, the place itself
                 x.building = buildings.get(x.located_in.id, x.located_in)
 
+        kinds = _kinds(cur, {c.curie for c in colls.values() if c.is_loop})
+        for c in colls.values():
+            c.carries = _loop_carries(kinds.get(c.curie, set())) if c.is_loop else None
+        loop_members = {c.id: {m.id for m in c.members} for c in colls.values() if c.is_loop}
+        producers = _producers(
+            cur,
+            {
+                e.id: e.curie
+                for e in by_id.values()
+                if any(e.id in m for m in loop_members.values())
+            },
+        )
+        spans = {
+            lid: len({by_id[m].building.id for m in ms if m in by_id and by_id[m].building})
+            for lid, ms in loop_members.items()
+        }
+        family = {c.id: _family(kinds.get(c.curie, set())) for c in colls.values() if c.is_loop}
+        for up, down, via in supply_pairs(loop_members, family, producers, spans):
+            u, d = colls[up], colls[down]
+            joints = [
+                Ref(v, by_id[v].name, by_id[v].curie, "equipment", by_id[v].label) for v in via
+            ]
+            d.supplied_by.append(
+                {"loop": Ref(u.id, u.name, u.curie, "collection", u.label), "via": joints}
+            )
+            u.supplies.append(
+                {"loop": Ref(d.id, d.name, d.curie, "collection", d.label), "via": joints}
+            )
+
         keep, keep_colls = set(by_id), set(colls)
         inside: set[str] = set()
         if under is not None:
@@ -640,13 +735,23 @@ def mechanical(
                 "select location_id::text from location_ancestor where ancestor_id = %s", (uid,)
             )
             inside = {r[0] for r in cur.fetchall()} | {uid}
+            cur.execute(
+                "select ancestor_id::text from location_ancestor where location_id = %s", (uid,)
+            )
+            above = {r[0] for r in cur.fetchall()} - {uid}
             seed = {
                 e.id
                 for e in by_id.values()
                 if (e.located_in and e.located_in.id in inside)
                 or any(f.kind == "location" and f.id in inside for f in (*e.feeds, *e.fed_by))
             }
-            # everything linked to it, both ways: the whole chain or none of it
+
+            # everything linked to it, both ways, so a chain is not cut off; but
+            # equipment in another building is an edge (0.43.0): shown, and not
+            # walked past, or one building on a campus loop shows the campus
+            def outside(e: Equipment) -> bool:
+                return e.building is not None and e.building.id not in inside
+
             keep, frontier = set(seed), list(seed)
             while frontier:
                 e = by_id[frontier.pop()]
@@ -656,7 +761,20 @@ def mechanical(
                 for other in linked:
                     if other in by_id and other not in keep:
                         keep.add(other)
-                        frontier.append(other)
+                        if outside(by_id[other]):
+                            by_id[other].edge = True
+                        else:
+                            frontier.append(other)
+            # where the building's water comes from: the producers on a loop
+            # that supplies one of its loops, as edges
+            mine = {c.id for c in colls.values() if any(m.id in keep for m in c.members)}
+            for c in colls.values():
+                if c.id in mine:
+                    for s in c.supplied_by:
+                        for m in loop_members.get(s["loop"].id, ()):
+                            if m in producers and m in by_id and m not in keep:
+                                keep.add(m)
+                                by_id[m].edge = outside(by_id[m])
             # a loop or system: placed here, or with something of this building on it.
             # A loop shared with other buildings shows; their equipment does not.
             keep_colls = {
@@ -664,6 +782,8 @@ def mechanical(
                 for c in colls.values()
                 if (c.located_in and c.located_in.id in inside)
                 or any(m.id in keep for m in c.members)
+                # a campus loop on the site above: there to join to (0.43.0)
+                or (c.is_loop and c.located_in and c.located_in.id in above)
             }
             for c in colls.values():  # and the system above, the loops below
                 if c.id in keep_colls and c.part_of:
@@ -693,9 +813,6 @@ def mechanical(
         )
         for eid, key, value, unit, source in cur.fetchall():
             by_id[eid].attributes[key] = {"value": value, "unit": unit, "source": source}
-        kinds = _kinds(cur, {c.curie for c in colls.values() if c.is_loop})
-        for c in colls.values():
-            c.carries = _loop_carries(kinds.get(c.curie, set())) if c.is_loop else None
         result.equipment = [e for e in by_id.values() if e.id in keep]
         # a zone in scope, or one a kept box supplies or exhausts
         result.zones = [
@@ -1140,6 +1257,7 @@ def relate(
     note: str | None = None,
     commit: bool = False,
     medium: str | None = None,
+    _keep: bool = False,
 ) -> EditResult:
     """One link.
 
@@ -1154,6 +1272,10 @@ def relate(
     a loop and an equipment on it (an equipment may be on several loops); a
     system and its loop (a loop has one system)."""
     result = EditResult(action="relate")
+
+    def _finish(conn, result, commit):  # noqa: ANN001 - `_keep`: a step of a larger edit
+        return result if _keep else _edit_finish(conn, result, commit)
+
     if predicate == INCLUDES:
         predicate = PART
     if predicate not in PREDICATES:
@@ -1311,6 +1433,125 @@ def set_medium(
         )
         _log(cur, sid, "set_medium", result.before, result.after, by, note)
     return _finish(conn, result, commit)
+
+
+def connect_loops(
+    conn: psycopg.Connection,
+    loop: str,
+    supplied_by: str,
+    via: str | list[str],
+    by: str | None = None,
+    note: str | None = None,
+    commit: bool = False,
+) -> EditResult:
+    """Join a loop to the loop that supplies it (0.43.0): a building's chilled
+    water loop to the campus loop, across a heat exchanger or directly. Brick
+    joins two loops through equipment on both, never a loop feeding a loop, so
+    `via` (the heat exchanger, or the equipment the campus water enters
+    through: the building's pumps or valve) is put on both loops. Which loop
+    supplies which is worked out from what is on them (the side with the
+    chillers or the plant); the result says so, and notes when that reads the
+    other way from `supplied_by`."""
+    result = EditResult(action="connect_loops")
+    joints = [via] if isinstance(via, str) else list(via)
+    with conn.cursor() as cur:
+        try:
+            lid, lname, lcurie = _resolve(cur, loop, kinds=_COLL)
+            sid, sname, scurie = _resolve(cur, supplied_by, kinds=_COLL)
+            vias = [_resolve(cur, v, kinds=_EQ, near=lid) for v in joints if v.strip()]
+        except (ValueError, Ambiguous) as exc:
+            result.problems.append(str(exc))
+            return _finish(conn, result, commit)
+        result.target = Sample(lid, lname, lcurie)
+        result.after = {"loop": lname, "supplied_by": sname, "via": [v[1] for v in vias]}
+        if not vias:
+            result.problems.append(
+                "name the equipment that joins them: the heat exchanger, or the pumps or "
+                "valve the supplying loop's water enters through"
+            )
+        elif lid == sid:
+            result.problems.append(f"{lname} cannot supply itself")
+        loops = _kinds(cur, {lcurie, scurie})
+        for cid, cname, curie in ((lid, lname, lcurie), (sid, sname, scurie)):
+            if _kind(cur, cid) != "collection" or "Loop" not in loops.get(curie, set()):
+                result.problems.append(f"{cname} is a system, not a loop: join loops")
+        if not result.problems and _family(loops.get(lcurie, set())) is None:
+            result.problems.append(
+                f"{lname} carries no water medium Plenum can tell (an air loop, or a "
+                "loop of no water type): give it a Chilled, Hot or Condenser Water Loop type"
+            )
+        if result.problems:
+            return _finish(conn, result, commit)
+        added = 0
+        for vid, vname, _ in vias:
+            for cid, cname in ((sid, sname), (lid, lname)):
+                cur.execute(
+                    "select 1 from relationship where subject_id = %s and object_id = %s "
+                    "and predicate = any(%s)",
+                    (cid, vid, list(PARTS)),
+                )
+                if cur.fetchone():
+                    continue
+                one = relate(conn, cid, PART, vid, by=by, note=note, commit=False, _keep=True)
+                if one.problems:
+                    result.problems += [f"{vname} on {cname}: {p}" for p in one.problems]
+                    return _finish(conn, result, commit)
+                added += 1
+        result.after["links_added"] = added
+        if not added:
+            result.notes.append(f"{lname} and {sname} were already joined that way")
+    if not result.problems and added:
+        # read it back the way Mechanical will show it
+        pairs = {(up, down) for up, down, _ in _supply_pairs_now(conn)}
+        if (lid, sid) in pairs:
+            result.notes.append(
+                f"Plenum reads {lname} as the supplying side: it has the producing "
+                "equipment (a chiller or a plant) or reaches more buildings"
+            )
+        elif (sid, lid) not in pairs:
+            result.notes.append(
+                "joined; neither loop has a chiller or plant on it and they reach as many "
+                "buildings, so Plenum does not say which supplies which"
+            )
+    return _finish(conn, result, commit)
+
+
+def _supply_pairs_now(conn: psycopg.Connection) -> list[tuple[str, str, list[str]]]:
+    """Which loop supplies which, as Mechanical works it out, in this
+    transaction (before a commit)."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "select r.subject_id::text, r.object_id::text from relationship r "
+            "join entity s on s.id = r.subject_id join entity o on o.id = r.object_id "
+            "where r.predicate = any(%s) and s.kind = 'collection' and o.kind = 'equipment'",
+            (list(PARTS),),
+        )
+        members: dict[str, set[str]] = {}
+        for c, e in cur.fetchall():
+            members.setdefault(c, set()).add(e)
+        cur.execute(
+            "select e.id::text, b.curie from entity e join brick_class b on b.iri = e.brick_class "
+            "where e.id = any(%s::uuid[])",
+            (list({*members, *(x for m in members.values() for x in m)}),),
+        )
+        curie = dict(cur.fetchall())
+        kinds = _kinds(cur, {curie[c] for c in members if c in curie})
+        family = {c: _family(kinds.get(curie.get(c, ""), set())) for c in members}
+        producers = _producers(
+            cur, {e: curie[e] for m in members.values() for e in m if e in curie}
+        )
+        cur.execute(
+            "select q.id::text, la.ancestor_id::text from equipment q "
+            "join location_ancestor la on la.location_id = q.location_id "
+            "join entity a on a.id = la.ancestor_id join brick_class b on b.iri = a.brick_class "
+            "where b.curie in ('rec:Building', 'rec:Hospital') "
+            "union select q.id::text, q.location_id::text from equipment q "
+            "join entity a on a.id = q.location_id join brick_class b on b.iri = a.brick_class "
+            "where b.curie in ('rec:Building', 'rec:Hospital')"
+        )
+        home = dict(cur.fetchall())
+    spans = {c: len({home[e] for e in m if e in home}) for c, m in members.items()}
+    return supply_pairs(members, family, producers, spans)
 
 
 def unrelate(

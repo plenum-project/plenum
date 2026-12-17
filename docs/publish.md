@@ -205,8 +205,10 @@ rows.
 | `class_id`, `class_label` | |
 | `kind` | `loop` or `system` |
 | `medium` | `air`, `chilled water`, `hot water`, `domestic water`, …, from the class |
-| `building_id`, `building_code`, `building_name` | The building it is associated with; names repeat across buildings |
+| `building_id`, `building_code`, `building_name` | The building it is associated with; names repeat across buildings. Null for a campus loop placed on the site: one row, whichever buildings it reaches |
 | `part_of_id`, `part_of_name` | The system it is a part of |
+| `supplied_by_loop_id`, `supplied_by_loop_name` | The loop that supplies this one (the campus loop a building's loop takes its water from), worked out from what is on them: the side with the chillers or plant, else the one reaching more buildings |
+| `via_equipment_id`, `via_equipment_name` | The equipment the two loops are joined across (a heat exchanger, entry pumps): it is on both. With several, the first by name; `loop_member` lists each |
 
 **`loop_member`** — one row per equipment on a loop or system.
 
@@ -214,7 +216,7 @@ rows.
 |---|---|
 | `loop_id`, `loop_name`, `medium` | → `loop` |
 | `equipment_id`, `equipment_name`, `class_label` | → `equipment` |
-| `building_id`, `building_code` | |
+| `building_id`, `building_code` | The loop's building; null for a campus loop on the site |
 
 **`serves`** — one row per upstream-to-downstream pair, every chain already
 walked. The closure of `feeds`, zone membership and room membership.

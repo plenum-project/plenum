@@ -53,6 +53,7 @@ Every equipment, loop and system belongs to a building, chosen when it is added.
 - With one building showing, you see and pick from that building's equipment, plus anything in another building that is linked to it.
 - With *All buildings* showing, lists show the building after each name.
 - A plant that serves several buildings belongs where it physically is: one building, or the site for a campus plant. It feeds equipment in the other buildings and shows in each of their trees.
+- With one building showing, equipment in another building that this building's links reach is listed greyed, with its building after its name: "CH-1 (in Plant 2)". It shows where the building's water or air comes from; what is beyond it is not shown. Choose that building to work on it. A campus loop is described under "Campus loops" below.
 
 When asking the agent about equipment whose name is used in more than one building, give the building too, as "Building/Name" (for example "Annex/VAV-101").
 
@@ -247,6 +248,26 @@ Make the hot water system a Heat Recovery Hot Water System. That is where Brick 
 ### Air loops
 
 An air loop is one path of air. Two air handlers that discharge into a common plenum are on the same air loop, together with the boxes downstream of it.
+
+### Campus loops: plants that serve several buildings
+
+A campus (district) chilled water loop runs from central plants to many buildings. Model it as Brick does, with no made-up "connection" or "piping" equipment:
+
+1. Add the campus loop on the site: Add a loop (Chilled Water Loop) and choose the site, not a building, as where it is. It belongs to no one building.
+2. Put each plant on it: Each chiller plant, in the building it is really in, goes on the campus loop.
+3. Join each building's own loop to it: Select the building's chilled water loop and click **Connect to a supplying loop…**. Choose the campus loop and the equipment the two loops share: the building's heat exchanger, or, where the campus water runs straight through the building, its entry pumps or valve. That equipment is put on both loops. That is the whole join.
+
+Plenum works out which loop supplies which: the side with the chillers or the plant on it supplies the other. When neither has one, the loop reaching more buildings supplies. The loop's details show **Supplied from** Campus CHW **across** HX-1, and the campus loop lists the loops it **Supplies**.
+
+With one building showing:
+
+- The building's loops and equipment are shown as usual, with the heat exchanger or pumps where the campus water comes in.
+- The plants on the campus loop are listed greyed, with their building ("CH-1 (in Plant 2)"), so you can see where the water comes from. Nothing beyond them is shown: the rest of the campus is not pulled into this building.
+- The campus loop shows too, because this building's equipment is on it.
+
+When published, the campus loop is one row with no building, whichever buildings are published; each building's loop row names the loop that supplies it and the equipment it is joined across.
+
+This works the same for a campus hot water or condenser water loop. Air loops are not joined this way.
 
 ### What loops do not show
 
