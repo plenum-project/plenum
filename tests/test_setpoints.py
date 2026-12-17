@@ -28,6 +28,13 @@ brick:Differential_Pressure_Setpoint a owl:Class ;
     rdfs:label "Differential Pressure Setpoint" ; rdfs:subClassOf brick:Setpoint .
 brick:Temperature_Sensor a owl:Class ; rdfs:label "Temperature Sensor" ;
     rdfs:subClassOf brick:Sensor .
+brick:Zone_Air_Temperature_Sensor a owl:Class ; rdfs:label "Zone Air Temperature Sensor" ;
+    rdfs:subClassOf brick:Temperature_Sensor .
+brick:Discharge_Air_Temperature_Sensor a owl:Class ;
+    rdfs:label "Discharge Air Temperature Sensor" ; rdfs:subClassOf brick:Temperature_Sensor .
+brick:Effective_Cooling_Zone_Air_Temperature_Setpoint a owl:Class ;
+    rdfs:label "Effective Cooling Zone Air Temperature Setpoint" ;
+    rdfs:subClassOf brick:Setpoint .
 """
 
 POINTS = [
@@ -131,3 +138,38 @@ def test_a_link_is_refused_when_it_cannot_be_right(db, tmp_path):
     u = ops.unlink_setpoint(db, sp_a, commit=True)
     assert u.committed and u.before["setpoint_for"]["id"] == sn_a
     assert not ops.unlink_setpoint(db, sp_a).ok
+
+
+def test_a_setpoint_with_one_closest_sensor_is_not_asked_about(db, tmp_path):
+    """0.44.1: a box's zone temperature setpoint is for its zone temperature
+    sensor, not its discharge air one, though both measure temperature."""
+    building, _ = _world(db, tmp_path)
+    box = ops.add_equipment(db, "VAV-2", "brick:HVAC_Equipment", located_in=building, commit=True)
+    ops.learn(
+        db,
+        "VAV_202",
+        [
+            DiscoveredPoint("analogInput,1", "301", "ZnT", "number", "degreesFahrenheit"),
+            DiscoveredPoint("analogInput,2", "301", "DaT", "number", "degreesFahrenheit"),
+            DiscoveredPoint("analogValue,1", "301", "EffClgSP", "number", "degreesFahrenheit"),
+        ],
+        commit=True,
+    )
+    cp = {p.name: p.id for p in ops.learned_points(db, "VAV_202").points}
+    r = ops.bind_points(
+        db,
+        box.target.id,
+        [
+            {"point": cp["ZnT"], "brick_class": "brick:Zone_Air_Temperature_Sensor"},
+            {"point": cp["DaT"], "brick_class": "brick:Discharge_Air_Temperature_Sensor"},
+            {
+                "point": cp["EffClgSP"],
+                "brick_class": "brick:Effective_Cooling_Zone_Air_Temperature_Setpoint",
+            },
+        ],
+        commit=True,
+    )
+    assert r.ok, r.problems
+    found = {f.point for f in ops.setpoints_to_link(db, building).findings}
+    # the loop's two pressure setpoints still tie; the box's setpoint does not
+    assert found == {"Differential Pressure Setpoint 1A", "Differential Pressure Setpoint 1B"}

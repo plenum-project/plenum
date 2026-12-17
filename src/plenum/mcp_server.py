@@ -236,7 +236,7 @@ device name and class that disagree), and move_points with new_part fixes
 them, keeping each point's id and history. Run too_general after binding a
 building and before anyone writes fault rules on it.
 A setpoint says which sensor it is the target for only through a link:
-when an owner has more than one sensor of a setpoint's quantity (a loop's
+when more than one of an owner's sensors fits a setpoint equally well (a loop's
 remote differential pressure sensors 1A and 1B), setpoints_to_link lists
 it, and link_setpoints records the pair (published as setpoint_for_id).
 
@@ -4025,10 +4025,12 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         description=(
             "Setpoints a reader cannot pair with their sensor on its own (0.44.0): no link "
             "says which sensor a setpoint is the target for, and its owner has more than one "
-            "sensor of the same quantity (a chilled water loop with remote differential "
-            "pressure sensors 1A and 1B and a setpoint for each). Each finding lists the "
+            "sensor that fits it equally well: same quantity and as many words of its class "
+            "in common (a chilled water loop with remote differential pressure sensors 1A "
+            "and 1B and a setpoint for each). Each finding lists the "
             "candidates and, when the names pair them (same qualifier), `suggest`. Fix with "
-            "link_setpoints. A setpoint whose owner has one sensor of its quantity is not "
+            "link_setpoints. A setpoint that one sensor fits best (a zone temperature "
+            "setpoint and the zone temperature sensor, beside a discharge air one) is not "
             "listed: that pair is clear. `building` narrows it. Reads only. On the Ontology "
             "check page this is the 'Setpoints and their sensors' section."
         ),
