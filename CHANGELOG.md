@@ -5,6 +5,37 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.44.2
+
+### Changed: Home shows synced points apart from sampled ones
+
+Home judged every bound point by the age of its newest sample. That is
+right for a device Plenum reads itself, and wrong for a point another
+system sends: a sync or Haystack source sends samples with its own times,
+which can run hours or days behind (utility interval data does). A building
+fed by a sync source showed **stopped** in red while its source was sending
+as it should.
+
+- **A Synced column beside Sampling.** It counts the building's points that
+  a sync or Haystack source sends and says *synced* when the source has
+  been in touch lately, *out of touch* when it has not, with when it last
+  was. **Devices** and **Sampling** now cover only the devices Plenum reads
+  itself (through a node or an MQTT broker). A sync source's sites are no
+  longer counted as devices; the totals at the top count sync sources on
+  their own.
+- **Needs attention:** a sync or Haystack source that is out of touch is a
+  line of its own ("sync source *name*: out of touch"), counted in its bound
+  points, and no longer one of the failing devices. One that has never been
+  in touch while points are bound to it is a line too, not blocking.
+- `overview` (MCP and the agent) gives each building `synced`,
+  `sync_sources`, `synced_at` and `syncing`, and the totals `sync_sources`.
+
+Data quality already left synced points out of **Missing** (a point with no
+fixed interval has nothing due), and the point panel already said *synced*.
+Nothing changes there.
+
+No migration. The node packages are unchanged but for the version number.
+
 ## 0.44.1
 
 ### Fixed: "Setpoints and their sensors" asked about pairs that are plain

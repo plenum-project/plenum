@@ -1645,6 +1645,10 @@ export type HomeBuilding = {
   devices_failing: number;
   last_sample_at: string | null;
   sampling: boolean;
+  synced: number;
+  sync_sources: number;
+  synced_at: string | null;
+  syncing: boolean;
   published: "never" | "unpublished" | "changed" | "current";
   published_at: string | null;
 };
@@ -1668,6 +1672,7 @@ export type HomeResult = {
     points: number;
     bound: number;
     devices: number;
+    sync_sources: number;
   };
   buildings: HomeBuilding[];
   attention: HomeAttention[];
