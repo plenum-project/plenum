@@ -674,9 +674,18 @@ def tree(
                 inside = _building_of(cur, [r[0] for r in cur.fetchall()])
                 want = m.group(2).strip().lower()
                 root_ids = [i for i, b in inside.items() if b and b.lower() == want]
+            by_source = False
             if len(root_ids) > 1:
+                # asked by an id or a source id, the matches are what was asked
+                # for (a meter ID and an account number may be the same digits)
+                cur.execute(
+                    "select exists (select 1 from identifier where external_id = %(s)s) "
+                    "or exists (select 1 from entity where id::text = %(s)s)",
+                    {"s": root},
+                )
+                by_source = bool(cur.fetchone()[0])
+            if len(root_ids) > 1 and not by_source:
                 # several things share the name: say which, return none of them
-                # (an id or a source id is unique, so only a name lands here)
                 where = _building_of(cur, root_ids)
                 cur.execute(
                     "select id::text, name from entity where id = any(%s::uuid[])", (root_ids,)
