@@ -5,6 +5,59 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.42.1
+
+### Start streaming all
+
+Publish had **Publish all** for every building that needs publishing, but
+point data had to be started one building at a time. **Start streaming all
+(n)…** on the Publish page starts every building with bound points whose
+point data is not streaming, in one confirm. It lists them with their point
+counts first, and names the buildings left out because an area their points
+are on is not published yet. Hidden buildings are left out. A building that
+fails does not stop the others. Command line: `plenum publish start --all`
+(a dry run without `--commit`).
+
+### Fixes from a second campus building its model over MCP
+
+- **Mechanical refuses a meter.** Linking a meter to a loop or a feeds link
+  on Mechanical (`relate`, `plenum mech link`) said "written", but
+  Mechanical never shows meters, so the link was never seen. It is now
+  refused and points to Utilities (`meter_link`).
+- **Making zones keeps the medium.** `add_zone` and `add_zones` replaced
+  box-to-room links that had a medium (air) with zone links that had none.
+  The box's link with the zone now takes it; a box whose room links
+  disagreed is named in the result. Removing a zone puts the medium back on
+  the room links.
+- **"ft²" is a Brick unit.** The Brick export read only "ft2" and "sqft",
+  so an area in "ft²" left the unit off and the Ontology check failed the
+  demo building. "ft²", "m²", "sq ft", "sf" and "sqm" are read now, and the
+  demo writes "ft2".
+- **A room with a blank name is named by its number.** A room load whose
+  name column is blank for some rooms named them by the load's key
+  (building, level and room joined). The mapping builder now falls back to
+  the room number (and a building to its code): mappings take a
+  `name_fallback`.
+- **The ASHRAE 170 space type is asked only of healthcare rooms**: a
+  healthcare room class, a building classed Hospital or whose primary
+  function names health care, or a building where some room already has
+  one. Academic and office buildings no longer show it on every room.
+- **An equipment import onto a system says so.** Equipment put on a system
+  and no loop is on no diagram; the import result now says to add a loop
+  under the system.
+- **`plenum mech loops` names the building** of each equipment on a loop
+  that spans buildings ("CH1 (Plant A), CH1 (Plant B)").
+- **Systems fold.** On Mechanical, Systems and loops, a system has an arrow
+  to fold its loops.
+- **Classes too general:** a heat meter's "heat flow" point classed as
+  thermal power is no longer flagged.
+
+### Upgrading
+
+No migration. Install the Plenum wheel and restart `plenum-web`; the node
+wheels changed only in their version number. Reconnect an AI client to see
+the updated tool descriptions.
+
 ## 0.42.0
 
 ### A point says what it is, not only its name

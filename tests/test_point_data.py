@@ -595,3 +595,37 @@ def test_the_switch_is_an_operators(bound, tmp_path, monkeypatch):
     assert state["points"]["streaming"] and state["points"]["started_by"] == "test-operator"
     off = operator.post("/api/publish/stream", json=body | {"on": False}).json()
     assert off["committed"] and off["action"] == "stop_streaming"
+
+
+def test_start_streaming_all_starts_every_building_that_can(bound):
+    """0.42.1: one confirm for every building with bound points that is not
+    streaming; a building whose points wait on an area is left out, named."""
+    db, store, b = bound["db"], bound["store"], bound["building"]
+    dry = stream.start_streaming_all(db, by="sam", store=store)
+    assert dry.ok and not dry.committed
+    assert [x["points"] for x in dry.buildings] == [2] and not dry.buildings[0]["again"]
+    assert not _state(db, b).streaming  # a dry run started nothing
+
+    r = stream.start_streaming_all(db, by="sam", commit=True, store=store)
+    assert r.committed and r.ok, r.problems
+    assert len(r.started) == 1
+    assert _state(db, b).streaming
+    # nothing is left to start
+    assert stream.start_streaming_all(db, store=store).buildings == []
+
+    assert stream.stop_streaming(db, b, commit=True).committed
+    again = stream.start_streaming_all(db, store=store)
+    assert again.buildings[0]["again"]
+
+
+def test_start_streaming_all_leaves_out_a_building_that_waits(world):  # noqa: F811
+    db, cp = world["db"], world["cp"]
+    _clear(db)
+    assert ops.bind_points(
+        db, world["vav"], [{"point": cp["ZN-T"], "brick_class": ZAT}], commit=True
+    ).committed
+    r = stream.start_streaming_all(db, store=FakeStore())
+    assert r.buildings == []
+    assert len(r.skipped) == 1 and "first" in r.skipped[0]["why"]
+    db.rollback()
+    _clear(db)

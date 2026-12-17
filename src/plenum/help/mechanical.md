@@ -173,6 +173,8 @@ The rooms are listed in one place, on the zone, so the supply side and the exhau
 
 The zone takes the rooms the two boxes were tied to. The boxes' own room links are removed, because the zone now holds them. If the two boxes had different rooms, the zone gets all of them.
 
+What flowed along the box's room links (air, as a rule) moves to its link with the zone. If a box's room links had different mediums, its zone link gets none and the result names the box: pick the medium on that link. Removing a zone gives the rooms their links back with the medium on them.
+
 A zone is placed on the floor its rooms are on. If its rooms are on more than one floor, it is placed on the building.
 
 For a whole building, give the agent the pairs (or the rule that pairs them, such as VAV-421 with EAV-421). It shows how many zones it would make and how many room links they replace, and makes them all when you say go.
@@ -209,6 +211,8 @@ A plant may supply chilled water to some equipment and hot water to other equipm
 2. With nothing selected, click **Add system** or **Add loop**.
 3. To add a loop under a system, select the system and click **Add loop**.
 
+A system opens to show its loops. Click the arrow beside it to fold it.
+
 A loop does not have to be under a system. To put an existing loop under one, select the loop and click **Put under a system…**.
 
 ### Put equipment on a loop
@@ -218,6 +222,10 @@ Put every equipment connected to a loop on it: what produces the water or air, w
 - From the equipment: select it and click **Put on a loop…**.
 - From the loop: select it and click **Put equipment on this loop…**.
 - While adding equipment: tick the loops in the add form.
+
+Put equipment on a loop, not on its system: the diagram draws loops. An equipment import whose `on` column names a system says so in its result.
+
+Meters are not linked here. A meter (a BTU meter on a loop, say) is linked on **Utilities**, to what it measures; Mechanical refuses a link to a meter, because it does not show meters.
 
 ### Not on any loop
 

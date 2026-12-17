@@ -1976,6 +1976,28 @@ def cmd_publish(args: argparse.Namespace) -> int:
             )
             _emit(args, w, text, w.problems)
             return 0 if w.ok else 1
+        if a == "start" and (args.all or not args.building):
+            if not args.all or args.building:
+                raise SystemExit("give a building, or --all")
+            s = stream_ops.start_streaming_all(conn, by=_cli_actor(), commit=args.commit)
+            lines = [
+                f"  {x['building']}: {x['points']} points" + (" (again)" if x["again"] else "")
+                for x in s.buildings
+            ]
+            lines += [f"  left out: {x['building']}: {x['why']}" for x in s.skipped]
+            head = (
+                f"started {len(s.started)} buildings' point data"
+                if s.committed
+                else f"would start {len(s.buildings)} buildings' point data"
+                + ("" if not s.buildings else " (dry run; --commit to start them)")
+            )
+            if s.committed and not args.json:
+                print("\n".join([head, *lines]))  # some started: say which, then what failed
+                for line in s.problems:
+                    print("  " + line, file=sys.stderr)
+            else:
+                _emit(args, s, "\n".join([head, *lines]), s.problems)
+            return 0 if s.ok else 1
         if a == "start":
             r = stream_ops.start_streaming(conn, args.building, by=_cli_actor(), commit=args.commit)
             n = r.rows.get("point", 0)
@@ -2797,10 +2819,20 @@ def cmd_mech(args: argparse.Namespace) -> int:
         if a == "loops":
             r = ops.mechanical(conn, under=args.under)
             by_id = {c.id: c for c in r.collections}
+            home = {e.id: e.building.name for e in r.equipment if e.building}
             lines: list[str] = []
 
             def loop(c, depth: int) -> None:
-                names = ", ".join(m.name for m in c.members) or "nothing on it yet"
+                # a loop across buildings names each equipment's building:
+                # "CH1 (Plant A), CH1 (Plant B)", not "CH1, CH1"
+                spans = len({home[m.id] for m in c.members if m.id in home}) > 1
+                names = (
+                    ", ".join(
+                        f"{m.name} ({home[m.id]})" if spans and m.id in home else m.name
+                        for m in c.members
+                    )
+                    or "nothing on it yet"
+                )
                 on = f": {names}" if c.is_loop else ""
                 lines.append(f"{'  ' * depth}{c.name}  [{c.label}]{on}")
                 for child in c.loops:
@@ -3603,7 +3635,12 @@ def main(argv: list[str] | None = None) -> int:
         "start",
         help="start a building's point data: publish its points and keep its samples flowing",
     )
-    x.add_argument("building", help="the building: name, code or id")
+    x.add_argument("building", nargs="?", help="the building: name, code or id")
+    x.add_argument(
+        "--all",
+        action="store_true",
+        help="every building with bound points that is not streaming (hidden ones left out)",
+    )
     x.add_argument("--commit", action="store_true", help="start; the default is a dry run")
     x = ps.add_parser("stop", help="stop a building's point data; what is in the store stays")
     x.add_argument("building", help="the building: name, code or id")

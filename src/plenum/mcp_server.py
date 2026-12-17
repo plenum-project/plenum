@@ -4185,7 +4185,8 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "system and its loop — always say hasPart: what a plant, a loop or a system groups "
             "is stored as rec:includes, which is how Brick says it. `medium`, on a feeds link "
             "only and only when the person or a document says it: what flows along the link, a "
-            "medium of ASHRAE 223 (Fluid-Air, or its label air; s223_mediums lists them). Dry "
+            "medium of ASHRAE 223 (Fluid-Air, or its label air; s223_mediums lists them). A "
+            "meter is refused at either end: link a meter with meter_link (Utilities). Dry "
             "run unless commit=true."
         ),
     )
@@ -4267,7 +4268,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "add_zone for many at once: `rows` is a list of {supply, exhaust, name?, rooms?, "
             "on?} (supply and exhaust: a box name or a list of them). All of them or none: "
             "any problem is listed by row and nothing is written. Returns how many zones, "
-            "room links and replaced box-to-room links. Dry run unless commit=true: always "
+            "room links and replaced box-to-room links; the medium on a box's room links "
+            "moves to its zone link (medium_kept counts them; notes name a box whose room "
+            "links disagreed). Dry run unless commit=true: always "
             "show the dry run's counts first."
         ),
     )
@@ -4282,7 +4285,8 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         annotations=WRITE,
         description=(
             "Take an HVAC zone away. Its supply boxes feed its rooms directly again and its "
-            "rooms feed its exhaust boxes: no link is lost. Dry run unless commit=true."
+            "rooms feed its exhaust boxes, with the medium the zone's links had: no link is "
+            "lost. Dry run unless commit=true."
         ),
     )
     @guard

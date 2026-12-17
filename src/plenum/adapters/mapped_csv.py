@@ -52,6 +52,9 @@ the export doesn't name is derived from a building code. An attribute may be
 a template string or `{column, unit, type}` where `type` is "number" or
 "text" (default). Templates substitute
 `{Column Name}`; a template whose every column is blank yields nothing.
+`name_fallback` (a template) names an entity whose `name` comes out blank,
+say `"{Room Code}"` beside `name = "{Room Name}"`; without it a blank name
+falls back to the `id`.
 """
 
 from __future__ import annotations
@@ -186,7 +189,9 @@ class MappedCsvAdapter:
                             raise ValueError(f"{self.csv_path.name}:{n}: no class for {ext_id}")
                         yield LocationRecord(
                             external_id=ext_id,
-                            name=_lookup(level.get("name", level["id"]), row) or ext_id,
+                            name=_lookup(level.get("name", level["id"]), row)
+                            or _lookup(level.get("name_fallback"), row)
+                            or ext_id,
                             brick_class=brick_class,
                             parent_external_id=parent_id,
                             space_type=_lookup(level.get("space_type"), row),

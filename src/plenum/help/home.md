@@ -23,6 +23,6 @@ With no buildings yet, Home shows the steps to start instead: name the owner in 
 
 ## Where the numbers come from
 
-Nothing on Home is its own figure. The model counts and the published state are the ones on **Publish**. The device counts and failures are the ones on **Data sources**. The model lines under Needs attention are the completeness checks, each counted against the whole population: "28 of 40" means 28 of the 40 are missing it. The ontology check is not on Home because it is run on demand: it has its own page, **Ontology check**.
+Nothing on Home is its own figure. The model counts and the published state are the ones on **Publish**. The device counts and failures are the ones on **Data sources**. The model lines under Needs attention are the completeness checks, each counted against the whole population: "28 of 40" means 28 of the 40 are missing it. The ASHRAE 170 space type is asked only of healthcare rooms: a healthcare room class, a building classed Hospital or whose primary function names health care, or a building where some room already has one. An academic or office building is not asked. The ontology check is not on Home because it is run on demand: it has its own page, **Ontology check**.
 
 A building's devices are the ones its bound points are read from. A device with no bound points belongs to no building yet, so it is in the totals and in Needs attention, not in a building's row.

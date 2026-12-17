@@ -1068,6 +1068,21 @@ def _reaches(cur: psycopg.Cursor, start: str, goal: str, predicate: str) -> bool
     return cur.fetchone() is not None
 
 
+def _is_meter(cur: psycopg.Cursor, entity_id: str) -> bool:
+    cur.execute(
+        """
+        with recursive mt as (
+            select iri from brick_class where curie = 'brick:Meter'
+            union
+            select s.class_iri from brick_subclass s join mt on s.parent_iri = mt.iri
+        )
+        select 1 from entity where id = %s and brick_class in (select iri from mt)
+        """,
+        (entity_id,),
+    )
+    return cur.fetchone() is not None
+
+
 def _link_kinds(cur: psycopg.Cursor, predicate: str, subject: str, obj: str):
     """Resolve both ends of a link and say, in words, if the two kinds cannot
     be linked that way. -> ((id, name, curie, kind), (id, name, curie, kind), problem)"""
@@ -1075,7 +1090,16 @@ def _link_kinds(cur: psycopg.Cursor, predicate: str, subject: str, obj: str):
     o = _resolve(cur, obj, kinds=_ANY)
     sk, ok = _kind(cur, s[0]), _kind(cur, o[0])
     problem = None
-    if predicate == "feeds":
+    ends = ((s, sk), (o, ok))
+    meter = next((e for e, k in ends if k == "equipment" and _is_meter(cur, e[0])), None)
+    if meter:
+        # Mechanical leaves meters out, so a link written here would never be
+        # seen: a meter's links (what it measures, its submeters) are Utilities'
+        problem = (
+            f"{meter[1]} is a meter: Mechanical does not show meters. Link it on "
+            "Utilities instead (meter_link: what it measures, or hasSubMeter)"
+        )
+    elif predicate == "feeds":
         if "collection" in (sk, ok):
             c = s if sk == "collection" else o
             problem = (

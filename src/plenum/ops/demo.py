@@ -125,7 +125,7 @@ def _locations_csv() -> str:
     rows = [
         "external_id,name,brick_class,parent_external_id,space_type,area,area_unit",
         f"DEMO,{SITE},Site,,,,",
-        f"DEMO-B,{BUILDING},Building,DEMO,,42000,ft²",
+        f"DEMO-B,{BUILDING},Building,DEMO,,42000,ft2",
     ]
     for li, (level, rooms) in enumerate(_ROOMS.items(), start=1):
         rows.append(f"DEMO-B-L{li},{level},Level,DEMO-B,,,")

@@ -184,11 +184,32 @@ def _make(
         "insert into location (id, parent_id, parent_origin) values (%s, %s, 'operator')",
         (zid, parent_id),
     )
-    links = [(bid, "feeds", zid) if supplies else (zid, "feeds", bid) for bid, _, supplies in boxes]
-    links += [(zid, "hasPart", rid) for rid in room_ids]
+    # What flows along a box's room links (air, as a rule) moves to its one
+    # link with the zone, when its links agree; when they do not, it is said
+    mediums: dict[str, str | None] = {}
+    mixed: list[str] = []
+    for bid, bname, _ in boxes:
+        cur.execute(
+            """
+            select distinct r.medium from relationship r join entity x
+              on x.id = case when r.subject_id = %(b)s then r.object_id else r.subject_id end
+            where r.predicate = 'feeds' and %(b)s in (r.subject_id, r.object_id)
+              and x.kind = 'location' and r.medium is not null
+            """,
+            {"b": bid},
+        )
+        found = [m for (m,) in cur.fetchall()]
+        mediums[bid] = found[0] if len(found) == 1 else None
+        if len(found) > 1:
+            mixed.append(bname)
+    links = [
+        (bid, "feeds", zid, mediums[bid]) if supplies else (zid, "feeds", bid, mediums[bid])
+        for bid, _, supplies in boxes
+    ]
+    links += [(zid, "hasPart", rid, None) for rid in room_ids]
     cur.executemany(
-        "insert into relationship (subject_id, predicate, object_id, source_system) "
-        "values (%s, %s, %s, %s)",
+        "insert into relationship (subject_id, predicate, object_id, medium, source_system) "
+        "values (%s, %s, %s, %s, %s)",
         [(*link, OPERATOR) for link in links],
     )
     removed = 0
@@ -211,7 +232,14 @@ def _make(
         "exhaust": [b[1] for b in boxes if not b[2]],
         "rooms": sorted(room_ids.values()),
         "direct_links_removed": removed,
+        "medium_kept": sum(1 for m in mediums.values() if m),
     }
+    if mixed:
+        result.after["medium_not_kept"] = mixed
+        result.notes.append(
+            f"{', '.join(mixed)}: room links carried different mediums, so the link with "
+            "the zone has none; set it with set_medium"
+        )
     _log(cur, zid, "create", {}, result.after, by, note)
 
 
@@ -247,8 +275,10 @@ class ZonesResult(Result):
     zones: int = 0
     rooms: int = 0  # room links made, on the zones
     direct_links_removed: int = 0  # box-to-room links the zones replace
+    medium_kept: int = 0  # box-to-zone links that took the medium of the room links
     made: list[dict[str, Any]] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -280,6 +310,8 @@ def add_zones(
             out.zones += 1
             out.rooms += len(one.after["rooms"])
             out.direct_links_removed += one.after["direct_links_removed"]
+            out.medium_kept += one.after["medium_kept"]
+            out.notes += one.notes
             out.made.append(
                 {"name": one.after["zone"], "on": one.after["on"], "rooms": len(one.after["rooms"])}
             )
@@ -313,13 +345,13 @@ def remove_zone(
             return _finish(conn, result, commit)
         cur.execute(
             """
-            insert into relationship (subject_id, predicate, object_id, source_system)
-            select s.subject_id, 'feeds', p.object_id, %(op)s
+            insert into relationship (subject_id, predicate, object_id, medium, source_system)
+            select s.subject_id, 'feeds', p.object_id, s.medium, %(op)s
             from relationship s
             join relationship p on p.subject_id = %(z)s and p.predicate = 'hasPart'
             where s.object_id = %(z)s and s.predicate = 'feeds'
             union all
-            select p.object_id, 'feeds', x.object_id, %(op)s
+            select p.object_id, 'feeds', x.object_id, x.medium, %(op)s
             from relationship x
             join relationship p on p.subject_id = %(z)s and p.predicate = 'hasPart'
             where x.subject_id = %(z)s and x.predicate = 'feeds'

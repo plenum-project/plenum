@@ -55,6 +55,7 @@ from plenum.ops.mechanical import (
     _COLL,
     _EQ,
     _EQ_OR_LOC,
+    _LOOPS,
     HISTORIAN,
     PART,
     PARTS,
@@ -809,6 +810,7 @@ def _build(
     prefixes = exhaust_prefixes or {}
     out = [RowResult(row=i + 1, name=cell(r, "name")) for i, r in enumerate(data)]
     made_by_class: Counter[str] = Counter()
+    on_system: dict[str, str] = {}  # the systems rows were put on directly, by id
     try:
         with conn.cursor() as cur:
             types_ = _Types(cur, types)
@@ -915,6 +917,14 @@ def _build(
                     found = target(ref, _COLL, "on")
                     if found:
                         added += build.link(found[0], "hasPart", eid)
+                        cur.execute(
+                            f"select e.name, e.brick_class in ({_LOOPS}) from entity e "  # noqa: S608
+                            "where e.id = %s",
+                            (found[0],),
+                        )
+                        cname, is_loop = cur.fetchone()
+                        if not is_loop:
+                            on_system[found[0]] = cname
                 rooms = []
                 for ref in cells(row, "feeds"):
                     found = target(ref, _EQ_OR_LOC, "feeds")
@@ -980,6 +990,15 @@ def _build(
             ]
             if result.ignored_columns:
                 result.notes.append("columns not used: " + ", ".join(result.ignored_columns))
+            # The diagram draws one loop at a time: equipment on a system alone
+            # is in the tree but in no drawing
+            if on_system:
+                result.notes.append(
+                    f"equipment put on {', '.join(sorted(on_system.values()))} (a system, "
+                    "not a loop): "
+                    "the Mechanical diagram draws loops, so add a loop under the system "
+                    "and put the equipment on it (the `on` column)"
+                )
             if commit and result.ok:
                 types_.remember()
                 if plan is not None:
