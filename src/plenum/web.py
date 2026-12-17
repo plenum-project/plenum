@@ -1812,6 +1812,14 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     def virtual_points_proposals(building: str | None = None):
         return run(lambda c: ops.virtual_total_proposals(c, building))
 
+    @app.get("/api/virtual-points/meter")
+    def virtual_points_meter(owner: str, brick_class: str | None = None):
+        return run(lambda c: ops.virtual_meter_context(c, owner, brick_class))
+
+    @app.get("/api/virtual-points/ref")
+    def virtual_points_ref(owner: str, point: str):
+        return run(lambda c: ops.virtual_point_ref(c, owner, point))
+
     @app.post("/api/virtual-points/check")
     def virtual_points_check(body: VirtualFormulaIn):
         return run(

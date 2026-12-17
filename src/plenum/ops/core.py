@@ -892,7 +892,10 @@ def tree(
                     vrow = _virtual._row(cur, node.id)
                     node.point["formula"] = (
                         _virtual.shown(
-                            vrow[0], _virtual._inputs(cur, vrow[1]), next(o for o in vrow[4:] if o)
+                            vrow[0],
+                            _virtual._inputs(cur, vrow[1]),
+                            next(o for o in vrow[4:] if o),
+                            cur,
                         )
                         if vrow
                         else None

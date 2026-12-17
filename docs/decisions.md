@@ -4783,3 +4783,13 @@ got there.
     release is put right by the operation a person would run anyway, with
     a dry run that counts first. A separate repair command would have been
     one more thing to know about.
+- **2026-12-16, 0.42.0: an owner name several owners share is refused, not
+  guessed.** In `[Owner: Point]`, Plenum used to take the owner in the
+  virtual point's own building when a name was shared. At a plant whose
+  meter adds up meters in other buildings, that is the wrong one, silently.
+  - **Refused with the choices listed**, and the owner can be written by
+    meter ID or as `Name (Building)`. Saved formulas are unchanged: they
+    were always kept by point id, only how they are shown changes.
+  - **The default step for points from a sync source follows their
+    samples' spacing**, read from the latest samples, because such a point
+    has no sampling rule in Plenum and five minutes was a guess.

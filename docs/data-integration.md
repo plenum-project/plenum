@@ -1340,3 +1340,41 @@ the list narrow it by kind, and say how many of each match.
 Nothing stored changes: a formula is the same text it was, and the server
 checks it as before. At most 150 rows are drawn at once; past that the
 list says how many more there are and asks for a few letters.
+
+## Meters that share a name, and the meter on the form (0.42.0)
+
+Feedback from building virtual meters at a central plant: several meters
+in different buildings were called the same thing, all under one meter.
+
+- **Telling owners apart.** In Belongs to, each meter shows its building
+  and meter ID; in Add a point, an owner whose name is shared shows its
+  building and meter ID; in the list, the same under the owner. Typing a
+  meter ID or another name finds the meter.
+- **A shared name is never guessed.** `[Owner: Point]` reads the owner by
+  its name, its meter ID, another name it goes by (`alt_name`), or
+  `Name (Building)`. When more than one owner matches and has that point,
+  the formula is refused with the owners listed (building, meter ID).
+  Before, the one in the virtual point's own building was taken silently.
+  A formula is saved by point id as before; when it is shown again, an
+  owner whose name is shared is written by its meter ID, else as
+  `Name (Building)`, else the point by its id. Suggested totals and Add a
+  point write it the same way (`GET /api/virtual-points/ref`). Under the
+  formula, the points read are said the same way.
+- **The meter around the form.** When Belongs to is a meter, the form shows
+  the meter above it and the meters under it, with building, meter ID,
+  what each measures and its points (`GET /api/virtual-points/meter`, MCP
+  `virtual_meter`). **Add the submeters' usage points** writes the sum of
+  each submeter's one point of the class chosen in What it is (or the one
+  class every submeter with points has); a submeter without such a point
+  is named. For a meter marked virtual, the form points to Suggested
+  totals or says why there is none (no meters under it, a meter under it
+  with no points, no class in common).
+- **Synced inputs.** A point from a sync source has no sampling interval in
+  Plenum, so the default step used to be five minutes. The default now
+  follows the median gap of its latest 50 samples, rounded up to a step
+  the page offers. The check says each synced input's spacing and the
+  suggested step. Recent enough stays three steps counted from the step's
+  time. Late samples were already worked out again when they arrive
+  (0.22.2); the Help page now says so on the form's topic.
+- **What a formula can use** is listed under the formula with examples, and
+  a formula the parser refuses says the same list.
