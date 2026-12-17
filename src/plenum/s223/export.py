@@ -12,6 +12,8 @@ model holds:
 - what is on a loop or in a system: `s223:hasMember`;
 - a point as a 223 property of what owns it (`s223:hasProperty`), with its
   unit, and where it is read from a BACnet device, the reference to it;
+- a sensor and the setpoint it is held to (0.44.0, `ops.setpoints`):
+  `s223:hasSetpoint`;
 - equipment that feeds equipment: `s223:connectedTo`, in the direction of flow, said on
   the unit when an end is a part inside one (see `_outside`).
 
@@ -193,6 +195,9 @@ def add_223(
                 link(s, "hasMember", o, system, (*equip, *system))
                 if family.get(s) in equip and family.get(o) in equip:
                     inside.setdefault(o, s)
+        for s, predicate, o, _source in rows:
+            if predicate == "hasSetpoint":  # 0.44.0: a sensor and the setpoint it is held to
+                link(s, "hasSetpoint", o, ("Property",), ("Property",))
         for s, predicate, o, source in rows:
             # a link worked out from a file's connections is said by them, below
             if predicate == "feeds" and source != "s223":

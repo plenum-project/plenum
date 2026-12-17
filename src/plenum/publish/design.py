@@ -33,6 +33,8 @@ from dataclasses import dataclass
 # publish writes or a reader reads, so the number does not move.
 # 11: point.origin and point_data.source 'sync' (0.30.0, sync sources). A value, not a
 # column: no area's version moves.
+# 0.41.1 point.states and 0.44.0 point.setpoint_for_id / setpoint_for_name: a row
+# carries them only when it has something to say, so no area's version moves.
 DESIGN_VERSION = 11
 
 # What "changed since the last publish" is measured under, per area: an
@@ -817,6 +819,17 @@ POINT = Table(
             "JSONExtractString(states, toString(toInt32(val_num))). Null when Plenum does "
             "not know the names: report the number, and do not guess what it means.",
         ),
+        _c(
+            "setpoint_for_id",
+            "id",
+            "On a setpoint's row: the point_id of the sensor it is the target for (ASHRAE "
+            "223 hasSetpoint), as a person linked them in Plenum. Compare what is measured "
+            "with what is asked for by joining point_data of setpoint_for_id with this "
+            "point's. A sensor can have several setpoints (heating and cooling). Null when "
+            "no link was made: then the owner has one sensor of the setpoint's quantity, "
+            "or none, and the pair is the obvious one.",
+        ),
+        _c("setpoint_for_name", "text", "That sensor's display name."),
         _c(
             "origin",
             "text",

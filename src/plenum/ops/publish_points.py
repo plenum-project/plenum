@@ -167,6 +167,9 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
         (HISTORIAN,),
     )
     points = cur.fetchall()
+    from plenum.ops.setpoints import links as setpoint_links
+
+    targets = setpoint_links(cur)  # setpoint id -> (sensor id, sensor name), 0.44.0
     decide = sampling.resolver(cur, sampling.load_rules(cur))
 
     model = Model(scopes={})
@@ -278,6 +281,8 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
         names = states(kind, labels)
         if names:
             row["states"] = names
+        if pid in targets:
+            row["setpoint_for_id"], row["setpoint_for_name"] = targets[pid]
         if formula is not None:
             from plenum.ops import virtual
 

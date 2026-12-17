@@ -191,6 +191,14 @@ from plenum.ops.s223 import (
     s223_release,
     set_s223_class,
 )
+from plenum.ops.setpoints import (
+    LinkManyResult,
+    SetpointsResult,
+    link_setpoint,
+    link_setpoints,
+    setpoints_to_link,
+    unlink_setpoint,
+)
 from plenum.ops.settings import (
     get_setting,
     mcp_builds_allowed,
@@ -340,6 +348,12 @@ __all__ = [
     "MoveResult",
     "move_points",
     "TooGeneralResult",
+    "LinkManyResult",
+    "SetpointsResult",
+    "link_setpoint",
+    "link_setpoints",
+    "setpoints_to_link",
+    "unlink_setpoint",
     "too_general",
     "suggest_point_names",
     "HelpResult",

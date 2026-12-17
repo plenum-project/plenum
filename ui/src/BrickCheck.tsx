@@ -7,8 +7,11 @@ import {
   type BrickFinding,
   type BrickRelease,
   type BrickUpgradeSummary,
+  type LinkManyResult,
   type MoveResult,
   type PointMove,
+  type SetpointPair,
+  type SetpointsResult,
   type TooGeneralResult,
 } from "./api";
 import { can, useMe } from "./auth";
@@ -511,6 +514,112 @@ function TooGeneral({ edit }: { edit: boolean }) {
   );
 }
 
+// Which sensor a setpoint is for (0.44.0): asked only where the owner has
+// more than one sensor of the setpoint's quantity.
+function Setpoints({ edit }: { edit: boolean }) {
+  const [r, setR] = useState<SetpointsResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [preview, setPreview] = useState<LinkManyResult | null>(null);
+  const load = () => {
+    setBusy(true);
+    setErr(null);
+    setPreview(null);
+    api
+      .setpointsToLink()
+      .then(setR)
+      .catch((e) => setErr(e.message))
+      .finally(() => setBusy(false));
+  };
+  const pairs: SetpointPair[] = r
+    ? r.findings.filter((f) => f.suggest).map((f) => ({ setpoint: f.point_id, sensor: f.suggest!.id }))
+    : [];
+  const link = (commit: boolean) => {
+    setBusy(true);
+    setErr(null);
+    api
+      .linkSetpoints(pairs, commit)
+      .then((m) => {
+        if (m.problems.length) setErr(m.problems.join("; "));
+        else if (commit) load();
+        else setPreview(m);
+      })
+      .catch((e) => setErr(e.message))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <>
+      <h2 className="check-section">Setpoints and their sensors</h2>
+      <p className="muted check-line">Setpoints that could be for more than one sensor.</p>
+      <div className="row" style={{ marginBottom: 10 }}>
+        <button className="primary" disabled={busy} onClick={load}>
+          {busy ? "Checking…" : r ? "Check again" : "Check"}
+        </button>
+        {r ? (
+          r.findings.length ? (
+            <span className="muted">
+              {r.checked.toLocaleString()} setpoints checked: {r.findings.length} to link, {r.linked} linked
+            </span>
+          ) : (
+            <>
+              <span className="pill ok">none</span>
+              <span className="muted">
+                {r.checked.toLocaleString()} setpoints checked, {r.linked} linked
+              </span>
+            </>
+          )
+        ) : null}
+      </div>
+      {err ? <div className="err">{err}</div> : null}
+      {r && pairs.length && edit ? (
+        <div className="row" style={{ marginBottom: 10 }}>
+          {preview ? (
+            <>
+              <span>
+                Links {preview.linked.length} setpoint{preview.linked.length === 1 ? "" : "s"} to the sensor
+                {preview.linked.length === 1 ? "" : "s"} their names pair them with.
+              </span>
+              <button className="primary" disabled={busy} onClick={() => link(true)}>
+                Commit
+              </button>
+              <button onClick={() => setPreview(null)}>Cancel</button>
+            </>
+          ) : (
+            <button disabled={busy} onClick={() => link(false)}>
+              Link {pairs.length} setpoint{pairs.length === 1 ? "" : "s"} the names pair
+            </button>
+          )}
+        </div>
+      ) : null}
+      {r && r.findings.length ? (
+        <div className="panel">
+          <table className="checks">
+            <thead>
+              <tr>
+                <th>Setpoint</th>
+                <th>Sensors it could be for</th>
+                <th>Fix</th>
+              </tr>
+            </thead>
+            <tbody>
+              {r.findings.map((f) => (
+                <tr key={f.point_id}>
+                  <td>
+                    <b>{f.owner}</b> {f.point}
+                    <div className="muted">{f.building}</div>
+                  </td>
+                  <td>{f.candidates.map((c) => c.name).join(", ")}</td>
+                  <td>{f.suggest ? `link to ${f.suggest.name}` : "a person decides"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 export default function BrickCheck() {
   const me = useMe();
   const edit = can(me, "operator");
@@ -628,6 +737,7 @@ export default function BrickCheck() {
         </div>
       ) : null}
       <TooGeneral edit={edit} />
+      <Setpoints edit={edit} />
       <Standard223 />
     </>
   );

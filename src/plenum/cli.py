@@ -393,6 +393,35 @@ def cmd_too_general(args: argparse.Namespace) -> int:
     return 0 if r.ok else 1
 
 
+def cmd_setpoints(args: argparse.Namespace) -> int:
+    """Which sensor each setpoint is for (0.44.0): list what needs a link, make
+    one, or take one away."""
+    kw = {"by": args.by, "commit": args.commit} if args.action != "list" else {}
+    with connect(args.database_url) as conn:
+        if args.action == "list":
+            r = ops.setpoints_to_link(conn, args.building)
+            lines = [f"{r.checked} setpoint(s), {r.linked} linked, {len(r.findings)} to link"]
+            for f in r.findings:
+                hint = f" -> {f.suggest['name']}" if f.suggest else ""
+                names = ", ".join(c["name"] for c in f.candidates)
+                lines.append(f"  {f.owner}: {f.point} (one of: {names}){hint}")
+            _emit(args, r, "\n".join(lines), r.problems)
+            return 0 if r.ok else 1
+        if args.action == "link":
+            if not args.sensor:
+                print("link needs --sensor", file=sys.stderr)
+                return 2
+            m = ops.link_setpoints(conn, [{"setpoint": args.setpoint, "sensor": args.sensor}], **kw)
+            verb = "committed" if m.committed else "dry run (add --commit)"
+            lines = [f"{x['setpoint']} is for {x['sensor']}" for x in m.linked]
+            _emit(args, m, "; ".join(lines) + f" [{verb}]", m.problems)
+            return 0 if m.ok else 1
+        r = ops.unlink_setpoint(conn, args.setpoint, **kw)
+        verb = "committed" if r.committed else "dry run (add --commit)"
+        _emit(args, r, f"unlinked {args.setpoint}: {r.before} [{verb}]", r.problems)
+        return 0 if r.ok else 1
+
+
 def _deviation_line(d) -> str:
     where = f" [{d.subject.building}]" if d.subject.building else ""
     line = f"{d.id}  {d.said}{where}\n    {d.reason} — {d.approved_by}, {d.approved_at:%Y-%m-%d}"
@@ -3543,6 +3572,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     s.add_argument("--building", help="one building (id or name); default every building")
     s.set_defaults(func=cmd_too_general)
+
+    s = sub.add_parser(
+        "setpoints",
+        help="which sensor each setpoint is for: list the setpoints that need a link, "
+        "link one, or unlink one",
+    )
+    s.add_argument("action", choices=["list", "link", "unlink"])
+    s.add_argument("setpoint", nargs="?", help="link/unlink: the setpoint (model point id or name)")
+    s.add_argument("--sensor", help="link: the sensor it is the target for")
+    s.add_argument("--building", help="list: one building (id or name); default every building")
+    s.add_argument("--by", default=None, help="who is making the change")
+    s.add_argument("--commit", action="store_true", help="make the change; default a dry run")
+    s.set_defaults(func=cmd_setpoints)
 
     s = sub.add_parser(
         "deviations",

@@ -235,6 +235,10 @@ too_general lists points left too general (a valve point on its box, a
 device name and class that disagree), and move_points with new_part fixes
 them, keeping each point's id and history. Run too_general after binding a
 building and before anyone writes fault rules on it.
+A setpoint says which sensor it is the target for only through a link:
+when an owner has more than one sensor of a setpoint's quantity (a loop's
+remote differential pressure sensors 1A and 1B), setpoints_to_link lists
+it, and link_setpoints records the pair (published as setpoint_for_id).
 
 Meters belong to the Utilities page (read with utilities): equipment whose class is
 a Meter. A main meter and the meters under it are hasSubMeter; what a meter
@@ -4015,6 +4019,52 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     def move_points(moves: list[dict[str, Any]], commit: bool = False) -> dict[str, Any]:
         with db() as conn:
             return ops.move_points(conn, moves, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Setpoints a reader cannot pair with their sensor on its own (0.44.0): no link "
+            "says which sensor a setpoint is the target for, and its owner has more than one "
+            "sensor of the same quantity (a chilled water loop with remote differential "
+            "pressure sensors 1A and 1B and a setpoint for each). Each finding lists the "
+            "candidates and, when the names pair them (same qualifier), `suggest`. Fix with "
+            "link_setpoints. A setpoint whose owner has one sensor of its quantity is not "
+            "listed: that pair is clear. `building` narrows it. Reads only. On the Ontology "
+            "check page this is the 'Setpoints and their sensors' section."
+        ),
+    )
+    @guard
+    def setpoints_to_link(building: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.setpoints_to_link(conn, building).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Say which sensor each setpoint is the target for: pairs [{setpoint, sensor}], "
+            "model point ids or names. Stored as sensor hasSetpoint setpoint (ASHRAE 223), "
+            "published on the setpoint's row of the store's point table as setpoint_for_id, "
+            "and exported to 223. A setpoint is for one sensor; a sensor can have several "
+            "(heating, cooling). Both must measure the same kind of quantity. All or nothing. "
+            "Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def link_setpoints(pairs: list[dict[str, str]], commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.link_setpoints(conn, pairs, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take away the link that says which sensor a setpoint is for (link_setpoints made "
+            "it). Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def unlink_setpoint(setpoint: str, commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.unlink_setpoint(conn, setpoint, by="agent", commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
