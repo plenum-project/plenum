@@ -4793,3 +4793,24 @@ got there.
   - **The default step for points from a sync source follows their
     samples' spacing**, read from the latest samples, because such a point
     has no sampling rule in Plenum and five minutes was a guess.
+- **2026-12-16, 0.42.0: a class must say what the names say, and a valve's
+  point belongs to the valve.** Fault rules on a real building could not
+  tell a reheat valve's command from a chilled water valve's: both were
+  bound to their box or air handler as a plain Valve Position Command, and
+  only the name said which. The Brick check passed them, rightly by Brick's
+  rules: it checks that a class exists and a link is allowed, never that
+  the class is the most specific one.
+  - **Brick's way, not a new point class.** Brick has no "reheat valve
+    position command"; it puts what a valve controls on the valve, an
+    equipment that is part of the box. So the fix is a Reheat Valve part
+    owning the command, not an owner-added point class. Rules then find a
+    box's heating valve by walking box, part, class.
+  - **Points can move (`move_points`).** A point is handed to another
+    owner, or to a part of its equipment made on the way, keeping its id,
+    binding and history. Until now the only way was unbind and bind again,
+    which made a new point and left its history behind.
+  - **A check that reads names (`too_general`).** It lists points whose
+    class or owner says less than their names, or something else. It reads
+    words in no vendor's dialect and changes nothing; a finding is a
+    question for a person, as a Brick finding is. Kept apart from the SHACL
+    check so that check stays Brick's own verdict.

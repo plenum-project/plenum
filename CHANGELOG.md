@@ -5,6 +5,43 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.42.0
+
+### A point says what it is, not only its name
+
+A reheat valve's command bound to its VAV box as a plain Valve Position
+Command is valid Brick, so the ontology check passed it. But it says
+nothing about which valve it opens, and a fault rule that has to tell a
+heating valve from a cooling valve cannot use it. Brick's answer is to put
+what a valve controls on the valve: a Reheat Valve, Chilled Water Valve or
+Hot Water Valve that is part of the box or air handler owns the command.
+
+- **Classes too general for their names.** A new panel on the Ontology
+  check page (and the `too_general` tool, `plenum too-general`) lists
+  points whose class or owner says less than their names do: a valve
+  point on its equipment instead of on a valve, and a point whose device
+  name says one kind of quantity while its class says another (an airflow
+  command classed as a valve command). Where the words name the valve, the
+  fix is named. It reads only.
+- **Move points.** A point can now be handed to another owner, or to a
+  part of its own equipment that is made on the way (`move_points`,
+  `plenum edit move-point`, and one button on the panel above for every
+  valve the words name). The point keeps its id, its binding and its
+  history; only whose point it is changes. Publish the building afterwards.
+
+### Virtual points: meters that share a name are told apart
+
+- **Pickers show each meter's building and meter ID**, and a formula that
+  names an owner several meters share is refused with the choices listed
+  instead of guessed. An owner can be written by meter ID or as
+  `Name (Building)`.
+- **A meter's virtual point shows the meter tree.** The form shows the
+  meter above, the meters under it with their points, and a button that
+  adds the submeters' usage points.
+- **Points from a sync source:** the default step now follows their
+  sample spacing, and the form lists what a formula can use.
+- A new read-only tool, `virtual_meter`, gives an assistant the same view.
+
 ## 0.41.1
 
 ### A point's state names reach the store

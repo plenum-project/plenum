@@ -7,6 +7,9 @@ import {
   type BrickFinding,
   type BrickRelease,
   type BrickUpgradeSummary,
+  type MoveResult,
+  type PointMove,
+  type TooGeneralResult,
 } from "./api";
 import { can, useMe } from "./auth";
 import Standard223 from "./S223Check";
@@ -389,6 +392,120 @@ function Release({ release, reload, onLoaded }: { release: BrickRelease | null; 
   );
 }
 
+// Points whose class says less than their names do (0.42.0). The SHACL
+// check above passes a valid but too general class: a reheat valve's
+// command left on the VAV box as a plain Valve Position Command. Brick
+// says what a valve controls on the valve, so the fix gives the point a
+// part of that class (Reheat Valve, Chilled Water Valve) and moves it on.
+const label = (curie: string) => curie.replace(/^[a-z]+:/, "").replace(/_/g, " ");
+
+function TooGeneral({ edit }: { edit: boolean }) {
+  const [r, setR] = useState<TooGeneralResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [preview, setPreview] = useState<MoveResult | null>(null);
+  const load = () => {
+    setBusy(true);
+    setErr(null);
+    setPreview(null);
+    api
+      .tooGeneral()
+      .then(setR)
+      .catch((e) => setErr(e.message))
+      .finally(() => setBusy(false));
+  };
+  const fixable = r ? r.findings.filter((f) => f.suggest) : [];
+  const moves: PointMove[] = fixable.map((f) => ({
+    point: f.point_id,
+    new_part: { name: `${f.owner} ${label(f.suggest as string)}`, brick_class: f.suggest as string },
+  }));
+  const fix = (commit: boolean) => {
+    setBusy(true);
+    setErr(null);
+    api
+      .movePoints(moves, commit)
+      .then((m) => {
+        if (m.problems.length) setErr(m.problems.join("; "));
+        else if (commit) load();
+        else setPreview(m);
+      })
+      .catch((e) => setErr(e.message))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="panel">
+      <h3>Classes too general for their names</h3>
+      <p className="muted">
+        The check above asks whether each class is one Brick has. This asks whether it says as much as the
+        point&apos;s own names do: a valve point on its box instead of on the valve, an airflow command classed
+        as a valve. Fault rules read the class, not the name.
+      </p>
+      <div className="row">
+        <button disabled={busy} onClick={load}>
+          {busy && !r ? "Looking…" : r ? "Look again" : "Look"}
+        </button>
+        {r ? (
+          <span className="muted">
+            {r.checked} points looked at:{" "}
+            {Object.entries(r.by_kind)
+              .map(([k, n]) => `${n} ${k}`)
+              .join(", ") || "none too general"}
+          </span>
+        ) : null}
+      </div>
+      {err ? <div className="err">{err}</div> : null}
+      {r && fixable.length && edit ? (
+        <div className="row" style={{ marginTop: 10 }}>
+          {preview ? (
+            <>
+              <span>
+                Makes {preview.parts_made.length} valve part{preview.parts_made.length === 1 ? "" : "s"} and moves{" "}
+                {preview.moved.length} point{preview.moved.length === 1 ? "" : "s"} onto them. Each keeps its id,
+                binding and history.
+              </span>
+              <button className="primary" disabled={busy} onClick={() => fix(true)}>
+                Commit
+              </button>
+              <button onClick={() => setPreview(null)}>Cancel</button>
+            </>
+          ) : (
+            <button disabled={busy} onClick={() => fix(false)}>
+              Give {fixable.length} point{fixable.length === 1 ? "" : "s"} the valve the words name…
+            </button>
+          )}
+        </div>
+      ) : null}
+      {r && r.findings.length ? (
+        <table className="checks" style={{ marginTop: 10 }}>
+          <thead>
+            <tr>
+              <th>point</th>
+              <th>the device calls it</th>
+              <th>what is wrong</th>
+              <th>fix</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.findings.map((f) => (
+              <tr key={f.point_id}>
+                <td>
+                  <b>{f.owner}</b> {f.point}
+                  <div className="muted">{f.building}</div>
+                </td>
+                <td className="mono">{f.device_name ?? "—"}</td>
+                <td>
+                  {f.kind}: {f.says}
+                </td>
+                <td>{f.suggest ? `a ${label(f.suggest)} part of ${f.owner}` : "a person decides"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+    </div>
+  );
+}
+
 export default function BrickCheck() {
   const me = useMe();
   const edit = can(me, "operator");
@@ -504,6 +621,7 @@ export default function BrickCheck() {
           </table>
         </div>
       ) : null}
+      <TooGeneral edit={edit} />
       <Standard223 />
     </>
   );

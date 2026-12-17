@@ -224,7 +224,14 @@ sensor in Room 210: follow fed_by to the equipment, then its point and
 that point's located_in, and say so. A point that was named wrong, needs a
 qualifier, or has no unit or the wrong one is corrected with set_point —
 show the change first. Its unit is a label: Plenum does not yet convert or
-scale a model point's value, so say so when asked to.
+scale a model point's value, so say so when asked to. A valve's command
+belongs to the valve, not to the box or air handler: Brick says what a
+valve controls on the valve (Reheat Valve, Chilled Water Valve, Hot Water
+Valve, a part of the equipment). When binding one, put it on that part;
+too_general lists points left too general (a valve point on its box, a
+device name and class that disagree), and move_points with new_part fixes
+them, keeping each point's id and history. Run too_general after binding a
+building and before anyone writes fault rules on it.
 
 Meters belong to the Utilities page (read with utilities): equipment whose class is
 a Meter. A main meter and the meters under it are hasSubMeter; what a meter
@@ -3966,6 +3973,40 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             return ops.set_point_location(
                 conn, point, located_in, by="agent", commit=commit
             ).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Points whose class says less than their names do, which the Brick check cannot "
+            "catch (a valid but too general class passes it). Two kinds: 'valve on its "
+            "equipment' (a valve point on a VAV or AHU instead of on a Reheat / Chilled Water / "
+            "Hot Water Valve that is part of it; `suggest` is the class the words name, fix "
+            "with move_points and new_part) and 'name and class disagree' (the device's name "
+            "says flow, the class says valve). `building` narrows it. Reads only. Run it "
+            "after binding a building's points and before fault rules read them."
+        ),
+    )
+    @guard
+    def too_general(building: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.too_general(conn, building).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Hand points to another owner, in one go. Each move is {point: <model point id>, "
+            "to: <equipment, space, loop or system>} or {point, new_part: {name, brick_class}}: "
+            "the point goes to a part of its own equipment, made when it has no part of that "
+            "name yet. Brick says what a valve controls on the VALVE: a reheat box's "
+            "Valve Position Command belongs on a Reheat Valve that is part of the box, a "
+            "chilled water coil's on a Chilled Water Valve part of the AHU. The point keeps "
+            "its id, binding and history. All or nothing. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def move_points(moves: list[dict[str, Any]], commit: bool = False) -> dict[str, Any]:
+        with db() as conn:
+            return ops.move_points(conn, moves, by="agent", commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,

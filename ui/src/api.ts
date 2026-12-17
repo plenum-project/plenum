@@ -14,6 +14,32 @@ export type BrickFinding = {
   message: string;
   said: string;
 };
+// Points whose class says less than their names do (0.42.0)
+export type TooGeneralFinding = {
+  point_id: string;
+  point: string;
+  owner: string;
+  building: string;
+  device_name: string | null;
+  curie: string;
+  kind: string;
+  says: string;
+  suggest: string | null;
+};
+export type TooGeneralResult = {
+  findings: TooGeneralFinding[];
+  by_kind: Record<string, number>;
+  checked: number;
+  problems: string[];
+};
+export type PointMove = { point: string; to?: string; new_part?: { name: string; brick_class: string } };
+export type MoveResult = {
+  committed: boolean;
+  moved: { id: string; point: string; from: string; to: string }[];
+  parts_made: { id: string; name: string; class: string; part_of: string }[];
+  problems: string[];
+};
+
 export type BrickDeviation = Omit<BrickFinding, "severity"> & {
   id: string;
   reason: string;
@@ -880,6 +906,9 @@ export const api = {
   completeness: (site?: string) => call<CompletenessResult>(`/api/completeness${q({ site })}`),
   // The Brick check, and its approved deviations (0.12.1)
   validateBrick: () => post<BrickCheckResult>("/api/validate-brick", {}),
+  tooGeneral: (building?: string) => call<TooGeneralResult>(`/api/brick/too-general${q({ building })}`),
+  movePoints: (moves: PointMove[], commit: boolean) =>
+    post<MoveResult>("/api/points/move", { moves, commit }),
   approveDeviations: (findings: BrickFinding[], reason: string) =>
     post<DeviationEdit>("/api/brick/deviations", {
       findings: findings.map((f) => ({
