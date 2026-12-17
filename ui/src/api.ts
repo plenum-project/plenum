@@ -251,7 +251,27 @@ export type PointAdjust = {
 };
 
 // a virtual point (0.21.0): worked out from other points by a formula
-export type VirtualInput = { id: string; name: string; owner: string | null; unit: string | null; virtual: boolean; values?: [string, number][] };
+export type VirtualInput = {
+  id: string;
+  name: string;
+  owner: string | null;
+  unit: string | null;
+  virtual: boolean;
+  written?: string; // as the formula writes it, inside the brackets (0.42.0)
+  synced_every_s?: number | null; // from a sync source: how far apart its samples usually are (0.42.0)
+  values?: [string, number][];
+};
+// a meter on the virtual point form: above it, under it, and their sum (0.42.0)
+export type VirtualMeterRef = { id: string; name: string; building: string | null; meter_id: string | null; utility: string | null; virtual: boolean };
+export type VirtualMeterPoint = { id: string; name: string; brick_class: string; class_label: string; unit: string | null; kind: string; ref: string };
+export type VirtualMeter = {
+  meter: VirtualMeterRef | null;
+  parent?: VirtualMeterRef | null;
+  submeters?: (VirtualMeterRef & { measures: string[]; points: VirtualMeterPoint[] })[];
+  usage?: { brick_class?: string; formula: string | null; missing: string[]; note: string | null } | null;
+  why_no_total?: string | null;
+  problems?: string[];
+};
 export type VirtualPoint = {
   id: string;
   name: string;
@@ -307,7 +327,7 @@ export type TemplatePoints = {
   points: { text: string; what: "class" | "name"; on: number; several: number; units: string[] }[];
 };
 type TemplateBody = { name?: string; for_class?: string; brick_class?: string; point_name?: string; unit?: string; formula?: string; step_s?: number };
-export type VirtualCheck = { ok: boolean; formula: string; step_s: number; inputs: VirtualInput[]; notes: string[]; problems: string[] };
+export type VirtualCheck = { ok: boolean; formula: string; step_s: number; suggested_step_s?: number | null; inputs: VirtualInput[]; notes: string[]; problems: string[] };
 export type VirtualPreview = VirtualCheck & {
   values: [string, number, boolean][]; // time, value, worked out from an estimate
   samples: number;
@@ -1110,6 +1130,9 @@ export const api = {
   virtualProposals: (building?: string | null) =>
     call<{ proposals: VirtualProposal[]; notes: string[] }>("/api/virtual-points/proposals" + (building ? `?building=${building}` : "")),
   checkVirtual: (ask: VirtualAsk) => post<VirtualCheck>("/api/virtual-points/check", ask),
+  virtualMeter: (owner: string, brickClass?: string | null) =>
+    call<VirtualMeter>("/api/virtual-points/meter?" + new URLSearchParams({ owner, ...(brickClass ? { brick_class: brickClass } : {}) }).toString()),
+  virtualRef: (owner: string, point: string) => call<{ ref: string }>("/api/virtual-points/ref?" + new URLSearchParams({ owner, point }).toString()),
   previewVirtual: (ask: VirtualAsk) => post<VirtualPreview>("/api/virtual-points/preview", ask),
   makeVirtual: (body: VirtualBody & { owner: string }) => post<EditResult>("/api/virtual-points", { ...body, commit: true }),
   setVirtual: (point: string, body: VirtualBody) =>

@@ -29,6 +29,19 @@ Hot Water Valve that is part of the box or air handler owns the command.
   valve the words name). The point keeps its id, its binding and its
   history; only whose point it is changes. Publish the building afterwards.
 
+### Virtual points: meters that share a name are told apart
+
+- **Pickers show each meter's building and meter ID**, and a formula that
+  names an owner several meters share is refused with the choices listed
+  instead of guessed. An owner can be written by meter ID or as
+  `Name (Building)`.
+- **A meter's virtual point shows the meter tree.** The form shows the
+  meter above, the meters under it with their points, and a button that
+  adds the submeters' usage points.
+- **Points from a sync source:** the default step now follows their
+  sample spacing, and the form lists what a formula can use.
+- A new read-only tool, `virtual_meter`, gives an assistant the same view.
+
 ## 0.41.1
 
 ### A point's state names reach the store

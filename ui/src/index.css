@@ -3995,3 +3995,25 @@ select.medium {
   max-width: 170px;
   vertical-align: baseline;
 }
+
+/* Virtual points: the meter it belongs to, and what a formula can use (0.42.0) */
+.vp-meter {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.vp-meter .vp-subs {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+.vp-syntax {
+  margin-top: 4px;
+}
+.vp-syntax ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}

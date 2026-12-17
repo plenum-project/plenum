@@ -630,7 +630,7 @@ def remove_template(
                 before = {
                     "point": pid,
                     "name": name,
-                    "formula": virtual.shown(text, virtual._inputs(cur, inputs), eq),
+                    "formula": virtual.shown(text, virtual._inputs(cur, inputs), eq, cur),
                 }
                 _log(cur, eq, "remove", before, {}, by, f"template {t.name}")
                 cur.execute(

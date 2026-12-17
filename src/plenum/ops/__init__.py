@@ -234,6 +234,12 @@ from plenum.ops.virtual import (
     check_formula as check_virtual_formula,
 )
 from plenum.ops.virtual import (
+    meter_context as virtual_meter_context,
+)
+from plenum.ops.virtual import (
+    point_ref as virtual_point_ref,
+)
+from plenum.ops.virtual import (
     remove_virtual_point,
     set_virtual_point,
     virtual_points,
@@ -288,6 +294,8 @@ __all__ = [
     "remove_virtual_point",
     "set_virtual_point",
     "virtual_total_proposals",
+    "virtual_meter_context",
+    "virtual_point_ref",
     "preview_virtual_point",
     "trend",
     "trend_points",
