@@ -357,6 +357,12 @@ class PointsBindIn(BaseModel):
     commit: bool = True
 
 
+class PointMoveIn(BaseModel):
+    moves: list[dict[str, Any]]  # {point, to} or {point, new_part: {name, brick_class}}
+    note: str | None = None
+    commit: bool = False
+
+
 class PointLocationIn(BaseModel):
     located_in: str | None = None  # None clears it
     commit: bool = False
@@ -1743,6 +1749,14 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             ).to_dict()
         )
 
+    @app.post("/api/points/move")
+    def points_move(body: PointMoveIn, request: Request):
+        return run(
+            lambda c: ops.move_points(
+                c, body.moves, by=_who(request), note=body.note, commit=body.commit
+            ).to_dict()
+        )
+
     @app.put("/api/points/{point}/location")
     def point_location(point: str, body: PointLocationIn, request: Request):
         return run(
@@ -2231,6 +2245,11 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     # Approved deviations from Brick (0.12.1). Reading is every signed-in
     # user's; approving and revoking are an operator's (required_role: a
     # change), and the name recorded is the session's, never the request's.
+
+    # Points whose class says less than their names do (0.42.0): reads only.
+    @app.get("/api/brick/too-general")
+    def brick_too_general(building: str | None = None):
+        return run(lambda c: ops.too_general(c, building).to_dict())
 
     @app.get("/api/brick/deviations")
     def brick_deviations(revoked: bool = False):

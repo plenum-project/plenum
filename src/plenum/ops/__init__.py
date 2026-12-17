@@ -164,9 +164,11 @@ from plenum.ops.modbus import (
 )
 from plenum.ops.point_list import PointsResult, SetPointsResult, model_points, set_points
 from plenum.ops.points import (
+    MoveResult,
     SuggestResult,
     add_point_class,
     bind_points,
+    move_points,
     set_point,
     set_point_location,
     suggest_point_names,
@@ -216,6 +218,7 @@ from plenum.ops.source import (
     propose_mapping,
     vocabulary,
 )
+from plenum.ops.too_general import TooGeneralResult, too_general
 from plenum.ops.trends import trend, trend_points
 from plenum.ops.units import map_unit, units, unmapped_units
 from plenum.ops.utilities import (  # noqa: E402
@@ -325,6 +328,10 @@ __all__ = [
     "save_diagram_positions",
     "set_point",
     "set_point_location",
+    "MoveResult",
+    "move_points",
+    "TooGeneralResult",
+    "too_general",
     "suggest_point_names",
     "HelpResult",
     "help",

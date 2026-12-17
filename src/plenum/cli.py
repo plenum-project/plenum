@@ -380,6 +380,19 @@ def cmd_validate_brick(args: argparse.Namespace) -> int:
     return 0 if r.ok else 1
 
 
+def cmd_too_general(args: argparse.Namespace) -> int:
+    """Points whose class says less than their names do (0.42.0)."""
+    with connect(args.database_url) as conn:
+        r = ops.too_general(conn, args.building)
+    counts = ", ".join(f"{n} {k}" for k, n in r.by_kind.items()) or "none"
+    lines = [f"{r.checked} point(s) checked: {counts}"]
+    for f in r.findings:
+        hint = f" -> {f.suggest}" if f.suggest else ""
+        lines.append(f"  {f.owner}: {f.point} [{f.device_name or '-'}] {f.kind}: {f.says}{hint}")
+    _emit(args, r, "\n".join(lines), r.problems)
+    return 0 if r.ok else 1
+
+
 def _deviation_line(d) -> str:
     where = f" [{d.subject.building}]" if d.subject.building else ""
     line = f"{d.id}  {d.said}{where}\n    {d.reason} — {d.approved_by}, {d.approved_at:%Y-%m-%d}"
@@ -2210,6 +2223,21 @@ def cmd_edit(args: argparse.Namespace) -> int:
             r = ops.bind_connection(conn, args.connection, args.target, args.brick_class, **kw)
         elif args.action == "unbind":
             r = ops.unbind(conn, args.point, **kw)
+        elif args.action == "move-point":
+            if bool(args.to) == bool(args.part):
+                print("give --to or --part, one of them", file=sys.stderr)
+                return 2
+            move = {"point": args.point}
+            if args.to:
+                move["to"] = args.to
+            else:
+                move["new_part"] = {"name": args.part, "brick_class": args.part_class}
+            m = ops.move_points(conn, [move], **kw)
+            verb = "committed" if m.committed else "dry run (add --commit)"
+            lines = [f"{x['point']}: {x['from']} -> {x['to']}" for x in m.moved]
+            made = [f"new part {x['name']} ({x['class']}) of {x['part_of']}" for x in m.parts_made]
+            _emit(args, m, "; ".join(made + lines) + f" [{verb}]", m.problems)
+            return 0 if m.ok else 1
         else:
             r = ops.restore(conn, args.target, **kw)
     who = (
@@ -3470,6 +3498,13 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(func=cmd_validate_brick)
 
     s = sub.add_parser(
+        "too-general",
+        help="points whose Brick class says less than their names do (a valve on its box)",
+    )
+    s.add_argument("--building", help="one building (id or name); default every building")
+    s.set_defaults(func=cmd_too_general)
+
+    s = sub.add_parser(
         "deviations",
         help="approved deviations from Brick: list them, approve a finding of validate-brick, "
         "or revoke one",
@@ -4163,6 +4198,14 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--class", dest="brick_class", default="brick:Point")
     e = es.add_parser("unbind", help="take a point out of the model (the learned point stays)")
     e.add_argument("point", help="the model point's id or exact name")
+    e = es.add_parser(
+        "move-point",
+        help="hand a point to another owner, or to a new part of its equipment (a valve)",
+    )
+    e.add_argument("point", help="the model point's id")
+    e.add_argument("--to", help="an equipment, space, loop or system")
+    e.add_argument("--part", help="name of a part of the point's equipment, made if missing")
+    e.add_argument("--part-class", default="brick:Equipment", help="the new part's class")
     for e in es.choices.values():
         e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
         e.add_argument("--by")

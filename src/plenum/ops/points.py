@@ -36,8 +36,9 @@ from typing import Any, NamedTuple
 import psycopg
 
 from plenum.ops.acquisition import BindResult, _bind_one, object_tag
-from plenum.ops.edit import EditResult, _finish, _log
-from plenum.ops.mechanical import ClassOption, _resolve
+from plenum.ops.edit import OPERATOR, EditResult, _finish, _log
+from plenum.ops.mechanical import INCLUDES, PART, ClassOption, _resolve, part_predicate
+from plenum.ops.mechanical import _class as _equipment_class
 from plenum.ops.results import Result, Sample
 from plenum.ops.units import resolve as _resolve_unit
 
@@ -396,6 +397,163 @@ def set_point_location(
         result.before, result.after = {"located_in": old_name}, {"located_in": new_name}
         _log(cur, pid, "set_location", result.before, result.after, by, note)
     return _finish(conn, result, commit)
+
+
+@dataclass
+class MoveResult(Result):
+    """What move_points did, or would do: one line per point."""
+
+    committed: bool = False
+    moved: list[dict[str, Any]] = field(default_factory=list)
+    parts_made: list[dict[str, Any]] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+
+def _part_of(cur: psycopg.Cursor, owner_id: str, name: str) -> str | None:
+    """An equipment named `name` that is already a part of `owner_id`."""
+    cur.execute(
+        "select e.id::text from relationship r join entity e on e.id = r.object_id "
+        "where r.subject_id = %s and r.predicate in (%s, %s) and e.kind = 'equipment' "
+        "and lower(e.name) = lower(%s)",
+        (owner_id, PART, INCLUDES, name),
+    )
+    row = cur.fetchone()
+    return row[0] if row else None
+
+
+def move_points(
+    conn: psycopg.Connection,
+    moves: list[dict[str, Any]],
+    by: str | None = None,
+    note: str | None = None,
+    commit: bool = False,
+) -> MoveResult:
+    """Hand points to another owner (0.42.0). Each move is
+    `{"point": <point id>, "to": <equipment, space, loop or system>}`, or
+    `{"point": <point id>, "new_part": {"name": ..., "brick_class": ...}}`
+    to give the point to a part of its own equipment, made here when the
+    equipment has no part of that name yet.
+
+    Brick says what a valve controls on the valve, not on its command: a
+    Valve Position Command on a Reheat Valve that is part of a VAV box is a
+    reheat valve's command; the same point on the box says nothing about
+    what it opens. This is how a model that skipped the valve gets it.
+
+    The point keeps its id, its name, its binding and its history; only
+    whose it is changes (hasPoint moves with it). All or nothing: when one
+    move is refused, none is made."""
+    result = MoveResult()
+    with conn.cursor() as cur:
+        made: dict[tuple[str, str], str] = {}
+        for i, move in enumerate(moves):
+            where = f"move {i + 1}"
+            point = move.get("point")
+            if not point:
+                result.problems.append(f"{where}: no point")
+                continue
+            try:
+                pid, pname, _ = _resolve(cur, str(point), kinds=("point",))
+            except ValueError as exc:
+                result.problems.append(f"{where}: {exc}")
+                continue
+            cur.execute(
+                "select p.equipment_id::text, p.location_id::text, p.collection_id::text, "
+                "o.name, oe.location_id::text from point p "
+                "join entity o on o.id = coalesce(p.equipment_id, p.location_id, p.collection_id) "
+                "left join equipment oe on oe.id = p.equipment_id where p.id = %s",
+                (pid,),
+            )
+            old_eq, old_loc, old_coll, old_name, eq_location = cur.fetchone()
+            old_owner = old_eq or old_loc or old_coll
+            new_part = move.get("new_part")
+            if bool(new_part) == bool(move.get("to")):
+                result.problems.append(f"{where} ({pname}): give `to` or `new_part`, one of them")
+                continue
+            if new_part:
+                part_name = str(new_part.get("name") or "").strip()
+                if not old_eq:
+                    result.problems.append(
+                        f"{where} ({pname}): {old_name} is not an equipment, it has no parts"
+                    )
+                    continue
+                if not part_name:
+                    result.problems.append(f"{where} ({pname}): the new part has no name")
+                    continue
+                key = (old_eq, part_name.lower())
+                tid = made.get(key) or _part_of(cur, old_eq, part_name)
+                if tid is None:
+                    try:
+                        wanted = str(new_part.get("brick_class") or "")
+                        iri, curie, _ = _equipment_class(cur, wanted)
+                    except ValueError as exc:
+                        result.problems.append(f"{where} ({pname}): {exc}")
+                        continue
+                    cur.execute(
+                        "insert into entity (kind, brick_class, name, origin, name_origin) "
+                        "values ('equipment', %s, %s, 'operator', 'operator') returning id::text",
+                        (iri, part_name),
+                    )
+                    tid = cur.fetchone()[0]
+                    cur.execute(
+                        "insert into equipment (id, location_id) values (%s, %s)",
+                        (tid, eq_location),
+                    )
+                    cur.execute(
+                        "insert into relationship (subject_id, predicate, object_id, "
+                        "source_system) values (%s, %s, %s, %s)",
+                        (old_eq, part_predicate(cur, old_eq), tid, OPERATOR),
+                    )
+                    after = {"name": part_name, "class": curie, "hasPart": {"from": old_name}}
+                    _log(cur, tid, "create", {}, after, by, note)
+                    result.parts_made.append(
+                        {"id": tid, "name": part_name, "class": curie, "part_of": old_name}
+                    )
+                made[key] = tid
+                owner, target_name = Owner(equipment_id=tid), part_name
+            else:
+                try:
+                    owner, target = _owner(cur, str(move["to"]))
+                except ValueError as exc:
+                    result.problems.append(f"{where} ({pname}): {exc}")
+                    continue
+                target_name = target.name
+            new_owner = owner.equipment_id or owner.location_id or owner.collection_id
+            if new_owner == old_owner:
+                result.problems.append(f"{where} ({pname}): it is already {target_name}'s")
+                continue
+            if pname.lower() in _names_on(cur, owner):
+                result.problems.append(
+                    f"{where}: {target_name} already has a {pname}: give one of them a qualifier"
+                )
+                continue
+            cur.execute(
+                "update point set equipment_id = %s, location_id = %s, collection_id = %s "
+                "where id = %s",
+                (*owner, pid),
+            )
+            cur.execute(
+                "delete from relationship where predicate = 'hasPoint' and object_id = %s",
+                (pid,),
+            )
+            if owner.equipment_id or owner.location_id:
+                cur.execute(
+                    "insert into relationship (subject_id, predicate, object_id, source_system) "
+                    "values (%s, 'hasPoint', %s, %s) on conflict do nothing",
+                    (new_owner, pid, OPERATOR),
+                )
+            before, after = {"owner": old_name}, {"owner": target_name}
+            _log(cur, pid, "move", before, after, by, note)
+            result.moved.append({"id": pid, "point": pname, "from": old_name, "to": target_name})
+    if commit and result.ok:
+        conn.commit()
+        result.committed = True
+    else:
+        conn.rollback()
+    return result
 
 
 def _qualifier(name: str, label: str) -> str:
