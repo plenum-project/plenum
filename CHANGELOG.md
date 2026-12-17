@@ -5,6 +5,25 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.44.1
+
+### Fixed: "Setpoints and their sensors" asked about pairs that are plain
+
+On a real building the new check listed 623 setpoints, almost all of them a
+VAV box's zone temperature setpoints. The box also has a discharge air
+temperature sensor, and the check counted any sensor of the same quantity
+(temperature) as a candidate.
+
+- A sensor is now a candidate only if it fits the setpoint best: the same
+  quantity, and as many words of its class in common, leaving out words
+  that say when a setpoint applies (Effective, Cooling, Heating, Occupied,
+  Max, Min ...). An Effective Cooling Zone Air Temperature Setpoint fits the
+  Zone Air Temperature Sensor; two remote Chilled Water Differential
+  Pressure Sensors still fit their setpoints equally well and are listed.
+- Links already made are unchanged.
+
+No migration. The node packages are unchanged but for the version number.
+
 ## 0.44.0
 
 ### New: which sensor a setpoint is for

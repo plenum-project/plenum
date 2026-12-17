@@ -15,14 +15,16 @@ same link, sensor `hasSetpoint` setpoint, between two model points:
   (`setpoint_for_id`, `setpoint_for_name`);
 - the 223 export writes it as `s223:hasSetpoint`;
 - `setpoints_to_link` lists the setpoints a reader cannot pair on its own:
-  the owner has more than one sensor of the setpoint's quantity and no
-  link says which. When the names pair them (the same qualifier: "1A" and
+  no link says which sensor, and more than one of the owner's sensors fits
+  it equally well (same quantity, and as many words of its class in common:
+  a zone temperature setpoint fits the zone temperature sensor better than
+  the discharge air one, 0.44.1). When the names pair them (the same qualifier: "1A" and
   "1A"), the pair is suggested.
 
 A setpoint is for one sensor. A sensor can have several setpoints (a zone
 temperature has a heating and a cooling one).
 
-When an owner has one sensor of the setpoint's quantity, the pair is clear
+When one of the owner's sensors fits the setpoint best, the pair is clear
 and needs no link: the check does not ask for one.
 """
 
@@ -73,6 +75,57 @@ def quantity(label: str) -> set[str]:
     flow, humidity, speed, power. 'Chilled Water Differential Pressure
     Setpoint' -> {pressure}."""
     return families(words(label))
+
+
+# Words of a setpoint's class that say when or how it applies, not what it is
+# a setpoint of: an Effective Cooling Zone Air Temperature Setpoint is for the
+# Zone Air Temperature Sensor.
+_MODIFIERS = {
+    "setpoint",
+    "sensor",
+    "effective",
+    "cooling",
+    "heating",
+    "occupied",
+    "unoccupied",
+    "standby",
+    "target",
+    "max",
+    "min",
+    "maximum",
+    "minimum",
+    "high",
+    "low",
+    "limit",
+    "reset",
+    "deadband",
+    "request",
+    "total",
+    "current",
+    "design",
+    "nominal",
+}
+
+
+def core(label: str) -> set[str]:
+    """What a point's class is about, in words: 'Effective Cooling Zone Air
+    Temperature Setpoint' -> {zone, air, temperature}."""
+    return set(words(label)) - _MODIFIERS
+
+
+def best_sensors(setpoint_label: str, sensors: list[Any]) -> list[Any]:
+    """The sensors (rows with a `class_label`) a setpoint could be for: those
+    of its quantity whose class shares the most words with it. A Discharge Air
+    Temperature Setpoint has the Discharge Air Temperature Sensor, not the box's
+    zone temperature; two remote pressure sensors of one class tie."""
+    q = quantity(setpoint_label)
+    same = [s for s in sensors if quantity(s.class_label) & q]
+    if not same:
+        return []
+    want = core(setpoint_label)
+    score = {id(s): len(core(s.class_label) & want) for s in same}
+    top = max(score.values())
+    return [s for s in same if score[id(s)] == top]
 
 
 def link_setpoint(
@@ -213,8 +266,8 @@ def _qualifier(name: str, label: str) -> str:
 
 def setpoints_to_link(conn: psycopg.Connection, building: str | None = None) -> SetpointsResult:
     """The setpoints of `building` (or of every building) a reader cannot
-    pair with their sensor on its own: no link says which sensor, and the
-    owner has more than one sensor of the setpoint's quantity. Reads only."""
+    pair with their sensor on its own: no link says which sensor, and
+    more than one of the owner's sensors fits it equally well. Reads only."""
     from plenum.ops.point_list import model_points
 
     result = SetpointsResult()
@@ -246,9 +299,9 @@ def setpoints_to_link(conn: psycopg.Connection, building: str | None = None) -> 
         q = quantity(p.class_label)
         if not q:
             continue
-        cands = [s for s in by_owner.get(p.owner_id, []) if quantity(s.class_label) & q]
+        cands = best_sensors(p.class_label, by_owner.get(p.owner_id, []))
         if len(cands) < 2:
-            continue  # one sensor of its quantity: the pair is clear; none: nothing to link
+            continue  # one sensor fits best: the pair is clear; none: nothing to link
         mine = _qualifier(p.name, p.class_label)
         same = [s for s in cands if mine and _qualifier(s.name, s.class_label) == mine]
         result.findings.append(

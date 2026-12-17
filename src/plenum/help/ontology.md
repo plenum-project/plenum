@@ -50,7 +50,7 @@ A loop's pumps often hold a differential pressure at two or three remote sensors
 
 ASHRAE 223 says it with **has setpoint**, and Plenum keeps the same link between two points: this sensor, held to that setpoint. A setpoint is for one sensor; a sensor can have several (a zone temperature has a heating and a cooling setpoint).
 
-**Setpoints and their sensors** lists each setpoint whose owner has more than one sensor of the same quantity (pressure, temperature, flow, humidity) and no link that says which. A setpoint whose owner has one such sensor is not listed: that pair is clear.
+**Setpoints and their sensors** lists each setpoint with no link where more than one of its owner's sensors fits it equally well: the same quantity (pressure, temperature, flow, humidity) and as many words of its class in common. A box's Effective Cooling Zone Air Temperature Setpoint fits its Zone Air Temperature Sensor better than its Discharge Air Temperature Sensor, so it is not listed: that pair is clear. Two remote Chilled Water Differential Pressure Sensors fit their setpoints equally well, so those are.
 
 - When the names pair a setpoint with one sensor (the same qualifier after the class: **1A** and **1A**), **Fix** names it, and **Link N setpoints the names pair** links them all: it shows what it would do, then **Commit**.
 - Otherwise a person decides. Link one with the assistant (`link_setpoints`) or on the command line: `plenum setpoints link "<setpoint>" --sensor "<sensor>" --commit`. `plenum setpoints unlink "<setpoint>"` takes a link away.
