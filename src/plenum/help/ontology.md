@@ -1,11 +1,18 @@
 # Ontology check
 
-The ontology check reads the whole model, spatial, mechanical and utilities, and lists what the ontology does not accept. The ontology Plenum follows is Brick; after a run the page says which release it checked against.
+The ontology check reads the whole model, spatial, mechanical and utilities, and lists what the ontology does not accept. The ontology Plenum follows is Brick; the box under **Brick** names the release it checks against.
+
+The page has four sections, each with a heading, one line on what it checks, then its release box (Brick and ASHRAE 223 only), its button and its results:
+
+- **Brick**: is every class one Brick has, and is every link one Brick allows?
+- **Point class vs. name**: points whose class says less than their name does.
+- **ASHRAE 223**: the same model, checked against Standard 223's rules, one building at a time.
+- **Read in a 223 file**: bring in a building handed over as a 223 model.
 
 ## Run it
 
 1. Choose **Ontology check** in the list of pages on the left.
-2. Click **Run the check**. On a large model it takes a while.
+2. Under **Brick**, click **Check**. On a large model it takes a while.
 3. **conforms** means nothing was found. Otherwise each finding is a row: what is wrong, and on what.
 
 The result is not kept. Run it again after you change the model.
@@ -25,16 +32,16 @@ An approved deviation no longer counts as a violation. It is listed under the fi
 
 Only an operator or an admin runs the check and approves deviations.
 
-## Classes too general for their names
+## Point class vs. name
 
 The check above asks whether each class is one Brick has and each link one Brick allows. It does not ask whether the class says as much as the point's own names do, and Brick never requires that. So a reheat valve's command bound to the VAV box as a plain **Valve Position Command** passes: valid, and silent about which valve it opens. A fault rule that must tell a heating valve from a cooling valve cannot use it.
 
-**Classes too general for their names**, below the findings, looks for two things:
+**Point class vs. name**, below the Brick findings, looks for two things:
 
 - **Valve on its equipment.** A valve point whose owner is the box or the air handler, not a valve. Brick says what a valve controls on the valve itself: a Reheat Valve, Chilled Water Valve or Hot Water Valve that is part of the equipment owns the command. When the point's names say which (hot water, reheat, chilled water, steam, heating, cooling), the fix is named.
 - **Name and class disagree.** The device's name says one kind of quantity (flow, temperature, pressure, humidity, valve, damper, speed, power) and the class says another: an airflow command classed as a valve command.
 
-Choose **Look**. To fix every valve the words name at once, choose **Give N points the valve the words name…**: it shows how many valve parts it makes and how many points it moves, then **Commit**. Each point keeps its id, its binding and its history; only whose point it is changes. Publish the building afterwards. A finding with no fix named is a question for a person: set the class on the point, or move it with `move_points`.
+Choose **Check**. To fix every valve the words name at once, choose **Give N points the valve the words name**: it shows how many valve parts it makes and how many points it moves, then **Commit**. Each point keeps its id, its binding and its history; only whose point it is changes. Publish the building afterwards. A finding with no fix named is a question for a person: set the class on the point, or move it with `move_points`.
 
 ## The Brick in use, and a newer release
 
@@ -58,7 +65,7 @@ Only an admin checks, loads or discards a release. Everyone can read the box.
 
 ## ASHRAE 223
 
-Under the Brick check, the page has a second standard: ASHRAE Standard 223. Brick stays the ontology the model is built in. 223 is the same model said a second way, and checked against that standard's own rules.
+Under the Brick sections, the page has a second standard: ASHRAE Standard 223. Brick stays the ontology the model is built in. 223 is the same model said a second way, and checked against that standard's own rules. 223 also describes each equipment's inlets and outlets and the ducts and pipes between them. Plenum holds those where a 223 file read in gave them; where nobody recorded them, the check lists them as missing info, not as faults.
 
 The box names the 223 release in use. A copy ships with Plenum, so there is nothing to download or load.
 
@@ -66,8 +73,8 @@ The box names the 223 release in use. A copy ships with Plenum, so there is noth
 
 1. In the table, find the building and click **Check**. It takes a few seconds; a very large building takes longer.
 2. Read the three numbers:
-   - **Against the standard**: what the model says that 223 does not accept. These are worth fixing, where the model was built. Where a finding is about more than one thing, X is the thing listed under it and Y and Z are the other things the rule names.
-   - **Not recorded yet**: what 223 asks for that is not in the model. 223 describes each equipment's inlets and outlets and the ducts and pipes between them. Plenum holds those where a 223 file read in gave them (below) and does not make them up, so in a building with no such file every air handler, box and chiller is listed here. This is expected and is not a fault of your model.
+   - **Fails the standard**: what the model says that 223 does not accept. These are worth fixing, where the model was built. A finding that says "It" means each thing listed under it; where a rule names more than one thing, Y and Z are the others.
+   - **Missing info**: what 223 asks for that is not in the model. 223 describes each equipment's inlets and outlets and the ducts and pipes between them. Plenum holds those where a 223 file read in gave them (below) and does not make them up, so in a building with no such file every air handler, box and chiller is listed here. This is expected and is not a fault of your model.
    - **No 223 class**: things whose Brick class has no 223 class.
 3. Click **Show** for each kind of finding, with a count and a few of the things it is about.
 
@@ -77,7 +84,7 @@ If the page says the check cannot run on this host, the validator is not install
 
 ### Reading a project's 223 file in
 
-When a project hands over its building as a 223 model, read it into the building under **223 files read in**.
+When a project hands over its building as a 223 model, read it into the building under **Read in a 223 file**. Plenum reads the file first and says what it would make and what it matches to things already in the building. Nothing is kept until you say so, and an import can be taken out again.
 
 1. Choose the building next to **Into**.
 2. Click **Read a 223 file in** and pick the file (Turtle, `.ttl`). It is read and nothing is kept yet.

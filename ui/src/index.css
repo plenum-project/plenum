@@ -4021,3 +4021,16 @@ select.medium {
   margin: 4px 0 0;
   padding-left: 18px;
 }
+
+/* Ontology check: every section (Brick, Point class vs. name, ASHRAE 223,
+   Read in a 223 file) is a heading, one line on what it checks, then its
+   release box, its button and its results. */
+h2.check-section {
+  margin: 28px 0 2px;
+}
+h1 + h2.check-section {
+  margin-top: 8px;
+}
+p.check-line {
+  margin: 0 0 12px;
+}

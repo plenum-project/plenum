@@ -555,6 +555,57 @@ class TreeResult(Result):
     roots: list[Node] = field(default_factory=list)
     depth: int = 0
     nodes: int = 0
+    # a `root` name that several things share (0.43.2): nothing is returned,
+    # and each match is listed with its building, to be asked for again as
+    # "Name (Building)" or by id
+    ambiguous: list[dict[str, Any]] = field(default_factory=list)
+
+    def refusal(self, root: str) -> str:
+        """What to say when `root` named nothing, or more than one thing."""
+        if not self.ambiguous:
+            return f"no location named {root!r}; omit `root` to list every site"
+        said = "; ".join(
+            f"{m['name']} ({m['building']})" if m["building"] else f"{m['name']} [{m['id']}]"
+            for m in self.ambiguous
+        )
+        return (
+            f"{len(self.ambiguous)} things are named {root!r}: {said}. "
+            f'Ask again as "{self.ambiguous[0]["name"]} (<building>)" or by id.'
+        )
+
+
+def _building_of(cur: Any, ids: list[str]) -> dict[str, str | None]:
+    """Each entity's building, by name: the building it is, or the one its
+    location is in (equipment and points by where they are located)."""
+    from plenum.ops.mechanical import _BUILDINGS
+
+    if not ids:
+        return {}
+    cur.execute(
+        f"""
+        with recursive start as (
+            select e.id, coalesce(l.id, eq.location_id, p.location_id, pe.location_id) as at
+            from entity e
+            left join location l on l.id = e.id
+            left join equipment eq on eq.id = e.id
+            left join point p on p.id = e.id
+            left join equipment pe on pe.id = p.equipment_id
+            where e.id = any(%(ids)s::uuid[])
+        ), up as (
+            select s.id, s.at as loc, 0 as hop from start s where s.at is not null
+            union all
+            select u.id, l.parent_id, u.hop + 1 from up u join location l on l.id = u.loc
+            where l.parent_id is not null
+        )
+        select distinct on (u.id) u.id::text, b.name
+        from up u join entity b on b.id = u.loc
+        where b.brick_class in ({_BUILDINGS})
+        order by u.id, u.hop
+        """,  # noqa: S608
+        {"ids": ids},
+    )
+    found = dict(cur.fetchall())
+    return {i: found.get(i) for i in ids}
 
 
 def tree(
@@ -607,6 +658,39 @@ def tree(
                 {"s": root},
             )
             root_ids = [r[0] for r in cur.fetchall()]
+            # "Level 02 (North Tower)": the name, in that building
+            m = re.fullmatch(r"(.+?)\s*\(([^()]+)\)", root.strip())
+            if not root_ids and m:
+                cur.execute(
+                    """
+                    select distinct e.id::text from entity e
+                    left join location_visible l on l.id = e.id
+                    where e.name = %(s)s
+                      and (l.id is not null or e.kind in ('equipment', 'point', 'collection'))
+                      and e.origin <> 'operator-removed'
+                    """,
+                    {"s": m.group(1)},
+                )
+                inside = _building_of(cur, [r[0] for r in cur.fetchall()])
+                want = m.group(2).strip().lower()
+                root_ids = [i for i, b in inside.items() if b and b.lower() == want]
+            if len(root_ids) > 1:
+                # several things share the name: say which, return none of them
+                # (an id or a source id is unique, so only a name lands here)
+                where = _building_of(cur, root_ids)
+                cur.execute(
+                    "select id::text, name from entity where id = any(%s::uuid[])", (root_ids,)
+                )
+                names = dict(cur.fetchall())
+                result = TreeResult(depth=depth)
+                result.ambiguous = sorted(
+                    (
+                        {"id": i, "name": names.get(i, root), "building": where.get(i)}
+                        for i in root_ids
+                    ),
+                    key=lambda d: (d["building"] or "", d["name"]),
+                )
+                return result
         result = TreeResult(depth=depth)
         # looked up for all of a node's children at once (0.17.8), not one
         # query per child: a floor of several hundred rooms is one query each

@@ -5,6 +5,43 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.43.2
+
+### Tidied: the Ontology check page
+
+- The page reads the same way top to bottom. It has four sections, and
+  each one has a heading, one line saying what it checks, its release box
+  (Brick and ASHRAE 223), its button and its results:
+  - **Brick**: is every class one Brick has, and is every link one Brick
+    allows?
+  - **Point class vs. name** (was "Classes too general for their names"):
+    points whose class says less than their name does.
+  - **ASHRAE 223**: the same model, checked against Standard 223's rules,
+    one building at a time.
+  - **Read in a 223 file** (was "223 files read in"): bring in a building
+    handed over as a 223 model.
+- The long explanations moved to the page's Help.
+- Every check button says **Check**, then **Check again**. The two release
+  boxes have the same **Check a newer release** button and the same
+  version line. Table headers are in sentence case throughout.
+- The 223 columns are **Fails the standard** and **Missing info** (were
+  "Against the standard" and "Not recorded yet"), with a tip on each.
+  `plenum s223 check` uses the same words.
+- 223 findings read as plain sentences: the standard's backticks are gone,
+  and a rule about the thing listed under it says "It" where the standard
+  says "X".
+
+### Fixed: a tree root name that several things share
+
+- Asked for a location by a name that more than one thing has (every
+  building has a "Level 02"), the tree tool, `plenum tree` and the API
+  gave back the matches without saying which building each was in, so a
+  reader could take one building's rooms for another's. Now the name is
+  refused, and each match is listed with its building. Ask again as
+  "Level 02 (North Tower)", or by id.
+
+No migration. The node packages are unchanged but for the version number.
+
 ## 0.43.1
 
 ### Fixed: a building's point data stuck behind a point with no samples

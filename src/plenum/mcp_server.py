@@ -903,8 +903,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "what the model says that the standard refuses; these are worth fixing. `missing`: "
             "what the standard requires that the model does not hold. Most are what Plenum does "
             "not record yet (each equipment's inlets and outlets, the ducts and pipes between "
-            "them, a quantity kind on each point): report them as not recorded, never as "
-            "failures. `groups` has each kind of finding with a count and a few of the things "
+            "them, a quantity kind on each point): report them as missing info (the page's "
+            "'Missing info' column), never as failures; `broken` is its 'Fails the "
+            "standard'. `groups` has each kind of finding with a count and a few of the things "
             "it is about. `typed` and `untyped` count things with and without a 223 class "
             "(s223_crosswalk). The check runs either way and takes seconds; commit=true keeps "
             "the result as the building's last check, shown on the Ontology check page. With "
@@ -2099,7 +2100,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "`child_count` says what lies below a node even past `depth`. Hidden buildings, "
             "and sites with every building hidden, are left out unless hidden=true "
             "(`hidden_children` on a node says how many); a `root` given by name is returned "
-            "either way. A building's `aliases` are its other names."
+            "either way. A building's `aliases` are its other names. A `root` name that more "
+            "than one thing shares (every building has a 'Level 02') is refused with each "
+            "match and its building: ask again as 'Level 02 (North Tower)' "
+            "or by id."
         ),
     )
     @guard
@@ -2109,7 +2113,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         with db() as conn:
             r = ops.tree(conn, root=root, depth=depth, attributes=attributes, hidden=hidden)
         if root is not None and not r.roots:
-            raise ToolError(f"no location named {root!r}; omit `root` to list every site")
+            raise ToolError(r.refusal(root))
         return r.to_dict()
 
     # --- tools: operator edits to the tree --------------------------------
@@ -3986,7 +3990,8 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "Hot Water Valve that is part of it; `suggest` is the class the words name, fix "
             "with move_points and new_part) and 'name and class disagree' (the device's name "
             "says flow, the class says valve). `building` narrows it. Reads only. Run it "
-            "after binding a building's points and before fault rules read them."
+            "after binding a building's points and before fault rules read them. On the "
+            "Ontology check page this is the 'Point class vs. name' section."
         ),
     )
     @guard

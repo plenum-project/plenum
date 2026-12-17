@@ -1380,7 +1380,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 hidden=hidden,
             )
             if root is not None and not r.roots:
-                raise ValueError(f"no location named {root!r}")
+                raise ValueError(r.refusal(root))
             return r.to_dict()
 
         return run(go)
