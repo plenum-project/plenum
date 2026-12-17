@@ -70,6 +70,9 @@ function Ask() {
 function Row({ b }: { b: HomeBuilding }) {
   const [word, cls] = PUBLISHED[b.published];
   const last = ago(b.last_sample_at);
+  // a synced point is judged by when its source last made contact, not by
+  // its newest sample, which carries the source's own (possibly late) time
+  const synced = ago(b.synced_at);
   return (
     <tr className={b.hidden ? "dim" : undefined}>
       <td>
@@ -110,6 +113,21 @@ function Row({ b }: { b: HomeBuilding }) {
           <span className={"pill " + (b.sampling ? "ok" : last ? "blocking" : "")}>
             {b.sampling ? `sampling · ${last}` : last ? `stopped · ${last}` : "not sampling"}
           </span>
+        ) : (
+          <span className="muted">—</span>
+        )}
+      </td>
+      <td>
+        {b.synced ? (
+          <Link to="/datasources">
+            <span className={"pill " + (b.syncing ? "ok" : synced ? "blocking" : "")}>
+              {b.syncing ? `synced · ${synced}` : synced ? `out of touch · ${synced}` : "not in touch yet"}
+            </span>
+            <div className="muted small">
+              {b.synced.toLocaleString()} {b.synced === 1 ? "point" : "points"}
+              {b.sync_sources > 1 ? ` · ${b.sync_sources} sources` : ""}
+            </div>
+          </Link>
         ) : (
           <span className="muted">—</span>
         )}
@@ -219,6 +237,7 @@ export default function Home() {
         <Stat n={rooms} label="floors and rooms" />
         <Stat n={t.points} label={t.points === 1 ? "point" : "points"} />
         <Stat n={t.devices} label={t.devices === 1 ? "device" : "devices"} />
+        {t.sync_sources ? <Stat n={t.sync_sources} label={t.sync_sources === 1 ? "sync source" : "sync sources"} /> : null}
       </div>
       {warnings.length ? (
         <div className="home-warning" role="status">
@@ -257,7 +276,7 @@ export default function Home() {
                 <th colSpan={3} className="grp">
                   Model
                 </th>
-                <th colSpan={3} className="grp">
+                <th colSpan={4} className="grp">
                   Point data
                 </th>
                 <th className="grp" />
@@ -270,6 +289,7 @@ export default function Home() {
                 <th className="num grp">points bound</th>
                 <th className="num">devices</th>
                 <th>sampling</th>
+                <th>synced</th>
                 <th className="grp">published</th>
               </tr>
             </thead>

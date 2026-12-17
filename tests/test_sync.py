@@ -749,3 +749,36 @@ def test_a_sender_may_say_where_an_equipment_is_inside_its_group(world):  # noqa
         )
     db.commit()
     assert ids(equip="VAV-1", place=["Floor 3"]) == ["a"]
+
+
+def test_home_judges_synced_points_by_their_source_not_as_sampling(source):
+    """0.44.2: a synced point's samples carry the source's own times, which may
+    run behind, so Home does not call its building "stopped". Synced points are
+    counted apart from the devices Plenum reads, judged by the source's last
+    contact, and a source out of touch is its own line, not a failing device."""
+    db = source["db"]
+    _bind(source)
+    h = ops.home(db)
+    a = next(b for b in h.buildings if b.name == "Building A")
+    assert (a.synced, a.sync_sources, a.syncing) == (1, 1, True)
+    assert a.synced_at is not None
+    # the source's sites are not devices, and do not make the building "stopped"
+    assert not a.sampling and a.last_sample_at is None
+    assert h.totals.sync_sources == 1
+    assert h.totals.devices == len([c for c in ops.connections(db).connections if c.kind != "sync"])
+    assert not any("Old historian" in x.text for x in h.attention)
+
+    with db.cursor() as cur:
+        cur.execute("update sync_contact set seen_at = now() - interval '3 hours'")
+    db.commit()
+    h = ops.home(db)
+    a = next(b for b in h.buildings if b.name == "Building A")
+    assert a.synced == 1 and not a.syncing
+    line = next(x for x in h.attention if "Old historian" in x.text)
+    assert line.blocking and line.count == 1 and "out of touch" in line.text
+    assert "nothing heard" in line.detail
+    # it is not counted again as a failing device
+    failing = next((x for x in h.attention if x.text.endswith("failing")), None)
+    assert failing is None or failing.count == len(
+        [c for c in ops.connections(db).connections if c.kind != "sync" and c.status == "fail"]
+    )

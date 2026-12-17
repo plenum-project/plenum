@@ -4886,3 +4886,19 @@ got there.
     one sensor of the setpoint's quantity on the owner). Asking for every
     setpoint would bury the few that matter under thousands of zone
     setpoints whose pair is plain.
+
+- **2026-12-17, 0.44.2: synced points are judged apart from sampled ones.**
+  - Seen on a real install: a building fed by a sync source showed
+    "stopped" on Home while the source was sending as it should. Home
+    called a building sampling only when a device's status came from its
+    newest sample, and a sync source's status comes from its last contact.
+  - A point Plenum reads itself and a point another system sends are two
+    different things to watch. The first is late when its device stops.
+    The second carries the other system's times, which may run days behind
+    by design, so it is late only when the other system stops being in
+    touch. Home now has a column for each, and a quiet source is its own
+    line under Needs attention, not a failing device.
+  - "Synced" means a connection of kind `sync`: a sync source and a
+    Haystack source alike, as the point panel already counted them since
+    0.30.8. Data quality needed nothing: a point with no fixed interval has
+    no sample due, so it is never Missing.

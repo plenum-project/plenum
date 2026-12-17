@@ -42,10 +42,20 @@ class HomeBuilding:
     # point data
     points: int = 0  # points in the model, on this building's equipment and spaces
     bound: int = 0  # of those, bound to a data source's point
-    devices: int = 0  # the data sources those points are read from
+    # Two ways points arrive, judged apart (0.44.2). A device Plenum reads
+    # itself (a node, an MQTT broker) is sampling while its samples keep
+    # coming. A synced point (a sync or Haystack source) arrives when the
+    # other system sends it, with that system's own times, which may run
+    # hours or days behind: it is judged by when its source last made
+    # contact, never by the age of its newest sample.
+    devices: int = 0  # the devices Plenum reads those points from
     devices_failing: int = 0
     last_sample_at: dt.datetime | None = None  # the newest sample from those devices
     sampling: bool = False  # at least one of them is sampling now
+    synced: int = 0  # bound points that a sync or Haystack source sends
+    sync_sources: int = 0  # the sources that send them
+    synced_at: dt.datetime | None = None  # when one of those sources last made contact
+    syncing: bool = False  # at least one of them is in touch now
     # published, over the areas that hold anything: never (nothing to
     # publish) | unpublished (something built, none of it published) |
     # changed (some of it is not in the store as it is now) | current
@@ -62,7 +72,8 @@ class Totals:
     utilities: int = 0
     points: int = 0
     bound: int = 0
-    devices: int = 0
+    devices: int = 0  # devices Plenum reads; a sync source's sites are not counted
+    sync_sources: int = 0
 
 
 @dataclass
@@ -119,13 +130,70 @@ def _plural(n: int, one: str, many: str | None = None) -> str:
     return f"{n} {one if n == 1 else (many or one + 's')}"
 
 
+def _quiet_sources(conn: psycopg.Connection, groups, r: HomeResult) -> None:
+    """A sync or Haystack source that is out of touch, as one line a source
+    (0.44.2), apart from the devices: its points are not late because a
+    device stopped, but because the other system stopped sending (or Plenum
+    cannot read it). Only a source with bound points: one nobody uses yet
+    wants nothing. The count is its bound points, as a node's line is."""
+    by_node: dict[str, list[acquisition.Connection]] = {}
+    for c in groups:
+        if c.enabled:
+            by_node.setdefault(c.node, []).append(c)
+    if not by_node:
+        return
+    with conn.cursor() as cur:
+        cur.execute(
+            "select a.code, a.label, h.node_id is not null from acquisition_node a "
+            "left join haystack_source h on h.node_id = a.id where a.code = any(%s)",
+            (list(by_node),),
+        )
+        named = {code: (label or code, haystack) for code, label, haystack in cur.fetchall()}
+    conn.rollback()
+    for code, cs in sorted(by_node.items()):
+        bound = sum(c.bound_points for c in cs)
+        if not bound:
+            continue
+        label, haystack = named.get(code, (code, False))
+        what = f"{'Haystack' if haystack else 'sync'} source {label}"
+        if any(c.status == "ok" for c in cs):
+            continue
+        failed = [c for c in cs if c.status == "fail"]
+        if failed:
+            r.attention.append(
+                Attention(
+                    about="point data",
+                    count=bound,
+                    text=f"{what}: out of touch",
+                    detail=f"{failed[0].status_detail}; its {_plural(bound, 'synced point')} "
+                    "are not being brought up to date",
+                    page="/datasources",
+                    blocking=True,
+                )
+            )
+        elif all(c.status == "unknown" for c in cs):
+            r.attention.append(
+                Attention(
+                    about="point data",
+                    count=bound,
+                    text=f"{what}: has not been in touch yet",
+                    detail=f"{_plural(bound, 'point')} bound to it wait for its first contact",
+                    page="/datasources",
+                )
+            )
+
+
 def home(conn: psycopg.Connection) -> HomeResult:
     r = HomeResult(owner=get_setting(conn, OWNER_NAME))
     state = publish_ops.publish_status(conn)
     r.store_configured = state.store.configured
     r.migrations_pending = len(core.migrations_pending(conn))
 
-    devices = {c.id: c for c in acquisition.connections(conn).connections}
+    every = acquisition.connections(conn).connections
+    devices = {c.id: c for c in every if c.kind != "sync"}
+    # a sync or Haystack source's groups (its sites, its folders): one status
+    # each, from the source's last contact, not from its samples
+    synced = {c.id: c for c in every if c.kind == "sync"}
     by_building: dict[str, HomeBuilding] = {}
     for b in state.buildings:
         published, at = _published(b)
@@ -185,6 +253,7 @@ def home(conn: psycopg.Connection) -> HomeResult:
     conn.rollback()
 
     unplaced_points = 0
+    by_source: dict[str, set[str]] = {}
     for building_id, device_id, n in point_rows:
         r.totals.points += n
         if device_id:
@@ -197,6 +266,14 @@ def home(conn: psycopg.Connection) -> HomeResult:
         if not device_id:
             continue
         hb.bound += n
+        if s := synced.get(device_id):
+            hb.synced += n
+            by_source.setdefault(building_id, set()).add(s.node)
+            if s.status_at and (hb.synced_at is None or s.status_at > hb.synced_at):
+                hb.synced_at = s.status_at
+            if s.status == "ok":
+                hb.syncing = True
+            continue
         d = devices.get(device_id)
         if d is None:
             continue
@@ -208,12 +285,15 @@ def home(conn: psycopg.Connection) -> HomeResult:
         if d.status == "ok" and d.last_sample_at is not None and d.status_at == d.last_sample_at:
             hb.sampling = True
 
+    for building_id, codes in by_source.items():
+        by_building[building_id].sync_sources = len(codes)
     t = r.totals
     t.buildings = len(r.buildings)
     t.spatial = sum(b.spatial for b in r.buildings)
     t.mechanical = sum(b.mechanical for b in r.buildings)
     t.utilities = sum(b.utilities for b in r.buildings)
     t.devices = len(devices)
+    t.sync_sources = len({c.node for c in synced.values()})
 
     # --- what wants a person: the model ----------------------------------------
     for c in run_checks(conn, sample_size=0).checks:
@@ -299,6 +379,7 @@ def home(conn: psycopg.Connection) -> HomeResult:
                 page="/datasources",
             )
         )
+    _quiet_sources(conn, synced.values(), r)
     if unplaced_points:
         r.attention.append(
             Attention(

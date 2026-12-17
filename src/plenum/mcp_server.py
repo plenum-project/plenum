@@ -1101,8 +1101,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         description=(
             "Where everything stands, in one answer: what the home page shows. Per building: "
             "the model (floors and rooms; equipment, zones, loops and systems; meters), the "
-            "point data (points, how many are bound to a data source, the devices they are "
-            "read from, how many of those are failing, the newest sample) and whether it is "
+            "point data (points, how many are bound to a data source, the devices Plenum reads "
+            "them from, how many of those are failing and the newest sample from them; apart "
+            "from those, `synced`: points a sync or Haystack source sends, judged by when the "
+            "source was last in touch (`synced_at`, `syncing`), never by their newest sample, "
+            "whose time is the source's and may run behind) and whether it is "
             "published (never: nothing to publish; unpublished: built, none of it published; "
             "changed; current). Then `attention`: what wants a person, "
             "each marked model or point data, with where it is dealt with. Start here for "
