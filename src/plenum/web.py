@@ -363,6 +363,17 @@ class PointMoveIn(BaseModel):
     commit: bool = False
 
 
+class SetpointLinksIn(BaseModel):
+    pairs: list[dict[str, str]]  # {setpoint, sensor}
+    note: str | None = None
+    commit: bool = False
+
+
+class SetpointUnlinkIn(BaseModel):
+    setpoint: str
+    commit: bool = False
+
+
 class PointLocationIn(BaseModel):
     located_in: str | None = None  # None clears it
     commit: bool = False
@@ -2275,6 +2286,26 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     @app.get("/api/brick/too-general")
     def brick_too_general(building: str | None = None):
         return run(lambda c: ops.too_general(c, building).to_dict())
+
+    @app.get("/api/brick/setpoints")
+    def brick_setpoints(building: str | None = None):
+        return run(lambda c: ops.setpoints_to_link(c, building).to_dict())
+
+    @app.post("/api/points/setpoints/link")
+    def points_link_setpoints(body: SetpointLinksIn, request: Request):
+        return run(
+            lambda c: ops.link_setpoints(
+                c, body.pairs, by=_who(request), note=body.note, commit=body.commit
+            ).to_dict()
+        )
+
+    @app.post("/api/points/setpoints/unlink")
+    def points_unlink_setpoint(body: SetpointUnlinkIn, request: Request):
+        return run(
+            lambda c: ops.unlink_setpoint(
+                c, body.setpoint, by=_who(request), commit=body.commit
+            ).to_dict()
+        )
 
     @app.get("/api/brick/deviations")
     def brick_deviations(revoked: bool = False):

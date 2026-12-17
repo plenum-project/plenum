@@ -32,6 +32,27 @@ export type TooGeneralResult = {
   checked: number;
   problems: string[];
 };
+export type SetpointToLink = {
+  point_id: string;
+  point: string;
+  owner: string;
+  building: string;
+  curie: string;
+  candidates: { id: string; name: string }[];
+  suggest: { id: string; name: string } | null;
+};
+export type SetpointsResult = {
+  findings: SetpointToLink[];
+  linked: number;
+  checked: number;
+  problems: string[];
+};
+export type SetpointPair = { setpoint: string; sensor: string };
+export type LinkManyResult = {
+  committed: boolean;
+  linked: { setpoint: string; sensor: string }[];
+  problems: string[];
+};
 export type PointMove = { point: string; to?: string; new_part?: { name: string; brick_class: string } };
 export type MoveResult = {
   committed: boolean;
@@ -909,6 +930,10 @@ export const api = {
   tooGeneral: (building?: string) => call<TooGeneralResult>(`/api/brick/too-general${q({ building })}`),
   movePoints: (moves: PointMove[], commit: boolean) =>
     post<MoveResult>("/api/points/move", { moves, commit }),
+  setpointsToLink: (building?: string) =>
+    call<SetpointsResult>(`/api/brick/setpoints${q({ building })}`),
+  linkSetpoints: (pairs: SetpointPair[], commit: boolean) =>
+    post<LinkManyResult>("/api/points/setpoints/link", { pairs, commit }),
   approveDeviations: (findings: BrickFinding[], reason: string) =>
     post<DeviationEdit>("/api/brick/deviations", {
       findings: findings.map((f) => ({

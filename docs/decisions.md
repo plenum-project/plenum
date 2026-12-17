@@ -4870,3 +4870,19 @@ got there.
     over a stretch with nothing in it, so a sample that comes late still
     finds its point's mark behind it and is sent.
 
+- **2026-12-17, 0.44.0: a setpoint names the sensor it is for.**
+  - Found by running fault rules on a real building: a chilled water loop
+    with remote differential pressure sensors 1A and 1B and a setpoint for
+    each, all points of the loop. Brick has no relation from a setpoint to
+    the sensor it is the target for, so the rule could only guess from the
+    names. Analytics on the published model are the test of the model.
+  - Plenum keeps ASHRAE 223's `hasSetpoint` (sensor to setpoint) in the
+    relationship table, not a column on `point`: it is a link between two
+    model things like any other, it goes to the 223 export as said, and a
+    sensor can have several setpoints.
+  - The store gets it on the setpoint's row (`setpoint_for_id`), because a
+    setpoint is for one sensor: one nullable column, no new table.
+  - The check asks only where a reader cannot pair on its own (more than
+    one sensor of the setpoint's quantity on the owner). Asking for every
+    setpoint would bury the few that matter under thousands of zone
+    setpoints whose pair is plain.

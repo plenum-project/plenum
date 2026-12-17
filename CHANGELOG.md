@@ -5,11 +5,41 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
-## 0.43.2
+## 0.44.0
+
+### New: which sensor a setpoint is for
+
+A loop's pumps often hold a differential pressure at two or three remote
+sensors, each with its own setpoint, and all of them are points of the
+loop. Brick puts them there and stops: nothing said that setpoint 1A is the
+target for sensor 1A, so a fault rule that compares what is measured with
+what was asked for had to guess from the names. Running fault rules on a
+real building is what showed it.
+
+- **A link between two points: this sensor, held to that setpoint.** It is
+  ASHRAE 223's `hasSetpoint`. A setpoint is for one sensor; a sensor can
+  have several (a zone's heating and cooling setpoints). Both must measure
+  the same kind of quantity.
+- **Ontology check, new section "Setpoints and their sensors".** It lists
+  each setpoint whose owner has more than one sensor of its quantity and no
+  link that says which. When the names pair them (the same qualifier after
+  the class, "1A" and "1A"), one button links them all, after a dry run. A
+  setpoint whose owner has one such sensor is not listed: that pair is
+  clear.
+- **In the analytics store.** The `point` table has two new columns,
+  `setpoint_for_id` and `setpoint_for_name`, on a setpoint's row. They
+  reach the store at the building's next publish of point data.
+- **In the ASHRAE 223 export:** `s223:hasSetpoint`.
+- **For an assistant and the command line:** `setpoints_to_link`,
+  `link_setpoints` and `unlink_setpoint` on the MCP server, and
+  `plenum setpoints list | link | unlink`.
+- Not yet: a 223 file read in does not bring its `hasSetpoint` links with
+  it.
 
 ### Tidied: the Ontology check page
 
-- The page reads the same way top to bottom. It has four sections, and
+- The page reads the same way top to bottom. It has five sections (with
+  **Setpoints and their sensors**, above), and
   each one has a heading, one line saying what it checks, its release box
   (Brick and ASHRAE 223), its button and its results:
   - **Brick**: is every class one Brick has, and is every link one Brick
@@ -41,6 +71,7 @@ there and in [`docs/decisions.md`](docs/decisions.md).
   "Level 02 (North Tower)", or by id.
 
 No migration. The node packages are unchanged but for the version number.
+0.43.2 was never released on its own: it ships inside 0.44.0.
 
 ## 0.43.1
 

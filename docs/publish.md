@@ -571,6 +571,8 @@ NULL`; a reader of history finds what every sample was in one table.
 | `kind` | `number`, `bool`, `enum` or `string`: which value column of `point_data` holds its samples |
 | `unit` | From Plenum's unit list. Null for a point with no unit |
 | `states` | The names of the point's states, as the device gave them when it was learned, in JSON. For an `enum`, the number in `val_num` to its name: `{"1": "Occupied", "2": "Unoccupied"}`. For a `bool`: `{"false": "Off", "true": "On"}`. Null when Plenum does not know the names (0.41.1) |
+| `setpoint_for_id` | On a setpoint's row: the `point_id` of the sensor it is the target for (ASHRAE 223 `hasSetpoint`), as a person linked them. A sensor can have several setpoints. Null when no link was made: the owner then has one sensor of the setpoint's quantity, or none (0.44.0) |
+| `setpoint_for_name` | That sensor's display name (0.44.0) |
 | `origin` | `device` (read from a device by Plenum, which stamps the time), `sync` (sent to Plenum by another system that holds it, with that system's times), `generated` (worked out by Plenum from other points) or `historian` (relayed from the existing historian, below) |
 | `sample_interval_s` | How often a sample of it is kept, in seconds: expect one row this often. Null when it is kept on change, and for a synced point, whose samples come at the source's own spacing |
 | `heartbeat_s` | Set for a point kept on change: a row when its value or a status flag changes, and at least this often. Null for a point on a fixed interval |

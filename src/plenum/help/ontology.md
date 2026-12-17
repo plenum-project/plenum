@@ -2,10 +2,11 @@
 
 The ontology check reads the whole model, spatial, mechanical and utilities, and lists what the ontology does not accept. The ontology Plenum follows is Brick; the box under **Brick** names the release it checks against.
 
-The page has four sections, each with a heading, one line on what it checks, then its release box (Brick and ASHRAE 223 only), its button and its results:
+The page has five sections, each with a heading, one line on what it checks, then its release box (Brick and ASHRAE 223 only), its button and its results:
 
 - **Brick**: is every class one Brick has, and is every link one Brick allows?
 - **Point class vs. name**: points whose class says less than their name does.
+- **Setpoints and their sensors**: setpoints that could be for more than one sensor.
 - **ASHRAE 223**: the same model, checked against Standard 223's rules, one building at a time.
 - **Read in a 223 file**: bring in a building handed over as a 223 model.
 
@@ -42,6 +43,19 @@ The check above asks whether each class is one Brick has and each link one Brick
 - **Name and class disagree.** The device's name says one kind of quantity (flow, temperature, pressure, humidity, valve, damper, speed, power) and the class says another: an airflow command classed as a valve command.
 
 Choose **Check**. To fix every valve the words name at once, choose **Give N points the valve the words name**: it shows how many valve parts it makes and how many points it moves, then **Commit**. Each point keeps its id, its binding and its history; only whose point it is changes. Publish the building afterwards. A finding with no fix named is a question for a person: set the class on the point, or move it with `move_points`.
+
+## Setpoints and their sensors
+
+A loop's pumps often hold a differential pressure at two or three remote sensors, each with its own setpoint, and all of them are points of the loop. Brick puts them there and stops: nothing says setpoint **1A** is the target for sensor **1A**. A fault rule that compares what is measured with what was asked for has to guess from the names.
+
+ASHRAE 223 says it with **has setpoint**, and Plenum keeps the same link between two points: this sensor, held to that setpoint. A setpoint is for one sensor; a sensor can have several (a zone temperature has a heating and a cooling setpoint).
+
+**Setpoints and their sensors** lists each setpoint whose owner has more than one sensor of the same quantity (pressure, temperature, flow, humidity) and no link that says which. A setpoint whose owner has one such sensor is not listed: that pair is clear.
+
+- When the names pair a setpoint with one sensor (the same qualifier after the class: **1A** and **1A**), **Fix** names it, and **Link N setpoints the names pair** links them all: it shows what it would do, then **Commit**.
+- Otherwise a person decides. Link one with the assistant (`link_setpoints`) or on the command line: `plenum setpoints link "<setpoint>" --sensor "<sensor>" --commit`. `plenum setpoints unlink "<setpoint>"` takes a link away.
+
+The link reaches the analytics store at the building's next publish of point data: the setpoint's row in `point` carries `setpoint_for_id` and `setpoint_for_name`. The ASHRAE 223 export writes it as `s223:hasSetpoint`.
 
 ## The Brick in use, and a newer release
 
