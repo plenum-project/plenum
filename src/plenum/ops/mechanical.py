@@ -59,6 +59,7 @@ from plenum.ops.edit import OPERATOR, Ambiguous, EditResult, _finish, _log
 from plenum.ops.edit import _finish as _edit_finish
 from plenum.ops.edit import _resolve as _resolve_any
 from plenum.ops.results import Result, Sample
+from plenum.ops.shown import building_codes, mixes, with_building
 
 PREDICATES = ("feeds", "hasPart")
 # "Part of" is said two ways, and Brick says which (0.11.7): an equipment and
@@ -93,6 +94,15 @@ class Ref:
     curie: str
     kind: str  # equipment | location | collection
     label: str = ""  # the class in words: "Chiller Plant"
+
+
+@dataclass
+class BuildingRef(Ref):
+    """The building an equipment, loop or zone is in, with its short code
+    (0.45.0): what goes in front of a name where buildings mix
+    (`plenum.ops.shown`)."""
+
+    code: str | None = None
 
 
 @dataclass
@@ -162,6 +172,14 @@ class Collection:
     # medium. Worked out, never stored: {"loop": Ref, "via": [Ref]}
     supplied_by: list[dict[str, Any]] = field(default_factory=list)
     supplies: list[dict[str, Any]] = field(default_factory=list)
+    # its members are in more than one building (0.45.0): show each with its
+    # building in front (`member_names`: the names so shown, in members' order)
+    spans: bool = False
+    member_names: list[str] = field(default_factory=list)
+    # the members a loop's diagram draws on the source side (0.45.0): what
+    # makes its water (a chiller, a boiler, a plant), and the equipment it
+    # takes water across from a loop that supplies it, linked or not
+    sources: list[str] = field(default_factory=list)
 
 
 # The diagram draws one loop at a time in the loop's colour (0.9.2), so a
@@ -379,7 +397,10 @@ def _buildings(cur: psycopg.Cursor, location_ids: set[str]) -> dict[str, Ref]:
         """,  # noqa: S608
         (list(location_ids),),
     )
-    return {loc: Ref(bid, name, curie, "location", label) for loc, bid, name, curie, label in cur}
+    return {
+        loc: BuildingRef(bid, name, curie, "location", label)
+        for loc, bid, name, curie, label in cur
+    }
 
 
 def _where(cur: psycopg.Cursor, entity_id: str) -> str | None:
@@ -661,8 +682,8 @@ def mechanical(
             subj: Ref = Ref(sid, sname, scurie, skind, slabel)
             obj: Ref = Ref(oid, oname, ocurie, okind, olabel)
             if pred == "feeds":
-                subj = LinkRef(sid, sname, scurie, skind, slabel, med, medl)
-                obj = LinkRef(oid, oname, ocurie, okind, olabel, med, medl)
+                subj = LinkRef(sid, sname, scurie, skind, slabel, medium=med, medium_label=medl)
+                obj = LinkRef(oid, oname, ocurie, okind, olabel, medium=med, medium_label=medl)
             if pred == "feeds":
                 if sid in by_id:
                     by_id[sid].feeds.append(obj)
@@ -688,6 +709,10 @@ def mechanical(
         everything = (*by_id.values(), *colls.values(), *zones.values())
         placed = {x.located_in.id for x in everything if x.located_in}
         buildings = _buildings(cur, placed)
+        codes = building_codes(cur, {b.id for b in buildings.values()})
+        for b in buildings.values():
+            b.code = codes.get(b.id)
+        real = {b.id for b in buildings.values()}  # buildings, not a site above them
         for x in everything:
             if x.located_in:  # the building it is in; above any building, the place itself
                 x.building = buildings.get(x.located_in.id, x.located_in)
@@ -823,6 +848,24 @@ def mechanical(
             or any(r.id in keep for r in (*z.supply, *z.exhaust))
         ]
         result.roots = _roots(result.equipment)
+        for c in colls.values():
+            # where a loop's members are in several buildings (a campus loop),
+            # each is shown with its building in front
+            home = {
+                m.id: by_id[m.id].building
+                for m in c.members
+                if m.id in by_id and by_id[m.id].building and by_id[m.id].building.id in real
+            }
+            c.spans = mixes(b.id for b in home.values() if b)
+            c.member_names = [
+                with_building(m.name, home[m.id].code, home[m.id].name)
+                if c.spans and home.get(m.id)
+                else m.name
+                for m in c.members
+            ]
+            if c.is_loop:
+                joints = {v.id for s in c.supplied_by for v in s["via"]}
+                c.sources = [m.id for m in c.members if m.id in producers or m.id in joints]
         shown = [c for c in colls.values() if c.id in keep_colls]
         result.collections = sorted(shown, key=lambda c: (c.is_loop, c.name))
         if points:
@@ -1729,6 +1772,10 @@ class ClassesResult(Result):
     kind: str = "Equipment"
     classes: list[ClassOption] = field(default_factory=list)
     loaded: bool = True  # False: only the seed classes are there; run `plenum brick-load`
+    # nothing matched `q` (0.45.0): the nearest classes to use instead, and
+    # what to say: there is no such class, or Brick is not loaded
+    suggestions: list[ClassOption] = field(default_factory=list)
+    message: str | None = None
 
 
 def brick_classes(
@@ -1793,5 +1840,75 @@ def brick_classes(
         result.classes = [
             ClassOption(c, lb, p, c.startswith("own:"), d) for c, lb, p, d in cur.fetchall()
         ]
+        if words and not result.classes:
+            if not result.loaded:
+                result.message = (
+                    f"no {kind.lower()} class matches {q!r}: Brick is not loaded "
+                    "(plenum brick-load)"
+                )
+            else:
+                result.suggestions = _nearest_classes(cur, kind, words, root, own_only)
+                result.message = f"Brick has no {kind.lower()} class {q.strip()!r}" + (
+                    ": the nearest are " + ", ".join(c.label for c in result.suggestions[:5])
+                    if result.suggestions
+                    else ""
+                )
     conn.rollback()
     return result
+
+
+def _nearest_classes(
+    cur: psycopg.Cursor, kind: str, words: list[str], root: str | None, own_only: bool, n: int = 8
+) -> list[ClassOption]:
+    """The classes nearest to words that match none (0.45.0): those with the
+    most of the words, or a word close to one (a typo, a plural), ranked by
+    how many and then by the shortest name, so "glycol chiller" leads with
+    Chiller, the sensible parent. Then names close to the whole, as typed."""
+    import difflib
+
+    cur.execute(
+        """
+        select b.curie, coalesce(b.label, replace(b.local_name, '_', ' ')),
+               (select min(coalesce(p.label, p.local_name))
+                from brick_subclass s join brick_class p on p.iri = s.parent_iri
+                where s.class_iri = b.iri),
+               b.definition
+        from brick_class b
+        where b.kind = %(kind)s and not b.deprecated and b.curie <> 'brick:Point'
+          and (not %(own)s or b.curie like 'own:%%')
+          and (%(root)s::text is null or b.iri in (
+                with recursive d as (
+                    select %(root)s::text as iri
+                    union
+                    select s.class_iri from brick_subclass s join d on s.parent_iri = d.iri
+                )
+                select iri from d))
+        """,
+        {"kind": kind, "root": root, "own": own_only},
+    )
+    rows = cur.fetchall()
+
+    def close(w: str, x: str) -> bool:
+        return w == x or (
+            min(len(w), len(x)) >= 4
+            and (
+                x.startswith(w)
+                or w.startswith(x)
+                or difflib.SequenceMatcher(None, w, x).ratio() >= 0.8
+            )
+        )
+
+    scored = []
+    for curie, label, parent, definition in rows:
+        own = label.lower().replace("_", " ").split()
+        hits = sum(1 for w in words if any(close(w, x) for x in own))
+        if hits:
+            scored.append((-hits, len(label), label, (curie, label, parent, definition)))
+    scored.sort()
+    picked = [row for *_, row in scored[:n]]
+    if len(picked) < n:
+        labels = {r[1].lower(): r for r in rows}
+        for lb in difflib.get_close_matches(" ".join(words), list(labels), n=n, cutoff=0.6):
+            if labels[lb] not in picked:
+                picked.append(labels[lb])
+    return [ClassOption(c, lb, p, c.startswith("own:"), d) for c, lb, p, d in picked[:n]]

@@ -113,6 +113,10 @@ are JSON; the schema is published with the server so an agent can read it.
 | `quick_load FILE [--under TARGET] [--source S] [--kind K] [--answers COL=ROLE[:KEY]…] [--commit]` | a file into one place in one step: propose, accept what Plenum is sure of (recorded as decisions by `load`), build the mapping, dry-run the load into the target; `kind` overrules what the file looks like; answers are the operator's word on columns and stand; commit writes | the statement, the column uses, doubts (guessed below the bar) and unplaced columns, the load |
 | `load_locations … --under TARGET` | the same scoping on a plain load: rows go under the target, its own row is matched (linked if needed), rows for other locations at its level are left out | the load, with `under`, `linked`, `skipped_other` |
 | `attribute_defs [CLASS]` | the keys a class is expected to have, with their Brick/REC property and Haystack tag; `brick:Equipment` is what every equipment takes (maker, model, serial number, asset tag, dates, `control_type`) | the list |
+| `site_facts` (CLI `plenum edit facts`) | every fact the site defined for itself (origin not Plenum's), by class: design facts such as design airflow or capacity (0.45.0). Plenum ships none | key, label, datatype, unit, classes, how many values |
+| `remove_attribute_def KEY [--commit]` (CLI `plenum edit undefine`) | take away a fact the site defined by mistake; its values are kept as facts nobody defined; Plenum's own keys are refused | before (with how many values) |
+| `brick_classes KIND [Q]` | Brick's classes of one kind matching the words; when none does (0.45.0), `message` says there is no such class and `suggestions` are the nearest (close names, or the parent the words name) | the classes, or the suggestions |
+| `find_equipment [TEXT] [--class C] [--under B]` | equipment by name or class, a line each; where the hits are in several buildings each has `display_name` with its building in front (0.45.0) and `building_code` | the page of lines |
 
 `TARGET` is an id, a source external id or an exact name; an ambiguous
 name is refused with the candidates. Edits are dry run unless committed,

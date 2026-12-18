@@ -1,3 +1,4 @@
+import FactValue from "../FactValue";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { SplitPanes } from "../Split";
@@ -160,8 +161,7 @@ function ReadFacts({ curie, attributes }: { curie: string; attributes: Record<st
             <tr key={k}>
               <th>{label.get(k) ?? k}</th>
               <td>
-                {String(have[k].value)}
-                {have[k].unit ? ` ${have[k].unit}` : ""}
+                <FactValue value={have[k].value} unit={have[k].unit} />
               </td>
             </tr>
           ))}

@@ -141,4 +141,5 @@ def test_mech_loops_names_the_building_when_a_loop_spans_several(db, capsys, tmp
         assert ops.relate(db, loop, "hasPart", ch, commit=True).committed
     assert cli.main(["--database-url", TEST_URL, "mech", "loops"]) == 0
     out = capsys.readouterr().out
-    assert "CH1 (Plant A), CH1 (Plant B)" in out
+    # 0.45.0: the building in front of the name, its code when it has one
+    assert "Plant A CH1, Plant B CH1" in out

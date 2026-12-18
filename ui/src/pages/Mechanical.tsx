@@ -25,6 +25,7 @@ import MediumSelect from "../MediumSelect";
 import Connections from "../S223Connections";
 import Aliases from "../Aliases";
 import EquipmentFacts from "../EquipmentFacts";
+import { withBuilding } from "../shown";
 import { ClassIcon } from "../icons";
 import { useUndo, type Undoable } from "../diagram";
 import { Empty, Loading } from "../States";
@@ -367,15 +368,22 @@ export function EquipmentRow({
             <Cog className="ico" size={14} strokeWidth={1.75} aria-hidden="true" />
           )}
         </span>
-        <span>{e.name}</span>
-        <span className="cls">{e.label}</span>
-        {e.edge && e.building ? (
-          <span className="cls" data-tip="in another building: shown where this building's links reach it, and not beyond">
-            (in {e.building.name})
+        {/* where buildings mix (another building at this one's edge, or the whole
+            site at the top), the building goes in front of the name (0.45.0) */}
+        {e.building && (e.edge || (scope ? e.building.id !== scope : via === "root")) ? (
+          <span
+            data-tip={
+              e.edge
+                ? `in ${e.building.name}, another building: shown where this building's links reach it, and not beyond`
+                : `in ${e.building.name}`
+            }
+          >
+            {withBuilding(e.name, e.building)}
           </span>
-        ) : e.building && (scope ? e.building.id !== scope : via === "root") ? (
-          <span className="cls" data-tip="the building it is in">· {e.building.name}</span>
-        ) : null}
+        ) : (
+          <span>{e.name}</span>
+        )}
+        <span className="cls">{e.label}</span>
         {via === "part" ? <span className="pill">part</span> : null}
         {e.fed_by.some((f) => f.kind === "location") ? (
           <span className="cls" data-tip="a space feeds it: the exhaust or return side">
@@ -1132,6 +1140,7 @@ export default function Mechanical() {
     refs: MechRef[],
     unlink: ((r: MechRef) => void) | null,
     flows?: (r: MechRef) => { subject: string; object: string },
+    shownAs?: (r: MechRef) => string, // its name as shown: with its building where buildings mix
   ) {
     if (refs.length === 0) return null;
     return (
@@ -1148,7 +1157,7 @@ export default function Mechanical() {
                       select(r.id);
                     }}
                   >
-                    {r.name}
+                    {shownAs ? shownAs(r) : r.name}
                   </a>
                 ) : (
                   <span>
@@ -1321,12 +1330,10 @@ export default function Mechanical() {
               onSelect={(id) => select(id)}
             >
               <Cog className="ico" size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{e.name}</span>
-              {e.building && (scope ? e.building.id !== scope : true) ? (
-                <span className="cls" data-tip="the building it is in">
-                  {e.building.name}
-                </span>
-              ) : null}
+              {/* 0.45.0: where buildings mix, the building goes in front of the name */}
+              <span data-tip={e.building ? `in ${e.building.name}` : undefined}>
+                {e.building && (scope ? e.building.id !== scope : true) ? withBuilding(e.name, e.building) : e.name}
+              </span>
             </OwnerRow>
           ))}
       </TypeGroup>
@@ -1350,9 +1357,11 @@ export default function Mechanical() {
         ) : (
           <Workflow className="ico" size={14} strokeWidth={1.75} aria-hidden="true" />
         )}
-        <span>{c.name}</span>
+        {/* 0.45.0: where buildings mix, the building in front of the name */}
+        <span data-tip={c.building ? `in ${c.building.name}` : undefined}>
+          {c.building && (scope ? c.building.id !== scope : true) ? withBuilding(c.name, c.building) : c.name}
+        </span>
         <span className="cls">{c.label}</span>
-        {c.building && (scope ? c.building.id !== scope : true) ? <span className="cls">· {c.building.name}</span> : null}
         {c.is_loop ? <span className="pill">{c.members.length} on it</span> : null}
       </OwnerRow>
     );
@@ -2013,6 +2022,9 @@ export default function Mechanical() {
                       "Equipment on this loop",
                       coll.members,
                       (r) => void run(() => api.link(coll.id, r.id, "hasPart", true)),
+                      undefined,
+                      // members of several buildings: each with its building in front (0.45.0)
+                      coll.spans ? (r) => coll.member_names?.[coll.members.indexOf(r)] ?? r.name : undefined,
                     )}
                     {canEdit ? (
                       picking === "member" ? (
@@ -2057,6 +2069,7 @@ export default function Mechanical() {
                 <EquipmentFacts
                   id={eq.id}
                   curie={eq.curie}
+                  label={eq.label}
                   attributes={eq.attributes}
                   canEdit={canEdit}
                   busy={busy}

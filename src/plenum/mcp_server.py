@@ -334,6 +334,28 @@ to give. Names repeat across buildings, so give an equipment as
 building may share an alias: the tool says so, and a bare name that matches
 both is then refused, not guessed.
 
+Names where buildings mix (0.45.0): a list across buildings (find_equipment
+without `under`, a campus loop's members, equipment of another building at
+the edge of one building's view) gives each equipment `display_name`, its
+name with its building in front (the building's code when it has one, else
+its name: "225 CH1"), beside `name` as stored, and `building_code`. Show
+the person `display_name` in such a list; give the tools `name` (as
+`Building/Name` when it repeats). Inside one building, names are bare.
+
+Design facts (0.45.0): how an equipment was designed to run (design
+airflow, cooling capacity, motor power) is a fact the site defines for
+itself: define_attribute(key, label, applies_to=[the class, or
+brick:Equipment], datatype="number", unit). Plenum ships no list of them;
+each site defines its own, so ask which the person uses before defining
+one. site_facts lists what the site defined; remove_attribute_def takes
+away one made by mistake (its values stay as undefined facts). A value is
+set with set_attribute; a whole schedule goes in as columns of
+import_equipment with the document as its `source`. A fact whose value is
+a web address (https:// or http://) shows as a link on the screens. Plenum
+is not asset tracking software: the asset tag is made by the site's
+maintenance or asset system and recorded here as the asset_tag fact and/or
+an alias, so the two join; never make one up.
+
 A building's wiki page (wiki / set_wiki; the Wiki page on the screen): one
 page per building, in Markdown, for what the model cannot hold. Naming
 conventions used in the building ("boxes on the BMS are VAV-<number>; the
@@ -2330,7 +2352,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "applies_to=[rec:Building,...], datatype, unit, haystack_tag). brick:Equipment in "
             "applies_to is every equipment; a class of equipment (brick:Valve) is only those. "
             "Check attribute_defs first: a fact Brick or REC already names is a standard key. "
-            "Dry run unless commit=true."
+            "A design fact (design airflow, cooling capacity, motor power) is defined this way "
+            "for the class it belongs to, with datatype='number' and its unit; Plenum ships "
+            "none, each site defines its own. Values then go in with set_attribute, or a whole "
+            "schedule as columns of import_equipment with its `source`. site_facts lists what "
+            "the site defined. Dry run unless commit=true."
         ),
     )
     @guard
@@ -2373,6 +2399,39 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     def attribute_defs(curie: str | None = None) -> dict[str, Any]:
         with db() as conn:
             return ops.attribute_defs(conn, curie).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Every fact this site defined for itself (not Plenum's standard keys), by class, with "
+            "its datatype, unit and how many things have a value: the design facts (design "
+            "airflow, capacity, motor power) a site adds to compare how equipment runs with how "
+            "it was designed. Plenum ships no list of design facts: each site defines its own "
+            "with define_attribute."
+        ),
+    )
+    @guard
+    def site_facts() -> dict[str, Any]:
+        with db() as conn:
+            return ops.site_facts(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Remove a fact the site defined by mistake: remove_attribute_def(key). It stops being "
+            "a field of its classes. Values already recorded are kept as facts nobody defined "
+            "(listed with the other facts, published and exported as before); the dry run says "
+            "how many. Plenum's standard keys cannot be removed. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def remove_attribute_def(
+        key: str, note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.remove_attribute_def(
+                conn, key, by="agent", note=note, commit=commit
+            ).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -2526,7 +2585,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "words of the class name ('chill pl' finds Chiller Plant). Each has its parent and "
             "Brick's `definition`: choose by the definition, not the name. A class is always "
             "picked from this list, never invented. Loops and systems are kind=Collection: "
-            "under='brick:Loop' or under='brick:System' lists just those."
+            "under='brick:Loop' or under='brick:System' lists just those. When nothing "
+            "matches, `message` says there is no such class and `suggestions` are the nearest "
+            "classes (close names, or the parent the words name): pick one of those, or ask."
         ),
     )
     @guard

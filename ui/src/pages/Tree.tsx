@@ -1,3 +1,4 @@
+import FactValue from "../FactValue";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { SplitPanes } from "../Split";
 import {
@@ -792,10 +793,7 @@ function FactRow({
         ) : (
           <span className="fact" onClick={start} title="click to edit">
             {current ? (
-              <>
-                {String(current.value)}
-                {current.unit ? <span className="muted"> {current.unit}</span> : null}
-              </>
+              <FactValue value={current.value} unit={current.unit} />
             ) : (
               <span className="muted">—</span>
             )}

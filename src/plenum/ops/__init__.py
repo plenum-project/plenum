@@ -49,7 +49,9 @@ from plenum.ops.attributes import (
     attribute_defs,
     clear_attribute,
     define_attribute,
+    remove_attribute_def,
     set_attribute,
+    site_facts,
 )
 from plenum.ops.bind_table import BindTableResult, bind_table, bind_table_template
 from plenum.ops.brick_upgrade import (
@@ -430,6 +432,8 @@ __all__ = [
     "attribute_defs",
     "clear_attribute",
     "define_attribute",
+    "remove_attribute_def",
+    "site_facts",
     "set_attribute",
     "QuickLoadResult",
     "quick_load",

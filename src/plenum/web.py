@@ -1613,6 +1613,8 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                     body.haystack_tag,
                     **kw,
                 ).to_dict()
+            if body.action == "remove_attribute_def":
+                return ops.remove_attribute_def(c, body.key or "", **kw).to_dict()
             if body.action == "create_equipment":
                 return ops.create_equipment(
                     c,
@@ -2106,6 +2108,11 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     @app.get("/api/attribute-defs")
     def attribute_defs(curie: str | None = None):
         return run(lambda c: ops.attribute_defs(c, curie).to_dict())
+
+    # every fact the site defined for itself, by class (0.45.0)
+    @app.get("/api/site-facts")
+    def site_facts():
+        return run(lambda c: ops.site_facts(c).to_dict())
 
     @app.get("/api/removed")
     def removed_locations():

@@ -40,6 +40,7 @@ from plenum.ops import stream as stream_ops
 from plenum.ops import users as user_ops
 from plenum.ops import virtual_calc as virtual_calc_ops
 from plenum.ops.results import Result
+from plenum.ops.shown import with_building
 
 # an optional dependency's import name -> the extra that installs it (pyproject.toml)
 _EXTRA_FOR_MODULE = {
@@ -2267,6 +2268,17 @@ def cmd_edit(args: argparse.Namespace) -> int:
             r = ops.define_attribute(
                 conn, args.key, args.label, args.applies_to, args.datatype, args.unit, None, **kw
             )
+        elif args.action == "undefine":
+            r = ops.remove_attribute_def(conn, args.key, **kw)
+        elif args.action == "facts":
+            f = ops.site_facts(conn)
+            lines = [
+                f"{x.key:<28} {x.label} [{x.datatype}{', ' + x.unit if x.unit else ''}] "
+                f"on {', '.join(c['label'] for c in x.applies_to)}; {x.values} value(s)"
+                for x in f.facts
+            ]
+            _emit(args, f, "\n".join(lines) or "this site has defined no facts of its own")
+            return 0
         elif args.action == "create-equipment":
             r = ops.create_equipment(
                 conn, args.name, args.brick_class, args.location, args.connection, **kw
@@ -2811,13 +2823,19 @@ def _mech_tree(r: ops.MechanicalResult) -> str:
         e = by_id[eid]
         again = eid in path
         where = f"  @ {e.located_in.name}" if e.located_in and depth == 0 else ""
+        # from another building, reached by this one's links: with its building in front
+        shown = (
+            with_building(e.name, getattr(e.building, "code", None), e.building.name)
+            if e.edge and e.building
+            else e.name
+        )
         spaces = [f.name for f in e.fed_by if f.kind == "location"]
         if spaces:  # the exhaust side: a room feeds the box
             where += "  < " + ", ".join(spaces)
         if e.loops:
             where += "  on " + ", ".join(x.name for x in e.loops)
         lines.append(
-            f"{'  ' * depth}{mark}{e.name}  [{e.label}]{where}{'  (loop)' if again else ''}"
+            f"{'  ' * depth}{mark}{shown}  [{e.label}]{where}{'  (loop)' if again else ''}"
         )
         if again:
             return
@@ -2851,20 +2869,12 @@ def cmd_mech(args: argparse.Namespace) -> int:
         if a == "loops":
             r = ops.mechanical(conn, under=args.under)
             by_id = {c.id: c for c in r.collections}
-            home = {e.id: e.building.name for e in r.equipment if e.building}
             lines: list[str] = []
 
             def loop(c, depth: int) -> None:
-                # a loop across buildings names each equipment's building:
-                # "CH1 (Plant A), CH1 (Plant B)", not "CH1, CH1"
-                spans = len({home[m.id] for m in c.members if m.id in home}) > 1
-                names = (
-                    ", ".join(
-                        f"{m.name} ({home[m.id]})" if spans and m.id in home else m.name
-                        for m in c.members
-                    )
-                    or "nothing on it yet"
-                )
+                # a loop across buildings shows each equipment with its building
+                # in front (0.45.0, `plenum.ops.shown`): "225 CH1, 310 CH1"
+                names = ", ".join(c.member_names) or "nothing on it yet"
                 on = f": {names}" if c.is_loop else ""
                 lines.append(f"{'  ' * depth}{c.name}  [{c.label}]{on}")
                 for child in c.loops:
@@ -2879,9 +2889,18 @@ def cmd_mech(args: argparse.Namespace) -> int:
         if a == "classes":
             r = ops.brick_classes(conn, args.kind, args.query, args.limit, args.under)
             lines = [f"{c.curie:<48} {c.label}" for c in r.classes]
-            _emit(
-                args, r, "\n".join(lines) or "no class matches (is Brick loaded? plenum brick-load)"
-            )
+            if not lines and r.message:  # 0.45.0: no such class, and the nearest ones
+                lines = [r.message]
+                if r.suggestions:
+                    lines.append("use one of these:")
+                    lines += [f"  {c.curie:<46} {c.label}" for c in r.suggestions]
+            elif not lines:
+                lines = [
+                    "no class matches"
+                    if r.loaded
+                    else "no class matches: Brick is not loaded (plenum brick-load)"
+                ]
+            _emit(args, r, "\n".join(lines))
             return 0
         if a == "import":
 
@@ -4269,6 +4288,12 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--applies-to", nargs="+", required=True, help="class CURIEs, e.g. rec:Building")
     e.add_argument("--datatype", default="text", choices=["text", "number", "integer", "boolean"])
     e.add_argument("--unit")
+    e = es.add_parser(
+        "undefine",
+        help="remove a fact the site defined by mistake (its values are kept as other facts)",
+    )
+    e.add_argument("key")
+    e = es.add_parser("facts", help="every fact the site defined for itself, by class")
     e = es.add_parser("create-equipment", help="an equipment entity, placed in a location")
     e.add_argument("name")
     e.add_argument("--class", dest="brick_class", default="brick:Equipment")

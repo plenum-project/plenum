@@ -323,3 +323,106 @@ def define_attribute(
             (key, label.strip() or key, datatype, unit, applies_to, haystack_tag),
         )
     return _finish(conn, result, commit)
+
+
+@dataclass
+class SiteFact:
+    """A fact the site defined for itself (0.45.0): a design fact, say."""
+
+    key: str
+    label: str
+    datatype: str
+    unit: str | None
+    applies_to: list[dict[str, str]]  # [{curie, label}]: the classes it is a field of
+    values: int  # how many things have a value for it
+    created_at: Any = None
+
+
+@dataclass
+class SiteFactsResult(Result):
+    """Every fact the site defined (origin not Plenum's), by class."""
+
+    facts: list[SiteFact] = field(default_factory=list)
+
+
+def site_facts(conn: psycopg.Connection) -> SiteFactsResult:
+    """The facts this site defined for itself, with the classes each is a
+    field of and how many values each has: one place to review them, and to
+    remove one defined by mistake (`remove_attribute_def`). Plenum's own keys
+    are not listed: they are `attribute_defs`."""
+    result = SiteFactsResult()
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            select d.key, d.label, d.datatype, d.unit, d.applies_to, d.created_at,
+                   (select count(distinct a.entity_id) from attribute a where a.key = d.key)
+            from attribute_def d where d.origin <> 'plenum'
+            order by d.applies_to, d.label, d.key
+            """
+        )
+        rows = cur.fetchall()
+        curies = sorted({c for r in rows for c in r[4]})
+        cur.execute(
+            "select curie, coalesce(label, replace(local_name, '_', ' ')) from brick_class "
+            "where curie = any(%s)",
+            (curies,),
+        )
+        labels = dict(cur.fetchall())
+        for key, label, datatype, unit, applies, created, values in rows:
+            result.facts.append(
+                SiteFact(
+                    key,
+                    label,
+                    datatype,
+                    unit,
+                    [{"curie": c, "label": labels.get(c, c)} for c in applies],
+                    values,
+                    created,
+                )
+            )
+    conn.rollback()
+    return result
+
+
+def remove_attribute_def(
+    conn: psycopg.Connection,
+    key: str,
+    by: str | None = None,
+    note: str | None = None,
+    commit: bool = False,
+) -> EditResult:
+    """Take away a fact the site defined, when it was a mistake (0.45.0). It
+    stops being a field of its classes. Values already recorded for it are
+    kept, as facts nobody defined (shown under the other facts, published
+    and exported as before), so nothing typed is lost; clear them one by one
+    if they are wrong too. The dry run says how many there are. Plenum's own
+    keys cannot be removed."""
+    key = key.strip()
+    result = EditResult(action="remove_attribute_def")
+    with conn.cursor() as cur:
+        d = def_for(cur, key)
+        if d is None:
+            result.problems.append(f"no fact {key!r} is defined")
+            return _finish(conn, result, commit)
+        if d.origin == "plenum":
+            result.problems.append(f"{key} is one of Plenum's standard facts: it cannot be removed")
+            return _finish(conn, result, commit)
+        cur.execute("select count(distinct entity_id) from attribute where key = %s", (key,))
+        things = cur.fetchone()[0]
+        result.before = {
+            "key": d.key,
+            "label": d.label,
+            "datatype": d.datatype,
+            "unit": d.unit,
+            "applies_to": d.applies_to,
+            "values": things,
+        }
+        result.after = {}
+        if things:
+            result.notes.append(
+                f"{things} thing{'s' if things != 1 else ''} ha{'ve' if things != 1 else 's'} "
+                f"a value for {d.label}: kept, shown under the other facts"
+            )
+        cur.execute("delete from attribute_choice where key = %s", (key,))
+        cur.execute("delete from attribute_def where key = %s", (key,))
+    return _finish(conn, result, commit)

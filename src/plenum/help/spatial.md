@@ -4,6 +4,10 @@ This is the tree of what you own: the owner at the top, then sites, buildings, l
 
 This screen is spatial facts only. Equipment, and what feeds a room, are in Mechanical; meters are in Utilities.
 
+## Facts
+
+Select a location to see its facts: its address, area, year built, and any your site added. Click a value to change it. A value that is a web address (starting `https://` or `http://`) shows as a link that opens in a new tab; nothing else becomes a link.
+
 ## Hide a building
 
 Load every building you have, then keep the ones you are not working on out of the way.
