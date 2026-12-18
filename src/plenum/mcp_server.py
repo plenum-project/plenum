@@ -123,7 +123,10 @@ look up what is there before adding: `collections` (the loops and systems),
 (one in full), `fed_by` (what is upstream). A campus (district) loop that
 several buildings take water from is one loop placed on the site, with each
 plant's equipment on it; each building's own loop is joined to it with
-connect_loops across the heat exchanger or entry pumps. `mechanical` returns the whole
+connect_loops across the heat exchanger or entry pumps. Which loop supplies
+which is worked out; where the person says otherwise, or that the water goes
+both ways (a building plant that also feeds the campus loop), state it with
+connect_loops direction=... or set_loop_direction (0.45.0). `mechanical` returns the whole
 building only while it is small; past that it returns a summary that says
 so — never try to read a built-out building whole. A class
 is picked from brick_classes, never invented, and by its `definition`, not
@@ -226,15 +229,18 @@ sensor in one of them. So "the temperature in Room 211" may be read by a
 sensor in Room 210: follow fed_by to the equipment, then its point and
 that point's located_in, and say so. A point that was named wrong, needs a
 qualifier, or has no unit or the wrong one is corrected with set_point —
-show the change first. Its unit is a label: Plenum does not yet convert or
-scale a model point's value, so say so when asked to. A valve's command
-belongs to the valve, not to the box or air handler: Brick says what a
-valve controls on the valve (Reheat Valve, Chilled Water Valve, Hot Water
-Valve, a part of the equipment). When binding one, put it on that part;
-too_general lists points left too general (a valve point on its box, a
-device name and class that disagree), and move_points with new_part fixes
-them, keeping each point's id and history. Run too_general after binding a
-building and before anyone writes fault rules on it.
+show the change first. For many at once, points(missing='unit',
+compact=true) lists the number points with no unit as id, name, class and
+unit only, and set_points gives a group of them one unit. Its unit is a
+label: Plenum does not yet convert or scale a model point's value, so say
+so when asked to. A valve's command belongs to the valve, not to the box
+or air handler: Brick says what a valve controls on the valve (Reheat
+Valve, Chilled Water Valve, Hot Water Valve, a part of the equipment).
+When binding one, put it on that part; too_general lists points left too
+general (a valve point on its box, a device name and class that disagree),
+and move_points with new_part fixes them, keeping each point's id and
+history. Run too_general after binding a building and before anyone writes
+fault rules on it.
 A setpoint says which sensor it is the target for only through a link:
 when more than one of an owner's sensors fits a setpoint equally well (a loop's
 remote differential pressure sensors 1A and 1B), setpoints_to_link lists
@@ -333,6 +339,39 @@ to give. Names repeat across buildings, so give an equipment as
 `Building/Name` when its name is in more than one. Two things in one
 building may share an alias: the tool says so, and a bare name that matches
 both is then refused, not guessed.
+
+Names where buildings mix (0.45.0): a list across buildings (find_equipment
+without `under`, a campus loop's members, equipment of another building at
+the edge of one building's view) gives each equipment `display_name`, its
+name with its building in front (the building's code when it has one, else
+its name: "B12 CH1"), beside `name` as stored, and `building_code`. Show
+the person `display_name` in such a list; give the tools `name` (as
+`Building/Name` when it repeats). Inside one building, names are bare.
+
+Design facts (0.45.0): how an equipment was designed to run (design
+airflow, cooling capacity, motor power) is a fact the site defines for
+itself: define_attribute(key, label, applies_to=[the class, or
+brick:Equipment], datatype="number", unit). Plenum ships no list of them;
+each site defines its own, so ask which the person uses before defining
+one. site_facts lists what the site defined; remove_attribute_def takes
+away one made by mistake (its values stay as undefined facts). A value is
+set with set_attribute; a whole schedule goes in as columns of
+import_equipment with the document as its `source`. A fact whose value is
+a web address (https:// or http://) shows as a link on the screens. Plenum
+is not asset tracking software: the asset tag is made by the site's
+maintenance or asset system and recorded here as the asset_tag fact and/or
+an alias, so the two join; never make one up.
+
+Out of service (0.45.0): an equipment decommissioned or shut down for works
+stays in the model. set_service(target, 'out_of_service', date, note) says
+so (its parts follow; the dry run lists them with their points); its points
+stop being read and stop going to the analytics store from that day, data
+quality and Home stop asking about them, and the published rows say so.
+History stays readable in Trends. equipment, find_equipment and mechanical
+give `in_service: false` with `service_changed_on`; leave such equipment
+out of what you suggest fixing, and do not take it as a model to check in
+the field: whether a model was verified is a different question, not this
+one. Put it back with 'in_service' only when the person says it runs again.
 
 A building's wiki page (wiki / set_wiki; the Wiki page on the screen): one
 page per building, in Markdown, for what the model cannot hold. Naming
@@ -2330,7 +2369,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "applies_to=[rec:Building,...], datatype, unit, haystack_tag). brick:Equipment in "
             "applies_to is every equipment; a class of equipment (brick:Valve) is only those. "
             "Check attribute_defs first: a fact Brick or REC already names is a standard key. "
-            "Dry run unless commit=true."
+            "A design fact (design airflow, cooling capacity, motor power) is defined this way "
+            "for the class it belongs to, with datatype='number' and its unit; Plenum ships "
+            "none, each site defines its own. Values then go in with set_attribute, or a whole "
+            "schedule as columns of import_equipment with its `source`. site_facts lists what "
+            "the site defined. Dry run unless commit=true."
         ),
     )
     @guard
@@ -2373,6 +2416,39 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     def attribute_defs(curie: str | None = None) -> dict[str, Any]:
         with db() as conn:
             return ops.attribute_defs(conn, curie).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Every fact this site defined for itself (not Plenum's standard keys), by class, with "
+            "its datatype, unit and how many things have a value: the design facts (design "
+            "airflow, capacity, motor power) a site adds to compare how equipment runs with how "
+            "it was designed. Plenum ships no list of design facts: each site defines its own "
+            "with define_attribute."
+        ),
+    )
+    @guard
+    def site_facts() -> dict[str, Any]:
+        with db() as conn:
+            return ops.site_facts(conn).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Remove a fact the site defined by mistake: remove_attribute_def(key). It stops being "
+            "a field of its classes. Values already recorded are kept as facts nobody defined "
+            "(listed with the other facts, published and exported as before); the dry run says "
+            "how many. Plenum's standard keys cannot be removed. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def remove_attribute_def(
+        key: str, note: str | None = None, commit: bool = False
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.remove_attribute_def(
+                conn, key, by="agent", note=note, commit=commit
+            ).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -2526,7 +2602,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "words of the class name ('chill pl' finds Chiller Plant). Each has its parent and "
             "Brick's `definition`: choose by the definition, not the name. A class is always "
             "picked from this list, never invented. Loops and systems are kind=Collection: "
-            "under='brick:Loop' or under='brick:System' lists just those."
+            "under='brick:Loop' or under='brick:System' lists just those. When nothing "
+            "matches, `message` says there is no such class and `suggestions` are the nearest "
+            "classes (close names, or the parent the words name): pick one of those, or ask."
         ),
     )
     @guard
@@ -2831,8 +2909,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "read from and its name there, how its number is adjusted, and whether it is "
             "flowing to the analytics store, held (changed since it was published) or not "
             "published. `building` is a building's id or name; none is every building. "
-            "`query` narrows by name, owner or device; missing='unit' lists the points with "
-            "no unit. Use it to find what still needs a unit or a class."
+            "`query` narrows by name, owner or device; missing='unit' lists the number "
+            "points with no unit (an on/off or a state never has one). compact=true gives "
+            "each point only its id, name, class and unit: use it to give units in bulk "
+            "(then set_points with the ids). Use it to find what still needs a unit or a "
+            "class."
         ),
     )
     @guard
@@ -2841,9 +2922,12 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         query: str | None = None,
         missing: str | None = None,
         limit: int = 500,
+        compact: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
-            return ops.model_points(conn, building, query, missing, limit=limit).to_dict()
+            return ops.model_points(
+                conn, building, query, missing, limit=limit, compact=compact
+            ).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -4285,8 +4369,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "located_in the site), not in a building, and each plant's equipment on it. Never "
             "make a placeholder 'connection' or 'loop piping' equipment. Which loop supplies "
             "which is worked out from what is on them (the side with the chillers or plant); "
-            "the result notes when it reads the other way. Water loops only. Dry run unless "
-            "commit=true."
+            "the result notes when it reads the other way. `direction` states it instead and "
+            "is stored: 'supplied_by' (loop takes water from the other), 'supplies', or "
+            "'both' (a building with its own plant that feeds the campus loop and takes from "
+            "it); leave it out to have it worked out. Only state what the person says. Water "
+            "loops only. Dry run unless commit=true."
         ),
     )
     @guard
@@ -4294,12 +4381,74 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         loop: str,
         supplied_by: str,
         via: list[str],
+        direction: str | None = None,
         note: str | None = None,
         commit: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.connect_loops(
-                conn, loop, supplied_by, via, by="agent", note=note, commit=commit
+                conn,
+                loop,
+                supplied_by,
+                via,
+                by="agent",
+                note=note,
+                commit=commit,
+                direction=direction,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take an equipment out of service, or put it back: set_service(target, status="
+            "'out_of_service'|'in_service', date='YYYY-MM-DD' (today when left out), note). Its "
+            "parts follow unless include_parts=false; a meter takes it too. Out of service, its "
+            "points are no longer read from their devices (the device stays, for other "
+            "equipment), nothing they send from that day goes to the analytics store, data "
+            "quality and Home stop asking about it, Mechanical hides it unless shown, and the "
+            "published equipment and point rows say so with the day. History already stored "
+            "stays readable. The dry run lists every equipment that changes and its points. "
+            "Only on the person's word. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_service(
+        target: str,
+        status: str,
+        date: str | None = None,
+        note: str | None = None,
+        include_parts: bool = True,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_service(
+                conn, target, status, date, note, include_parts, by="agent", commit=commit
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Say which way the water goes between two loops already joined with "
+            "connect_loops: set_loop_direction(loop, other, direction). direction is "
+            "'supplied_by' (loop takes its water from other), 'supplies' (the other way), "
+            "'both' (each supplies the other) or 'worked_out' to take the statement away "
+            "and let Plenum work it out again. A stated direction wins over what Plenum works "
+            "out, everywhere: Mechanical, its diagrams, the building's edge and the published "
+            "loop table (supply_stated, supply_both_ways). Only state what the person says. "
+            "Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_loop_direction(
+        loop: str,
+        other: str,
+        direction: str = "worked_out",
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_loop_direction(
+                conn, loop, other, direction, by="agent", note=note, commit=commit
             ).to_dict()
 
     @server.tool(

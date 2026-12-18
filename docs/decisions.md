@@ -4902,3 +4902,93 @@ got there.
     Haystack source alike, as the point panel already counted them since
     0.30.8. Data quality needed nothing: a point with no fixed interval has
     no sample due, so it is never Missing.
+
+- **2026-12-18, 0.45.0: feedback from a second campus modelling.**
+  - A building in front of a name, only where a list mixes buildings: the
+    building's code (its first spatial identifier, as publish takes it),
+    else its name. It is a display field (`display_name`) beside the stored
+    name, never a rename: tools are still given `name`, as `Building/Name`
+    when it repeats. Inside one building the prefix would be noise.
+  - Design facts: Plenum ships no starter list. Sites name and unit their
+    design values differently, and a list would be one site's habits. A
+    site defines its own (`define_attribute`); `remove_attribute_def`
+    takes one away and keeps the values given (they show as facts with no
+    definition), so a mistake in a definition costs no data. Plenum's own
+    facts cannot be removed.
+  - Asset identity: Plenum is not asset tracking software. The asset tag is
+    made by the site's maintenance or asset system and recorded here (the
+    `asset_tag` fact and/or an alias) so the two join. Plenum never makes
+    one up.
+  - Links in facts: a value is a link when it is a whole `http://` or
+    `https://` address, nothing else; no new datatype. Opened in a new tab
+    with `noopener noreferrer`.
+  - Nearest classes: words of the term matched against class labels,
+    ranked by how many words hit and then the shortest label (the parent
+    the words name), then close spellings. No class is ever picked for the
+    person.
+  - A loop's sources on a diagram: its producers and the joints of the
+    loops that supply it. Nothing is stored for it.
+  - A stated loop direction is a row of its own (`loop_supply`), written
+    only when a person states it and deleted with "worked out", so
+    "stated" and "worked out" never blur. Both ways is one row with
+    `both_ways`, read as two supply pairs. A stated pair wins over what is
+    worked out for those two loops only. Publish gives both ways a row each
+    way, each naming the other, with `supply_stated` and
+    `supply_both_ways`; where a loop has several suppliers the first by
+    name is on its row, as before. The Brick and 223 exports do not carry
+    the direction: Brick has no loop-to-loop relation, and the 223 export
+    lists the joint on both loops as it did.
+  - Equipment out of service: columns on `equipment` (status, day,
+    who, note) and the edit log (`set_service`) for its history, rather
+    than a table of periods; Activity already reads the edit log. Parts
+    follow by default (hasPart, a plant's `rec:includes`), because a
+    decommissioned air handler's fans are decommissioned too.
+  - What stops: polled points leave the node's device configs, the
+    Haystack reader's rounds and virtual point runs. The device (the
+    connection) is not disabled: a controller may serve other equipment.
+    Pushed sources (sync, MQTT) cannot be told to stop, so what they send
+    still lands in Postgres and is not sent to the store from the day it
+    went out; what was sent before stays.
+  - What it leaves: data quality stops looking at its points and its
+    findings leave the to-do list (the All list keeps them); the device
+    status view and Home do not count its points. Completeness checks are
+    all spatial today, so nothing there changes.
+  - Mechanical hides it unless "Show out of service" is on, greyed with the
+    day; a selected equipment stays shown.
+  - The store gets `in_service` and `service_changed_at` (the day at UTC
+    midnight) on `equipment` and `meter`, and the same about its equipment
+    on each `point` row, so analytics leave it out from then. DESIGN_VERSION
+    and AREA_VERSION are not moved: the columns are added, nothing is
+    renamed.
+  - Exports stay valid: an equipment out of service is still exported to
+    Brick and 223, and the status is not expressed there (neither has a
+    term for it that a reader would act on).
+  - Out of service is not an "unverified" value. Whether a model was
+    checked in the field is a different question; folding it into service
+    status would hide equipment that runs.
+  - Repeatable installs: a `constraints.txt` of every library at the
+    version the release was tested with, used with `pip install -c`, not
+    exact pins in `pyproject.toml`. Pins there would refuse a security fix
+    in a library until Plenum released again; a constraints file is used by
+    the runbook, the image and CI and can be left out or refreshed. It is
+    attached to the release beside the wheels (and is at the tag), since an
+    operator installs a wheel and has no clone. It is made from a fresh
+    venv with every extra after the full suite passed, and checked to
+    resolve on Python 3.11 and 3.12.
+  - Upper bounds in `pyproject.toml` only where a new release could break
+    Plenum without a pin catching it: `anthropic` below the next major (the
+    agent's client; 2.x tested), `brickschema` and `pyshifty` below the next
+    minor (before 1.0 a minor may break; they load, validate and export
+    Brick and check 223). Other libraries are left open; the constraints
+    file holds them.
+  - `compose.yaml` names fixed Postgres and ClickHouse releases, a patch
+    release of Postgres 17 and a long-term support ClickHouse, so a first
+    look runs what was tried. CI's ClickHouse is the same release. The
+    Plenum image line keeps `latest`, which is the newest Plenum release.
+  - "No unit" means a number point with no unit: what `no_unit` already
+    counted and Help already said. An on/off or a state point never has a
+    unit, so listing it made the list barely shorter than the whole.
+  - The short points list (`compact`) is a form of the same answer, not a
+    new tool: the same filters, `total` and counts, each point cut to id,
+    name, class (its curie, which `set_points` takes) and unit. The owner
+    is left out on purpose; the agent asks the full list when it needs it.

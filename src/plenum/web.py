@@ -603,6 +603,28 @@ class ConnectLoopsIn(BaseModel):
     loop: str
     supplied_by: str
     via: list[str]
+    direction: str | None = None  # 0.45.0: supplied_by | supplies | both; None: worked out
+    commit: bool = True
+
+
+class ServiceIn(BaseModel):
+    """An equipment out of service, or back in (0.45.0), from `date` (today)."""
+
+    target: str
+    status: str  # in_service | out_of_service
+    date: str | None = None
+    note: str | None = None
+    include_parts: bool = True
+    commit: bool = False
+
+
+class LoopDirectionIn(BaseModel):
+    """Which way the water goes between two joined loops (0.45.0): supplied_by,
+    supplies, both, or worked_out (None) to let Plenum work it out."""
+
+    loop: str
+    other: str
+    direction: str | None = None
     commit: bool = True
 
 
@@ -1613,6 +1635,8 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                     body.haystack_tag,
                     **kw,
                 ).to_dict()
+            if body.action == "remove_attribute_def":
+                return ops.remove_attribute_def(c, body.key or "", **kw).to_dict()
             if body.action == "create_equipment":
                 return ops.create_equipment(
                     c,
@@ -1804,9 +1828,14 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     # anyone's; the changes are an operator's (required_role: a write).
     @app.get("/api/points")
     def points_list(
-        building: str | None = None, query: str | None = None, missing: str | None = None
+        building: str | None = None,
+        query: str | None = None,
+        missing: str | None = None,
+        compact: bool = False,
     ):
-        return run(lambda c: ops.model_points(c, building, query, missing).to_dict())
+        return run(
+            lambda c: ops.model_points(c, building, query, missing, compact=compact).to_dict()
+        )
 
     @app.post("/api/points/set")
     def points_set(body: PointsSetIn, request: Request):
@@ -2072,7 +2101,36 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     def mechanical_connect_loops(body: ConnectLoopsIn, request: Request):
         return run(
             lambda c: ops.connect_loops(
-                c, body.loop, body.supplied_by, body.via, by=_who(request), commit=body.commit
+                c,
+                body.loop,
+                body.supplied_by,
+                body.via,
+                by=_who(request),
+                commit=body.commit,
+                direction=body.direction,
+            ).to_dict()
+        )
+
+    @app.post("/api/mechanical/service")
+    def mechanical_service(body: ServiceIn, request: Request):
+        return run(
+            lambda c: ops.set_service(
+                c,
+                body.target,
+                body.status,
+                body.date,
+                body.note,
+                body.include_parts,
+                by=_who(request),
+                commit=body.commit,
+            ).to_dict()
+        )
+
+    @app.post("/api/mechanical/loop-direction")
+    def mechanical_loop_direction(body: LoopDirectionIn, request: Request):
+        return run(
+            lambda c: ops.set_loop_direction(
+                c, body.loop, body.other, body.direction, by=_who(request), commit=body.commit
             ).to_dict()
         )
 
@@ -2106,6 +2164,11 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     @app.get("/api/attribute-defs")
     def attribute_defs(curie: str | None = None):
         return run(lambda c: ops.attribute_defs(c, curie).to_dict())
+
+    # every fact the site defined for itself, by class (0.45.0)
+    @app.get("/api/site-facts")
+    def site_facts():
+        return run(lambda c: ops.site_facts(c).to_dict())
 
     @app.get("/api/removed")
     def removed_locations():

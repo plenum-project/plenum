@@ -25,6 +25,7 @@ export default function ClassPicker({
   const [open, setOpen] = useState(false);
   const [found, setFound] = useState<ClassOption[]>([]);
   const [loaded, setLoaded] = useState(true);
+  const [near, setNear] = useState(false); // `found` holds the nearest classes, not matches (0.45.0)
   const [at, setAt] = useState(0);
   const seq = useRef(0);
   useEffect(() => setText(shown), [shown]);
@@ -38,7 +39,9 @@ export default function ClassPicker({
         .brickClasses(kind, typed, typed ? 40 : 200, under)
         .then((r) => {
           if (mine === seq.current) {
-            setFound(r.classes);
+            const nearest = !r.classes.length && (r.suggestions ?? []).length > 0;
+            setFound(nearest ? r.suggestions! : r.classes);
+            setNear(nearest);
             setLoaded(r.loaded);
             setAt(0);
           }
@@ -58,7 +61,7 @@ export default function ClassPicker({
     setOpen(false);
     const t = text.trim().toLowerCase();
     if (t === shown.toLowerCase()) return;
-    const exact = found.find((c) => c.label.toLowerCase() === t);
+    const exact = near ? undefined : found.find((c) => c.label.toLowerCase() === t);
     if (exact) return choose(exact);
     setText(shown);
   }
@@ -92,6 +95,11 @@ export default function ClassPicker({
       />
       {open ? (
         <div className="unit-list">
+          {near ? (
+            <div className="muted small" style={{ padding: "4px 8px" }}>
+              No type “{text.trim()}” in Brick. The nearest:
+            </div>
+          ) : null}
           {found.length === 0 ? (
             <div className="muted small" style={{ padding: "4px 8px" }}>
               {text.trim() ? "no type matches — it is not in Brick's list" : "…"}

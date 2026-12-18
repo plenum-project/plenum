@@ -168,6 +168,14 @@ Settings, uploads, backups) and the analytics store. `down -v` deletes
 them, and the next `docker compose up` is a first start again, with a new
 password.
 
+Postgres and ClickHouse are fixed releases in `compose.yaml` (from 0.45.0;
+before, ClickHouse was the newest of the day). A store made by a newer
+ClickHouse may not start on the older one: if `docker compose logs
+clickhouse` says so, remove its volume alone (`docker compose --profile
+analytics down`, then `docker volume rm plenum_plenum-store`) and start
+again. Only made-up values and what was published are in it; publish again
+from Plenum.
+
 To try your own files with no sample building in the way, throw it all
 away and start an empty Plenum: `PLENUM_TRY_SAMPLE=no docker compose up`.
 The sample goes only into an empty Plenum and is never mixed into a model
@@ -178,8 +186,8 @@ The sample goes only into an empty Plenum and is never mixed into a model
 | | |
 |---|---|
 | Plenum | The release, with the web app built in, the `brick` and `xlsx` extras, and Postgres's client tools for Settings, Backup |
-| Postgres 17 | In its own container. No port is opened on your computer |
-| ClickHouse | Only with `--profile analytics`. No port is opened on your computer |
+| Postgres 17 | 17.12, in its own container. No port is opened on your computer |
+| ClickHouse | 26.8, a long-term support release, only with `--profile analytics`. No port is opened on your computer |
 | Where it listens | `127.0.0.1:8420`: this computer only |
 | Passwords | The admin's is made up at the first start. The database's and the store's are fixed in `compose.yaml`, and only the containers can reach either |
 

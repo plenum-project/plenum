@@ -185,6 +185,17 @@ export type AttributeDef = {
   choices: string[] | null; // a standard list the value must come from
 };
 
+// A fact the site defined for itself (0.45.0): a design fact, say
+export type SiteFact = {
+  key: string;
+  label: string;
+  datatype: AttributeDef["datatype"];
+  unit: string | null;
+  applies_to: { curie: string; label: string }[];
+  values: number; // how many things have a value for it
+  created_at: string | null;
+};
+
 export type Node = {
   id: string;
   name: string;
@@ -432,6 +443,7 @@ export type EditAction =
   | "set_attribute"
   | "clear_attribute"
   | "define_attribute"
+  | "remove_attribute_def"
   | "create_equipment"
   | "bind"
   | "bind_connection"
@@ -1105,7 +1117,8 @@ export const api = {
   // the same without points: for picking an equipment or a loop from a list
   mechanicalList: (under: string) => call<MechanicalResult>(`/api/mechanical?under=${encodeURIComponent(under)}`),
   brickClasses: (kind: ClassKind = "Equipment", q = "", limit = 40, under?: string) =>
-    call<{ kind: string; classes: ClassOption[]; loaded: boolean }>(
+    // nothing matched (0.45.0): `suggestions` are the nearest classes, `message` says so
+    call<{ kind: string; classes: ClassOption[]; loaded: boolean; suggestions?: ClassOption[]; message?: string | null }>(
       `/api/brick-classes?kind=${kind}&limit=${limit}` +
         (q ? `&q=${encodeURIComponent(q)}` : "") +
         (under ? `&under=${encodeURIComponent(under)}` : ""),
@@ -1216,6 +1229,8 @@ export const api = {
     call<EditResult>(`/api/utilities/meters/${meter}/virtual`, { method: "PUT", body: JSON.stringify({ virtual }) }),
   // the facts a class is expected to have (an equipment's: maker, model, asset tag, control)
   attributeDefs: (curie: string) => call<{ defs: AttributeDef[] }>(`/api/attribute-defs${q({ curie })}`),
+  // every fact the site defined for itself, by class (0.45.0)
+  siteFacts: () => call<{ facts: SiteFact[] }>("/api/site-facts"),
   // an equipment's record id where its history is today; "" takes it off
   setHistorianId: (equipment: string, value: string) =>
     call<EditResult>(`/api/equipment/${equipment}/historian-id`, { method: "PUT", body: JSON.stringify({ value }) }),
@@ -1237,8 +1252,15 @@ export const api = {
   link: (subject: string, object: string, predicate: "feeds" | "hasPart" = "feeds", remove = false) =>
     post<EditResult>("/api/mechanical/links", { subject, object, predicate, remove }),
   // join a loop to the loop that supplies it, across equipment put on both (0.43.0)
-  connectLoops: (loop: string, supplied_by: string, via: string[]) =>
-    post<EditResult>("/api/mechanical/connect-loops", { loop, supplied_by, via }),
+  // `direction` (0.45.0) states which way the water goes; left out, it is worked out
+  connectLoops: (loop: string, supplied_by: string, via: string[], direction?: LoopDirection | null) =>
+    post<EditResult>("/api/mechanical/connect-loops", { loop, supplied_by, via, direction: direction ?? null }),
+  // take an equipment out of service, or put it back, from a day (0.45.0); a dry run unless commit
+  setService: (target: string, status: "in_service" | "out_of_service", date: string | null, note: string | null, include_parts: boolean, commit: boolean) =>
+    post<ServiceResult>("/api/mechanical/service", { target, status, date, note, include_parts, commit }),
+  // which way the water goes between two joined loops; null: worked out again (0.45.0)
+  setLoopDirection: (loop: string, other: string, direction: LoopDirection | null) =>
+    post<EditResult>("/api/mechanical/loop-direction", { loop, other, direction }),
   // what flows along `subject feeds object`; null takes it away
   setMedium: (subject: string, object: string, medium: string | null) =>
     post<EditResult>("/api/mechanical/medium", { subject, object, medium }),
@@ -1282,6 +1304,7 @@ export type MechRef = {
   curie: string;
   kind: "equipment" | "location" | "collection";
   label: string; // the class in words: "Chiller Plant"
+  code?: string | null; // on a `building`: its short code, put in front of names where buildings mix (0.45.0)
   // on a feeds link: what flows along it, where someone recorded it (0.36.0)
   medium?: string | null; // the ASHRAE 223 name: Fluid-Air
   medium_label?: string | null; // Air
@@ -1426,9 +1449,19 @@ export type MechCollection = {
   // district loops (0.43.0): worked out from the equipment both loops share
   supplied_by?: LoopJoin[];
   supplies?: LoopJoin[];
+  // 0.45.0: its members are in several buildings, and their names so shown
+  spans?: boolean;
+  member_names?: string[];
+  // 0.45.0: the members its diagram draws on the source side: what makes its
+  // water, and the equipment it takes water across from a supplying loop
+  sources?: string[];
 };
 // Two loops joined by equipment on both (a heat exchanger, entry pumps)
-export type LoopJoin = { loop: MechRef; via: MechRef[] };
+// `stated` (0.45.0): a person said which way the water goes, not worked out;
+// `both`: it goes both ways (a building with its own plant that feeds the
+// campus loop and takes from it)
+export type LoopDirection = "supplied_by" | "supplies" | "both";
+export type LoopJoin = { loop: MechRef; via: MechRef[]; stated?: boolean; both?: boolean };
 
 export type MechEquipment = {
   id: string;
@@ -1447,6 +1480,15 @@ export type MechEquipment = {
   aliases?: string[]; // the other names it goes by (0.14.6)
   attributes?: Record<string, EquipmentFact>; // the facts on it, by key (0.17.9)
   edge?: boolean; // in another building, reached by this one's links: shown, not walked past (0.43.0)
+  // in service or not (0.45.0): out of service, its points are not read; the day it changed
+  in_service?: boolean;
+  service_changed_on?: string | null;
+  service_note?: string | null;
+};
+// An equipment taken out of service or put back (0.45.0): what changes, parts included
+export type ServiceResult = EditResult & {
+  changes: { id: string; name: string; curie: string; part: boolean; points: number }[];
+  unchanged: string[];
 };
 // A fact on an equipment (0.17.9): its maker, model, asset tag, how it is
 // controlled. `source` is whose value is in force: "operator", or the system

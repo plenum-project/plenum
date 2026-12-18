@@ -823,6 +823,7 @@ def test_the_help_names_only_controls_the_screen_has():
             "EquipmentFacts.tsx",
             "MediumSelect.tsx",
             "S223Connections.tsx",
+            "Service.tsx",  # 0.45.0: in service, out of service
             "PointDetail.tsx",  # a point, to read: it is changed on Data integration
         )
     )

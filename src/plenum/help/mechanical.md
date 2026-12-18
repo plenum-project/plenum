@@ -42,7 +42,7 @@ Build one building at a time. When you work with an agent (the agent panel, or C
 
 In the form:
 
-1. Type a few letters of the type and choose it from the list (for example "chill pl" for Chiller Plant, "vav" for Variable Air Volume Box). The type always comes from Brick's list; it cannot be typed in freely.
+1. Type a few letters of the type and choose it from the list (for example "chill pl" for Chiller Plant, "vav" for Variable Air Volume Box). The type always comes from Brick's list; it cannot be typed in freely. When Brick has no type by the words you typed, the list says so and offers the nearest types instead: close names, or the more general type the words name ("glycol chiller" offers Chiller).
 2. Give it a name.
 3. Choose its building. It starts as the building being shown, or the building of the equipment you are adding under.
 
@@ -51,9 +51,10 @@ In the form:
 Every equipment, loop and system belongs to a building, chosen when it is added. Names can repeat across buildings: each building can have its own VAV-101.
 
 - With one building showing, you see and pick from that building's equipment, plus anything in another building that is linked to it.
-- With *All buildings* showing, lists show the building after each name.
+- Where a list mixes buildings, each name has its building in front: the building's code when it has one, else its name ("B12 CH-1"). That is the case with *All buildings* showing, on a campus loop's list of equipment and its diagram, and for equipment of another building at the edge of one building's view. Inside one building's view names are shown bare. The stored name does not change; hover over a name to see its building.
 - A plant that serves several buildings belongs where it physically is: one building, or the site for a campus plant. It feeds equipment in the other buildings and shows in each of their trees.
-- With one building showing, equipment in another building that this building's links reach is listed greyed, with its building after its name: "CH-1 (in Plant 2)". It shows where the building's water or air comes from; what is beyond it is not shown. Choose that building to work on it. A campus loop is described under "Campus loops" below.
+- With one building showing, equipment in another building that this building's links reach is listed greyed, with its building in front of its name: "Plant 2 CH-1". It shows where the building's water or air comes from; what is beyond it is not shown. Choose that building to work on it. A campus loop is described under "Campus loops" below.
+- The building's code is what its space inventory calls it (Data integration, Identifiers). The assistant's and the command line's lists do the same: a list across buildings gives each equipment a `display_name` with the building in front, and keeps `name` as stored.
 
 When asking the agent about equipment whose name is used in more than one building, give the building too, as "Building/Name" (for example "Annex/VAV-101").
 
@@ -95,6 +96,22 @@ Select the equipment and use **Rename**, **Change type** or **Remove** in the ba
 
 Removing an equipment removes its links and its points. Its parts and whatever it fed are not removed; they stay, without it.
 
+### Out of service: decommissioned or shut down
+
+An equipment that is decommissioned, or shut down for works, stays in the model: its links, facts and history are kept, and it can come back. Select it and, under **Service**, click **Take out of service…**. Give the day it went out (today when left empty) and, if you like, why. **with its parts** (on unless you clear it) takes its parts along: an air handler's fans, a plant's chillers. Click **Check what changes** to see every equipment that would change and how many points each has, then **Take out of service**.
+
+What changes from that day:
+
+- Its points are no longer read from their devices. The device is not switched off: a controller that also serves other equipment is read for them.
+- A source that sends data on its own (a sync source, an MQTT broker) keeps sending; what arrives is kept in Plenum but not sent to the analytics store.
+- Data quality stops looking at its points, and what it found before no longer waits for you. Home and the device list no longer count its points, so a device whose only points are these is not shown as gone quiet.
+- Mechanical hides it. Tick **Show out of service** to see it, greyed, with the day it went out.
+- The published model says it, on the equipment and on each of its points, with the day, so analytics can leave it out from then.
+
+Trends still shows the history it had. To put it back, select it and click **Back in service…**, then **Put back in service**: its points are read again from the day you give. Every change is in Activity, with who made it and why.
+
+Out of service is about whether the equipment runs. Whether its model was checked in the field is a different question, and this is not where it is recorded.
+
 ### Located in
 
 **Located in** is where the equipment physically is. It is not what the equipment serves. A VAV box may hang above a corridor and serve two offices.
@@ -116,6 +133,7 @@ One row is one equipment. The columns, in any order:
 - exhaust_name, exhaust_type, exhaust_feeds: for a supply box that has an exhaust box. The row makes both. The rooms the supply box feeds feed the exhaust box, and the exhaust box feeds what exhaust_feeds names (the exhaust fan). If the exhaust boxes are named from the supply boxes (VAV-201 and EAV-201), tell the agent the rule and leave the column out.
 
 - Facts: any other column headed with a fact's name is recorded on the row's equipment: Manufacturer, Model, Serial number, Asset tag, Installed, Commissioned, Control. If your header reads differently ("Model #"), tell the agent which column it is. Tell the agent where the table came from (your maintenance system, a balancing report) and the facts are recorded as that source's. An exhaust box with its own asset tag or model gets a row of its own.
+- Design facts your site added (Design airflow, Design capacity) are columns too: a design schedule is one table, one row per equipment, with the schedule as its source.
 
 Ask the agent for the template to get an empty table with these columns.
 
@@ -257,15 +275,22 @@ A campus (district) chilled water loop runs from central plants to many building
 2. Put each plant on it: Each chiller plant, in the building it is really in, goes on the campus loop.
 3. Join each building's own loop to it: Select the building's chilled water loop and click **Connect to a supplying loop…**. Choose the campus loop and the equipment the two loops share: the building's heat exchanger, or, where the campus water runs straight through the building, its entry pumps or valve. That equipment is put on both loops. That is the whole join.
 
-Plenum works out which loop supplies which: the side with the chillers or the plant on it supplies the other. When neither has one, the loop reaching more buildings supplies. The loop's details show **Supplied from** Campus CHW **across** HX-1, and the campus loop lists the loops it **Supplies**.
+Plenum works out which loop supplies which: the side with the chillers or the plant on it supplies the other. When neither has one, the loop reaching more buildings supplies. The loop's details show **Supplied from** Campus CHW **across** HX-1, and the campus loop lists the loops it **Supplies**. Each line says whether it was *worked out* or *stated*.
+
+When Plenum reads it wrong, or the water goes both ways, say which way:
+
+- When you connect: the connect form has **which way**: worked out by Plenum (the default), the other loop supplies this one, this loop supplies the other, or both ways.
+- On a loop already joined: under **Campus water**, choose from the list beside the join.
+- **Both ways** is for a building with its own plant that feeds the campus loop and also takes from it. Each loop then lists the other as **Both ways with**, and on the diagram the equipment they are joined across is on the source side of both loops, marked "⇄".
+- What you state wins over what Plenum works out, everywhere: the details, the diagram, the building's edge and what is published. Choose *worked out* to take your statement away.
 
 With one building showing:
 
 - The building's loops and equipment are shown as usual, with the heat exchanger or pumps where the campus water comes in.
-- The plants on the campus loop are listed greyed, with their building ("CH-1 (in Plant 2)"), so you can see where the water comes from. Nothing beyond them is shown: the rest of the campus is not pulled into this building.
+- The plants on the campus loop are listed greyed, with their building in front ("Plant 2 CH-1"), so you can see where the water comes from. Nothing beyond them is shown: the rest of the campus is not pulled into this building.
 - The campus loop shows too, because this building's equipment is on it.
 
-When published, the campus loop is one row with no building, whichever buildings are published; each building's loop row names the loop that supplies it and the equipment it is joined across.
+When published, the campus loop is one row with no building, whichever buildings are published; each building's loop row names the loop that supplies it and the equipment it is joined across, and says whether that was stated. When the water goes both ways, each loop's row names the other.
 
 This works the same for a campus hot water or condenser water loop. Air loops are not joined this way.
 
@@ -300,9 +325,28 @@ Select an equipment. Under **Facts** are the things worth knowing about it that 
 - A fact that came in with a table shows where it came from (*from cmms*). Type over it to record your own value; yours is the one in force, and the table's stays on record.
 - Empty a fact you typed and save to take it off. A value that came from a table is not cleared here: correct the table and load it again.
 - The facts are published with the equipment.
-- Most of these are the standard's own (REC, which Brick uses for an asset). Control is Plenum's. For a fact that is not in the list, ask the agent to add it for every equipment or for one type.
+- Most of these are the standard's own (REC, which Brick uses for an asset). Control is Plenum's. For a fact that is not in the list, add your own (below).
+- A value that is a web address (starting `https://` or `http://`) shows as a link that opens in a new tab: a submittal, a drawing, a page in your maintenance system. Nothing else becomes a link.
 
 For many equipment at once, put the facts in the equipment table as columns (see "Many at once: a table").
+
+### Design facts: add a fact of your own
+
+A design fact is how the equipment was meant to run: its design airflow, cooling capacity, motor power, design flow. With it, how the equipment runs can be compared with how it was designed. Plenum does not come with a list of design facts for each type: each site defines the ones it uses.
+
+1. Select an equipment of the type, for example a chiller.
+2. Under **Facts**, click **Add a fact…**.
+3. Give it a name (Design capacity), choose **number** (or whole number, text, yes or no), and give the unit (tons) if it is a number.
+4. Choose what it applies to: every Chiller (the type of the equipment selected, and every type under it), or **every equipment**.
+5. Click **Add**. The fact is now a field on every equipment of that type. Fill it in and click **Save**, as with any fact.
+
+To load a whole schedule (a design schedule from the drawings, say), put the design facts as columns of an equipment table, one row per equipment, and give the table's source (the document it came from) when you load it: each value then shows where it came from. See "Many at once: a table". Define the fact first, so the column is typed and has its unit.
+
+**Facts this site defined…**, under Facts, lists every fact your site added, by type, with its kind, unit and how many equipment have a value. **Remove…** takes away one that was a mistake: it stops being a field. The values already typed are kept and show with the other facts, so nothing is lost; clear them if they are wrong too. Plenum's own facts cannot be removed.
+
+### The asset tag and your maintenance system
+
+Plenum is not asset tracking software. The asset tag is made and kept by your maintenance or asset system. Record it in Plenum as the Asset tag fact, as an alias, or both, so the two systems' records join on it. Plenum does not make up asset tags.
 
 ### Alias: an equipment's other names
 
@@ -324,7 +368,7 @@ The list at the top left chooses the loop. The diagram draws the equipment on th
 
 A water loop is drawn as a ring:
 
-- The source side is on the left: the equipment on the loop that nothing else on the loop feeds, such as the plant.
+- The source side is on the left: what makes the loop's water (a chiller, a boiler, a heat pump, a plant), the equipment the loop takes water across from a loop that supplies it (a heat exchanger, entry pumps, labelled "from Campus CHW", or "⇄ Campus CHW" when the water goes both ways), and anything else on the loop that nothing else on the loop feeds. A plant is on the source side whether or not it has a *feeds* link: on a campus loop, every plant is drawn there, not beside the loads.
 - A supply line runs along the top. Every other equipment on the loop hangs from it.
 - A return line runs along the bottom, back into the sources.
 - The lines are the loop itself. They are not single *feeds* links, so links are not drawn or removed on a water loop's picture; do that in the middle pane.

@@ -5,6 +5,7 @@ import ELK, { type ElkNode } from "elkjs/lib/elk.bundled.js";
 import { api, type MechEquipment, type MechanicalResult, type Medium } from "./api";
 import { fitWidth, textWidth, useDeleteKey, type Places, type Undoable } from "./diagram";
 import { Loading } from "./States";
+import { withBuilding } from "./shown";
 
 // One loop of the mechanical model as a line diagram: the equipment on it,
 // drawn from the model each time, in the loop's colour — chilled water blue,
@@ -70,7 +71,8 @@ type EqData = {
   selected: boolean;
   multi: boolean; // one of several boxes gathered to move together
   canLink: boolean; // the handles show: a link can be drawn from and to it
-  other: string | null; // its building, when that is not the one being shown
+  shown: string; // its name as drawn: with its building in front where buildings mix (0.45.0)
+  from: string | null; // the loop it takes water from, drawn on the source side (0.45.0)
   across: boolean; // drawn left to right (an air loop): lines enter on the left, leave on the right
 };
 type EqNode = Node<EqData, "eq">;
@@ -81,12 +83,12 @@ function EqBox({ data }: NodeProps<EqNode>) {
   const from = spacesOf(e.fed_by);
   return (
     <div
-      className={"dg-node" + (data.group ? " group" : "") + (data.selected ? " sel" : "") + (data.multi ? " multi" : "")}
+      className={"dg-node" + (data.group ? " group" : "") + (data.selected ? " sel" : "") + (data.multi ? " multi" : "") + (e.in_service === false ? " out" : "")}
       data-tip={data.group ? undefined : e.curie}
     >
       <Handle type="target" position={data.across ? Position.Left : Position.Top} isConnectable={data.canLink} className={data.canLink ? "live" : ""} />
       <div className="dg-head">
-        <b>{e.name}</b>
+        <b data-tip={data.shown !== e.name && e.building ? `in ${e.building.name}` : undefined}>{data.shown}</b>
         <span className="dg-meta">
         {rooms.text ? <span data-tip={"feeds " + rooms.names.join(", ")}>→ {rooms.text}</span> : null}
         {from.text ? <span data-tip={"fed by " + from.names.join(", ") + ": the exhaust or return side"}>← {from.text}</span> : null}
@@ -99,7 +101,8 @@ function EqBox({ data }: NodeProps<EqNode>) {
       </div>
       <div className="cls">
         {e.label}
-        {data.other ? <span data-tip="the building it is in"> · {data.other}</span> : null}
+        {data.from ? <span data-tip="this loop takes its water across it from that loop"> · {data.from}</span> : null}
+        {e.in_service === false ? <span data-tip="out of service: its points are not read"> · out of service{e.service_changed_on ? ` since ${e.service_changed_on}` : ""}</span> : null}
       </div>
       <Handle type="source" position={data.across ? Position.Right : Position.Bottom} isConnectable={data.canLink} className={data.canLink ? "live" : ""} />
     </div>
@@ -145,9 +148,9 @@ type Laid = { id: string; x: number; y: number; w: number; h: number; parent: st
 // (`cw`: the width of each box in it — the widest member's, so rows line up)
 type Block = { id: string; members: string[]; cols: number; top: number; frame: boolean; cw: number };
 
-// how wide an equipment's box must be for its two lines; `other` is its
-// building's name when that is written on the box
-function eqWidth(e: MechEquipment, other: string | null): number {
+// how wide an equipment's box must be for its two lines: `shown` is its name
+// as drawn, `extra` what is written after its class
+function eqWidth(e: MechEquipment, shown: string, extra: string | null): number {
   const rooms = spacesOf(e.feeds).text;
   const from = spacesOf(e.fed_by).text;
   const meta = [
@@ -156,7 +159,7 @@ function eqWidth(e: MechEquipment, other: string | null): number {
     e.points ? `${e.points} pt${e.points === 1 ? "" : "s"}` : "",
   ].filter(Boolean);
   const metaW = meta.reduce((w, t) => w + textWidth(t, 11) + 7, meta.length ? 8 : 0);
-  return fitWidth([textWidth(e.name, 13.5, true) + metaW + 8, textWidth(e.label + (other ? ` · ${other}` : ""), 11.5)], 26, W, 360);
+  return fitWidth([textWidth(shown, 13.5, true) + metaW + 8, textWidth(e.label + (extra ? ` · ${extra}` : ""), 11.5)], 26, W, 360);
 }
 
 const fedBySpace = (e: MechEquipment) => e.fed_by.some((f) => f.kind === "location");
@@ -270,7 +273,11 @@ function toElk(
 // A water loop as a ring: the boxes in one row, sources first, then the
 // loads; the supply and return lines are drawn from where the boxes are
 // (`Pipes`). A source is what nothing else on the loop feeds and that feeds
-// something on it; everything else hangs between the two lines. A box's
+// something on it, and (0.45.0) whatever the model names a source of the loop
+// (`given`): what makes its water (a chiller, a boiler, a plant) and the
+// equipment it takes water across from a supplying loop, linked or not, so
+// a campus loop's plants are not hung beside the loads. Everything else
+// hangs between the two lines. A box's
 // parts on the loop are set out inside it, and four or more loads of one
 // class are one block.
 const RING_GAP = 34; // between two boxes of the ring
@@ -278,6 +285,7 @@ const RING_SPLIT = 84; // between the source side and the loads
 function ringLayout(
   equipment: MechEquipment[],
   width: (id: string) => number,
+  given: Set<string> = new Set(),
 ): { nodes: Laid[]; blocks: Block[]; ring: Ring } {
   const byId = new Map(equipment.map((e) => [e.id, e]));
   const widest = (ids: string[]) => Math.max(W, ...ids.map(width));
@@ -318,7 +326,8 @@ function ringLayout(
     blocks.push({ id: e.id, members: kids, cols, top: HEAD, frame: false, cw });
     size.set(e.id, [Math.max(cols * (cw + GAP) + GAP, width(e.id)), HEAD + Math.ceil(kids.length / cols) * (H + GAP)]);
   }
-  const sources = tops.filter((e) => feeds.has(e.id) && !fed.has(e.id)).map((e) => e.id);
+  const named = new Set([...given].filter((id) => byId.has(id)).map((id) => rootOf(byId.get(id)!)));
+  const sources = tops.filter((e) => named.has(e.id) || (feeds.has(e.id) && !fed.has(e.id))).map((e) => e.id);
   const rest = tops.filter((e) => !sources.includes(e.id));
   // loads alike, four or more: one block
   const alike = new Map<string, string[]>();
@@ -464,17 +473,29 @@ export default function MechDiagram({
   }, [air, data.zones, equipment]);
   const [laid, setLaid] = useState<{ nodes: Laid[]; edges: [string, string][]; blocks: Block[]; ring: Ring | null } | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const otherOf = (e: MechEquipment) => (e.building && data.scope && e.building.id !== data.scope.id ? e.building.name : null);
+  const coll = data.collections.find((c) => c.id === loop);
+  // where buildings mix (a campus loop, or another building's equipment at
+  // this one's edge), the building goes in front of the name (0.45.0)
+  const shownOf = (e: MechEquipment) =>
+    coll?.spans || (e.building && data.scope && e.building.id !== data.scope.id) ? withBuilding(e.name, e.building) : e.name;
+  // the equipment this loop takes water across, and from which loop (0.45.0)
+  const fromOf = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const j of coll?.supplied_by ?? [])
+      for (const v of j.via) m.set(v.id, (j.both ? "⇄ " : "from ") + j.loop.name);
+    return m;
+  }, [coll]);
+  const given = useMemo(() => new Set(coll?.sources ?? []), [coll]);
   // every box with the width its text needs
-  const widths = useMemo(() => new Map(equipment.map((e) => [e.id, eqWidth(e, otherOf(e))])), // eslint-disable-next-line react-hooks/exhaustive-deps
-    [equipment, data.scope]);
+  const widths = useMemo(() => new Map(equipment.map((e) => [e.id, eqWidth(e, shownOf(e), fromOf.get(e.id) ?? (e.in_service === false ? "out of service since 0000-00-00" : null))])), // eslint-disable-next-line react-hooks/exhaustive-deps
+    [equipment, data.scope, coll]);
   // lay out again only when what is drawn changes: the boxes, what is inside what, the links
   const shape = useMemo(
     () =>
       JSON.stringify(
-        [air, spaces, equipment.map((e) => [e.id, e.curie, e.part_of?.id ?? "", e.feeds.filter((f) => f.kind === "equipment").map((f) => f.id), feedsSpace(e), fedBySpace(e), widths.get(e.id)])],
+        [air, spaces, [...given].sort(), equipment.map((e) => [e.id, e.curie, e.part_of?.id ?? "", e.feeds.filter((f) => f.kind === "equipment").map((f) => f.id), feedsSpace(e), fedBySpace(e), widths.get(e.id)])],
       ),
-    [equipment, widths, air, spaces],
+    [equipment, widths, air, spaces, given],
   );
   useEffect(() => {
     let live = true;
@@ -485,7 +506,7 @@ export default function MechDiagram({
         );
     };
     if (!air) {
-      const { nodes, blocks, ring } = ringLayout(equipment, (id) => widths.get(id) ?? W);
+      const { nodes, blocks, ring } = ringLayout(equipment, (id) => widths.get(id) ?? W, given);
       inRows(blocks, nodes);
       setLaid({ nodes, edges: [], blocks, ring });
       setErr(null);
@@ -656,7 +677,8 @@ export default function MechDiagram({
           selected: selected === n.id,
           multi: multi.size > 1 && !n.parent && multi.has(n.id),
           canLink: canEdit,
-          other: otherOf(e),
+          shown: shownOf(e),
+          from: fromOf.get(e.id) ?? null,
           across: air,
         },
       });

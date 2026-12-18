@@ -49,7 +49,9 @@ from plenum.ops.attributes import (
     attribute_defs,
     clear_attribute,
     define_attribute,
+    remove_attribute_def,
     set_attribute,
+    site_facts,
 )
 from plenum.ops.bind_table import BindTableResult, bind_table, bind_table_template
 from plenum.ops.brick_upgrade import (
@@ -144,6 +146,7 @@ from plenum.ops.mechanical import (
     relate,
     remove_mechanical,
     set_equipment,
+    set_loop_direction,
     set_medium,
     unrelate,
 )
@@ -191,6 +194,7 @@ from plenum.ops.s223 import (
     s223_release,
     set_s223_class,
 )
+from plenum.ops.service import ServiceResult, set_service
 from plenum.ops.setpoints import (
     LinkManyResult,
     SetpointsResult,
@@ -379,6 +383,9 @@ __all__ = [
     "EquipmentDetailResult",
     "relate",
     "connect_loops",
+    "set_loop_direction",
+    "ServiceResult",
+    "set_service",
     "set_equipment",
     "unrelate",
     "tuning_profiles",
@@ -430,6 +437,8 @@ __all__ = [
     "attribute_defs",
     "clear_attribute",
     "define_attribute",
+    "remove_attribute_def",
+    "site_facts",
     "set_attribute",
     "QuickLoadResult",
     "quick_load",

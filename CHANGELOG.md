@@ -5,6 +5,121 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.45.0
+
+From feedback from a second campus modelling: seven changes to how the
+model reads across buildings, what it can hold about an equipment, and
+equipment that no longer runs. Also a short form of the points list, a fix
+to its "no unit" filter, and installs that take the library versions that
+were tested.
+
+### New: a building in front of a name where buildings mix
+
+Every building has a CH-1, so a list across buildings read "CH-1, CH-1,
+CH-1". Where a list mixes buildings, each name now has its building in
+front: the building's code when it has one, else its name ("B12 CH-1",
+"Plant 2 CH-1"). That is *All buildings* on Mechanical, a campus loop's
+members and its diagram, and equipment of another building at the edge of
+one building's view. Inside one building names are bare. The stored name
+does not change. `find_equipment`, `mechanical` and `mech loops` give
+`display_name` and `building_code` beside `name`.
+
+### New: design facts of the site's own
+
+On Mechanical, an equipment's facts have **Add a fact…**: a name, a kind
+(number, whole number, text, yes/no), a unit, and whether it is for every
+equipment of that type or every equipment. The site's own facts are listed
+with **Remove…**; removing one keeps the values already given, shown with
+the other facts. MCP `site_facts`, `remove_attribute_def`; CLI `plenum edit
+facts`, `plenum edit undefine KEY`. Plenum ships no list of design facts:
+each site defines its own. Help says how the asset tag is kept (made by the
+site's maintenance or asset system, recorded here so the two join).
+
+### New: a fact that is a web address is a link
+
+A fact whose value starts with `https://` or `http://` (a submittal, a
+manual) opens in a new tab, wherever facts are shown.
+
+### New: the nearest classes when a type is not in Brick
+
+`plenum mech classes`, `brick_classes` and the type picker said nothing
+when no class matched. They now say there is no such class and name the
+nearest ("glycol chiller" → Chiller; "chillr" → Chiller).
+
+### New: what supplies a loop is drawn on its source side
+
+A loop's diagram puts its producers (a chiller, a boiler) and the joints
+it takes its water from on the side its water comes from, so it reads
+from source to load.
+
+### New: say which way the water goes between two loops
+
+Between two joined loops, which supplies which was always worked out. It
+can now be stated: supplied by, supplies, or both ways (two plants that
+back each other up), on Mechanical's Campus water list, when connecting,
+MCP `set_loop_direction` and `connect_loops(direction=…)`, CLI `plenum mech
+loop-direction`. Stored only when stated, and cleared with *worked out*. A
+stated direction wins everywhere: Mechanical, its diagrams, the building's
+edge and the published `loop` table, which gains `supply_stated` and
+`supply_both_ways` (both ways: a row each way). The Brick and 223 exports
+do not carry it.
+
+### New: equipment out of service
+
+An equipment decommissioned or shut down for works stays in the model. On
+Mechanical, **Service**, **Take out of service…** with the day (MCP
+`set_service`, CLI `plenum mech service`); its parts follow, and the dry
+run lists every equipment and its points. From that day its points are not
+read (node configs, Haystack, virtual points; the device is not switched
+off), what a pushed source sends is kept in Plenum but not sent to the
+analytics store, data quality and Home leave them out, and Mechanical hides
+it behind **Show out of service**, greyed with the day. The published
+`equipment` and `meter` tables gain `in_service` and `service_changed_at`,
+`point` gains `equipment_in_service` and `equipment_service_changed_at`.
+Every change is in Activity. History already stored stays and Trends reads
+it. Exports still include it; the status is not expressed there.
+
+### New: a short form of the points list
+
+`points` (MCP), `GET /api/points` and `plenum points list` take
+`compact=true` (`--compact`): each point is its id, name, class and unit,
+and nothing else. A list of hundreds of points to give units to is then
+short to read; `set_points` takes the ids.
+
+### Fixed: "no unit" listed points that never have one
+
+`points(missing='unit')`, `plenum points list --no-unit` and **No unit** on
+Data integration listed every point with no unit, an on/off or a state
+too. On a building with many of those the list hardly narrowed, and its
+length did not match the count beside it. They list the number points
+with no unit now, the ones counted.
+
+### Changed: installs take the library versions that were tested
+
+- `constraints.txt` at the top of the repository holds the version of
+  every library Plenum and its extras install, as tested for this release.
+  The runbook's install and upgrade lines, the README, the image and CI
+  install with it (`pip install -c constraints.txt …`), and a release
+  attaches it beside the wheels. A new install no longer takes whatever
+  version of a library is newest that day.
+- `pyproject.toml` caps the libraries whose next release could break
+  Plenum: `anthropic` below 3 (2.22 tested), `brickschema` below 0.10 (0.9.0
+  tested) and `pyshifty` below 0.8 (0.7.0 tested).
+- `compose.yaml` runs fixed releases: Postgres 17.12 and ClickHouse
+  26.8.69.10 (a long-term support release), not `17` and `latest`. A first
+  look whose store was made by a newer ClickHouse may need the store's
+  volume removed (`docs/docker.md`).
+
+### Upgrading
+
+Install the Plenum wheel with the release's `constraints.txt` (`pip install
+-c constraints.txt plenum-0.45.0-py3-none-any.whl`), run `plenum migrate`
+(0086 adds the stated loop directions, 0087 the equipment status), restart
+`plenum-web`. Publish the mechanical and utilities areas again, and the
+point data of each building that streams, so the store has the new columns.
+Reconnect an AI client so it reads the new tools. The node packages are
+unchanged but for the version number.
+
 ## 0.44.2
 
 ### Changed: Home shows synced points apart from sampled ones

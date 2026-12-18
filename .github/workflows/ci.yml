@@ -33,7 +33,8 @@ jobs:
       # the analytics store the model is published to: the publish test
       # makes its tables there and reads them back (tests/test_publish.py)
       clickhouse:
-        image: clickhouse/clickhouse-server:latest
+        # the release compose.yaml runs
+        image: clickhouse/clickhouse-server:26.8.69.10
         env:
           CLICKHOUSE_USER: plenum
           CLICKHOUSE_PASSWORD: plenum
@@ -59,7 +60,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: pip install -e ".[dev]"
+      # the versions in constraints.txt, the ones a release is installed with
+      - run: pip install -c constraints.txt -e ".[dev]"
       # a real broker for the MQTT source's tests (tests/test_mqtt.py starts its own on a free port)
       - run: sudo apt-get update && sudo apt-get install -y mosquitto
       # newer Ubuntu keeps Mosquitto to its own folders with an AppArmor profile;

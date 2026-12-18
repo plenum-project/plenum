@@ -384,6 +384,9 @@ def _points(cur: psycopg.Cursor, building: str, only: str | None = None) -> list
         left join point p on p.id = ps.point_id
         left join connection_point cp on cp.id = p.connection_point_id
         where ps.building_id = %s and ps.removed_at is null
+          -- no more looking at a point of equipment out of service (0.45.0)
+          and not exists (select 1 from equipment q
+                          where q.id = p.equipment_id and not q.in_service)
         """,
         (building,),
     )
@@ -1676,6 +1679,11 @@ def findings(
                                      or (f.outcome = 'source' and f.ended_at is null)
                     else f.outcome = %(shown)s
                   end
+              -- what waits for a person leaves out equipment out of service (0.45.0):
+              -- it no longer asks for anything; `all` still lists it
+              and (%(shown)s::text not in ('todo', 'open')
+                   or not exists (select 1 from equipment q
+                                  where q.id = p.equipment_id and not q.in_service))
             order by (f.ended_at is null) desc, f.started_at desc, f.id
             """,
             {
@@ -1881,6 +1889,8 @@ def waiting(conn: psycopg.Connection, now: dt.datetime | None = None) -> Waiting
             left join acquisition_node n on n.id = k.node_id
             where coalesce(f.ended_at, 'infinity') >= %s
               and (f.outcome is null or (f.outcome = 'source' and f.ended_at is null))
+              and not exists (select 1 from equipment q
+                              where q.id = p.equipment_id and not q.in_service)
             """,
             (result.since,),
         )

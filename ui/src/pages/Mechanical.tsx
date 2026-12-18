@@ -10,6 +10,8 @@ import {
   setScreenContext,
   type ClassOption,
   type EditResult,
+  type LoopDirection,
+  type LoopJoin,
   type MechCollection,
   type MechEquipment,
   type MechPoint,
@@ -25,6 +27,8 @@ import MediumSelect from "../MediumSelect";
 import Connections from "../S223Connections";
 import Aliases from "../Aliases";
 import EquipmentFacts from "../EquipmentFacts";
+import Service from "../Service";
+import { withBuilding } from "../shown";
 import { ClassIcon } from "../icons";
 import { useUndo, type Undoable } from "../diagram";
 import { Empty, Loading } from "../States";
@@ -66,6 +70,36 @@ const FOLDED = new Set<string>(); // rows open at first (a system with its loops
 const SCOPE_KEY = "draft.mechanical.scope";
 const TAB_KEY = "draft.mechanical.tab";
 const VIEW_KEY = "draft.mechanical.view";
+const OUT_KEY = "draft.mechanical.show-out-of-service";
+
+// The model without the equipment out of service (0.45.0), unless they are to
+// be shown: gone from every list, loop and diagram, with their points. What
+// they fed or held starts a tree of its own. `keep` stays (the one selected).
+function withoutOut(m: MechanicalResult | null, show: boolean, keep: string | null): MechanicalResult | null {
+  if (!m || show) return m;
+  const out = new Set(m.equipment.filter((e) => e.in_service === false && e.id !== keep).map((e) => e.id));
+  if (!out.size) return m;
+  const equipment = m.equipment.filter((e) => !out.has(e.id));
+  const orphan = (e: MechEquipment) =>
+    (e.part_of && out.has(e.part_of.id)) ||
+    (e.fed_by.some((f) => f.kind === "equipment") && e.fed_by.every((f) => f.kind !== "equipment" || out.has(f.id)));
+  const roots = [...m.roots.filter((id) => !out.has(id)), ...equipment.filter((e) => !m.roots.includes(e.id) && orphan(e)).map((e) => e.id)];
+  return {
+    ...m,
+    equipment,
+    roots,
+    collections: m.collections.map((c) => {
+      const kept = c.members.map((x, i) => [x, i] as const).filter(([x]) => !out.has(x.id));
+      return {
+        ...c,
+        members: kept.map(([x]) => x),
+        member_names: c.member_names ? kept.map(([, i]) => c.member_names![i]) : c.member_names,
+        sources: c.sources?.filter((id) => !out.has(id)),
+      };
+    }),
+    points: m.points.filter((p) => !(p.owner_kind === "equipment" && out.has(p.owner))),
+  };
+}
 const BY_KEY = "draft.mechanical.by";
 const LOOP_KEY = "draft.mechanical.loop";
 
@@ -281,6 +315,25 @@ export function SpaceLeaf({
   );
 }
 
+// a loop's joins to other loops, once each: where its water comes from, where
+// it goes, and (0.45.0) both ways, as one line
+function joinsOf(c: MechCollection): (LoopJoin & { side: "from" | "to" })[] {
+  const out: (LoopJoin & { side: "from" | "to" })[] = [];
+  for (const j of c.supplied_by ?? []) out.push({ ...j, side: "from" });
+  for (const j of c.supplies ?? []) if (!(j.both && out.some((o) => o.loop.id === j.loop.id))) out.push({ ...j, side: "to" });
+  return out;
+}
+
+// out of service (0.45.0): said beside the name, with the day it went out
+export function OutOfService({ e }: { e: MechEquipment }) {
+  if (e.in_service !== false) return null;
+  return (
+    <span className="pill" data-tip={"out of service: its points are not read" + (e.service_note ? `. ${e.service_note}` : "")}>
+      out of service{e.service_changed_on ? ` since ${e.service_changed_on}` : ""}
+    </span>
+  );
+}
+
 export function EquipmentRow({
   id,
   via,
@@ -337,7 +390,7 @@ export function EquipmentRow({
   return (
     <div>
       <div
-        className={"tnode" + (selected === id && !pts.selected ? " sel" : "") + (e.edge ? " edge" : "")}
+        className={"tnode" + (selected === id && !pts.selected ? " sel" : "") + (e.edge ? " edge" : "") + (e.in_service === false ? " out" : "")}
         style={{ paddingLeft: 8 + depth * 16 }}
         onClick={() => onSelect(id)}
       >
@@ -367,15 +420,23 @@ export function EquipmentRow({
             <Cog className="ico" size={14} strokeWidth={1.75} aria-hidden="true" />
           )}
         </span>
-        <span>{e.name}</span>
-        <span className="cls">{e.label}</span>
-        {e.edge && e.building ? (
-          <span className="cls" data-tip="in another building: shown where this building's links reach it, and not beyond">
-            (in {e.building.name})
+        {/* where buildings mix (another building at this one's edge, or the whole
+            site at the top), the building goes in front of the name (0.45.0) */}
+        {e.building && (e.edge || (scope ? e.building.id !== scope : via === "root")) ? (
+          <span
+            data-tip={
+              e.edge
+                ? `in ${e.building.name}, another building: shown where this building's links reach it, and not beyond`
+                : `in ${e.building.name}`
+            }
+          >
+            {withBuilding(e.name, e.building)}
           </span>
-        ) : e.building && (scope ? e.building.id !== scope : via === "root") ? (
-          <span className="cls" data-tip="the building it is in">· {e.building.name}</span>
-        ) : null}
+        ) : (
+          <span>{e.name}</span>
+        )}
+        <span className="cls">{e.label}</span>
+        <OutOfService e={e} />
         {via === "part" ? <span className="pill">part</span> : null}
         {e.fed_by.some((f) => f.kind === "location") ? (
           <span className="cls" data-tip="a space feeds it: the exhaust or return side">
@@ -762,7 +823,9 @@ export default function Mechanical() {
   const [scope, setScope] = useState<string>(() => localStorage.getItem(SCOPE_KEY) ?? "");
   const [buildings, setBuildings] = useState<{ id: string; name: string; site: string }[]>([]);
   const [sites, setSites] = useState<{ id: string; name: string }[]>([]);
-  const [data, setData] = useState<MechanicalResult | null>(null);
+  const [raw, setData] = useState<MechanicalResult | null>(null);
+  // equipment out of service is hidden unless asked for (0.45.0); shown, it is greyed
+  const [showOut, setShowOut] = useState(() => localStorage.getItem(OUT_KEY) === "1");
   const [spaces, setSpaces] = useState<Node[]>([]);
   // opens on the first tab, Systems and loops (what equipment is put on), or
   // on the tab last used
@@ -777,6 +840,7 @@ export default function Mechanical() {
   >(null);
   // Connect to a supplying loop (0.43.0): the loop chosen, while its joint is picked
   const [supplier, setSupplier] = useState<{ id: string; name: string } | null>(null);
+  const [joinWay, setJoinWay] = useState<LoopDirection | "">(""); // stated on the join; "" worked out (0.45.0)
   // the Equipment tab: by what feeds what, or by HVAC zone
   const [by, setBy] = useState<"feeds" | "zones" | "types">(() => {
     const v = localStorage.getItem(BY_KEY);
@@ -796,6 +860,7 @@ export default function Mechanical() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  const data = useMemo(() => withoutOut(raw, showOut, selected), [raw, showOut, selected]);
   const load = useCallback(async () => {
     try {
       setData(await api.mechanical(scope || null));
@@ -1132,6 +1197,7 @@ export default function Mechanical() {
     refs: MechRef[],
     unlink: ((r: MechRef) => void) | null,
     flows?: (r: MechRef) => { subject: string; object: string },
+    shownAs?: (r: MechRef) => string, // its name as shown: with its building where buildings mix
   ) {
     if (refs.length === 0) return null;
     return (
@@ -1148,7 +1214,7 @@ export default function Mechanical() {
                       select(r.id);
                     }}
                   >
-                    {r.name}
+                    {shownAs ? shownAs(r) : r.name}
                   </a>
                 ) : (
                   <span>
@@ -1321,12 +1387,11 @@ export default function Mechanical() {
               onSelect={(id) => select(id)}
             >
               <Cog className="ico" size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{e.name}</span>
-              {e.building && (scope ? e.building.id !== scope : true) ? (
-                <span className="cls" data-tip="the building it is in">
-                  {e.building.name}
-                </span>
-              ) : null}
+              {/* 0.45.0: where buildings mix, the building goes in front of the name */}
+              <span data-tip={e.building ? `in ${e.building.name}` : undefined} className={e.in_service === false ? "muted" : undefined}>
+                {e.building && (scope ? e.building.id !== scope : true) ? withBuilding(e.name, e.building) : e.name}
+              </span>
+              <OutOfService e={e} />
             </OwnerRow>
           ))}
       </TypeGroup>
@@ -1350,9 +1415,11 @@ export default function Mechanical() {
         ) : (
           <Workflow className="ico" size={14} strokeWidth={1.75} aria-hidden="true" />
         )}
-        <span>{c.name}</span>
+        {/* 0.45.0: where buildings mix, the building in front of the name */}
+        <span data-tip={c.building ? `in ${c.building.name}` : undefined}>
+          {c.building && (scope ? c.building.id !== scope : true) ? withBuilding(c.name, c.building) : c.name}
+        </span>
         <span className="cls">{c.label}</span>
-        {c.building && (scope ? c.building.id !== scope : true) ? <span className="cls">· {c.building.name}</span> : null}
         {c.is_loop ? <span className="pill">{c.members.length} on it</span> : null}
       </OwnerRow>
     );
@@ -1390,6 +1457,19 @@ export default function Mechanical() {
             </button>
           ))}
         </div>
+        {(raw?.equipment ?? []).some((e) => e.in_service === false) ? (
+          <label className="small" data-tip="equipment taken out of service is hidden; shown, it is greyed, with the day it went out">
+            <input
+              type="checkbox"
+              checked={showOut}
+              onChange={(e) => {
+                setShowOut(e.target.checked);
+                localStorage.setItem(OUT_KEY, e.target.checked ? "1" : "0");
+              }}
+            />{" "}
+            Show out of service ({(raw?.equipment ?? []).filter((e) => e.in_service === false).length})
+          </label>
+        ) : null}
       </BuildingScope>
       {err ? <div className="err">{err}</div> : null}
       <SplitPanes
@@ -1934,9 +2014,10 @@ export default function Mechanical() {
                       <>
                         <h3>Campus water</h3>
                         <ul className="links">
-                          {(coll.supplied_by ?? []).map((j) => (
-                            <li key={"s" + j.loop.id}>
-                              Supplied from <a
+                          {joinsOf(coll).map((j) => (
+                            <li key={j.loop.id}>
+                              {j.both ? "Both ways with" : j.side === "from" ? "Supplied from" : "Supplies"}{" "}
+                              <a
                                 href="#"
                                 onClick={(e) => {
                                   e.preventDefault();
@@ -1944,22 +2025,33 @@ export default function Mechanical() {
                                 }}
                               >
                                 {j.loop.name}
-                              </a> across{" "}
-                              {j.via.map((v) => v.name).join(", ")}
-                            </li>
-                          ))}
-                          {(coll.supplies ?? []).map((j) => (
-                            <li key={"d" + j.loop.id}>
-                              Supplies <a
-                                href="#"
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  select(j.loop.id, false);
-                                }}
+                              </a>{" "}
+                              across {j.via.map((v) => v.name).join(", ")}{" "}
+                              <span
+                                className="muted small"
+                                data-tip={j.stated ? "a person said which way the water goes" : "Plenum worked it out: the side with the chillers or the plant, else the one reaching more buildings"}
                               >
-                                {j.loop.name}
-                              </a> across{" "}
-                              {j.via.map((v) => v.name).join(", ")}
+                                ({j.stated ? "stated" : "worked out"})
+                              </span>
+                              {canEdit ? (
+                                <select
+                                  className="small"
+                                  aria-label="which way the water goes"
+                                  data-tip="which way the water goes: what you say wins over what Plenum works out"
+                                  disabled={busy}
+                                  value={!j.stated ? "" : j.both ? "both" : j.side === "from" ? "supplied_by" : "supplies"}
+                                  onChange={(e) =>
+                                    void run(() =>
+                                      api.setLoopDirection(coll.id, j.loop.id, (e.target.value || null) as LoopDirection | null),
+                                    )
+                                  }
+                                >
+                                  <option value="">worked out</option>
+                                  <option value="supplied_by">{j.loop.name} supplies this loop</option>
+                                  <option value="supplies">this loop supplies {j.loop.name}</option>
+                                  <option value="both">both ways</option>
+                                </select>
+                              ) : null}
                             </li>
                           ))}
                         </ul>
@@ -1982,6 +2074,20 @@ export default function Mechanical() {
                           <div className="note-inline">
                             Joined to {supplier.name} across: the heat exchanger, or the pumps or valve its water enters
                             through. It goes on both loops.
+                            <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                              <span className="muted small">which way</span>
+                              <select
+                                className="small"
+                                aria-label="which way the water goes"
+                                value={joinWay}
+                                onChange={(e) => setJoinWay(e.target.value as LoopDirection | "")}
+                              >
+                                <option value="">worked out by Plenum</option>
+                                <option value="supplied_by">{supplier.name} supplies this loop</option>
+                                <option value="supplies">this loop supplies {supplier.name}</option>
+                                <option value="both">both ways</option>
+                              </select>
+                            </div>
                           </div>
                           <EquipmentPicker
                             options={withWhere((data?.equipment ?? []).filter((e) => !e.edge))}
@@ -1994,7 +2100,9 @@ export default function Mechanical() {
                               const from = supplier.id;
                               setPicking(null);
                               setSupplier(null);
-                              void run(() => api.connectLoops(coll.id, from, [o.id]));
+                              const way = joinWay || null;
+                              setJoinWay("");
+                              void run(() => api.connectLoops(coll.id, from, [o.id], way));
                             }}
                           />
                         </>
@@ -2013,6 +2121,9 @@ export default function Mechanical() {
                       "Equipment on this loop",
                       coll.members,
                       (r) => void run(() => api.link(coll.id, r.id, "hasPart", true)),
+                      undefined,
+                      // members of several buildings: each with its building in front (0.45.0)
+                      coll.spans ? (r) => coll.member_names?.[coll.members.indexOf(r)] ?? r.name : undefined,
                     )}
                     {canEdit ? (
                       picking === "member" ? (
@@ -2053,10 +2164,12 @@ export default function Mechanical() {
                 </div>
 
                 <HistorianId id={eq.id} value={eq.historian_id} canEdit={canEdit} busy={busy} run={run} />
+                <Service eq={eq} canEdit={canEdit} busy={busy} run={run} />
                 <Aliases id={eq.id} aliases={eq.aliases} canEdit={canEdit} busy={busy} run={run} />
                 <EquipmentFacts
                   id={eq.id}
                   curie={eq.curie}
+                  label={eq.label}
                   attributes={eq.attributes}
                   canEdit={canEdit}
                   busy={busy}

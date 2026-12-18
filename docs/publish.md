@@ -179,6 +179,8 @@ site, a room row its floor. Both are in `entity`.
 | `zone_id`, `zone_name`, `zone_role` | For a terminal unit: its zone, and whether it supplies or exhausts it |
 | `part_of_id`, `part_of_name` | The equipment it is a part of (a fan in an air handler) |
 | `historian_id` | Its id in the existing historian, when it has one |
+| `in_service` | False for equipment a person took out of service: decommissioned, or shut down for works (0.45.0). Its points are no longer read; leave it out of analytics from `service_changed_at` |
+| `service_changed_at` | The start of the day (UTC) it went out of service, or came back. Null when its status was never changed (0.45.0) |
 
 **`zone`** — one row per HVAC zone.
 
@@ -207,8 +209,10 @@ rows.
 | `medium` | `air`, `chilled water`, `hot water`, `domestic water`, …, from the class |
 | `building_id`, `building_code`, `building_name` | The building it is associated with; names repeat across buildings. Null for a campus loop placed on the site: one row, whichever buildings it reaches |
 | `part_of_id`, `part_of_name` | The system it is a part of |
-| `supplied_by_loop_id`, `supplied_by_loop_name` | The loop that supplies this one (the campus loop a building's loop takes its water from), worked out from what is on them: the side with the chillers or plant, else the one reaching more buildings |
+| `supplied_by_loop_id`, `supplied_by_loop_name` | The loop that supplies this one (the campus loop a building's loop takes its water from): as a person stated it, else worked out from what is on them (the side with the chillers or plant, else the one reaching more buildings). With several, the first by name |
 | `via_equipment_id`, `via_equipment_name` | The equipment the two loops are joined across (a heat exchanger, entry pumps): it is on both. With several, the first by name; `loop_member` lists each |
+| `supply_stated` | True when a person stated the direction (0.45.0), false when Plenum worked it out. Null when no loop supplies this one |
+| `supply_both_ways` | True when the water goes both ways between the two loops (a building with its own plant that feeds the campus loop and takes from it). Then each loop's row names the other as its supplier: a row in each direction, with no new table. Null when no loop supplies this one |
 
 **`loop_member`** — one row per equipment on a loop or system.
 
@@ -308,6 +312,7 @@ What was settled in building it (0.14.1):
 | `is_building_meter` | The owner typed it as the building's meter (Brick's Building Meter). Where a building has one, its total is read from it |
 | `historian_id` | Its id in the existing historian, which is how its interval data is found until points are published |
 | `unit` | Null until points are published |
+| `in_service`, `service_changed_at` | As on `equipment`: a meter taken out of service, and the day (0.45.0) |
 
 **`meter_measures`** — one row per thing a meter measures.
 
@@ -578,6 +583,8 @@ NULL`; a reader of history finds what every sample was in one table.
 | `heartbeat_s` | Set for a point kept on change: a row when its value or a status flag changes, and at least this often. Null for a point on a fixed interval |
 | `historian_id` | Its id in the existing historian. Null when it never had one |
 | `removed_at` | When Plenum published that the point is gone. Null for a point the building has now |
+| `equipment_in_service` | False when the point's equipment (or meter) is out of service: the point is no longer read, and nothing it sends from `equipment_service_changed_at` reaches `point_data`. Null otherwise (0.45.0) |
+| `equipment_service_changed_at` | The start of the day (UTC) its equipment went out of service. Null otherwise (0.45.0) |
 
 `kind` says which column, with one case to know: an `enum` point's sample
 is in `val_num` when the device sends the state's number and in `val_str`

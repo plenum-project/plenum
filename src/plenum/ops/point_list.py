@@ -14,6 +14,7 @@ for every point before any is changed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import psycopg
 
@@ -56,10 +57,21 @@ class PointsResult(Result):
     held: int = 0
     unplaced: list[str] = field(default_factory=list)  # points whose owner is in no building
     problems: list[str] = field(default_factory=list)
+    # 0.45.0: each point as its id, name, class and unit only, so that a long
+    # list (an agent giving units in bulk) costs little to read
+    compact: bool = False
 
     @property
     def ok(self) -> bool:
         return not self.problems
+
+    def to_dict(self) -> dict[str, Any]:
+        out = super().to_dict()
+        if self.compact:
+            out["points"] = [
+                {"id": p.id, "name": p.name, "class": p.curie, "unit": p.unit} for p in self.points
+            ]
+        return out
 
 
 def model_points(
@@ -68,12 +80,16 @@ def model_points(
     query: str | None = None,
     missing: str | None = None,
     limit: int = MAX_POINTS,
+    compact: bool = False,
 ) -> PointsResult:
     """The points of a building (or of every building), by owner then name.
 
     - `query`: only points whose name, owner, device or device name holds it.
-    - `missing`: "unit" for points with no unit."""
-    result = PointsResult()
+    - `missing`: "unit" for the number points with no unit, the ones `no_unit`
+      counts. An on/off or a state never has a unit, so it is not missing one
+      (0.45.0: it was listed, and the list hardly narrowed).
+    - `compact`: `to_dict` gives each point its id, name, class and unit only."""
+    result = PointsResult(compact=compact)
     if missing not in (None, "", "unit"):
         result.problems.append("missing is 'unit' or nothing")
         return result
@@ -143,7 +159,7 @@ def model_points(
             for v in (row.name, row.owner, row.device, row.device_name, row.curie)
         ):
             continue
-        if missing == "unit" and row.unit:
+        if missing == "unit" and (row.unit or row.kind != "number"):
             continue
         out.append(row)
     out.sort(key=lambda p: (p.building.lower(), p.owner.lower(), p.name.lower(), p.id))

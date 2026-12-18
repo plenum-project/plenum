@@ -29,7 +29,7 @@ The left side lists what a point can go on, in four groups, with how many points
 Click a row on the left and two things happen.
 
 - Its points open under it, each with the device it is read from and its name there. Click the row again to close it.
-- The middle says what it is. For a meter: its type and utility, its building, its meter ID and utility account (and the other meters on that account), its Historian ID, the meter it is under and its submeters, what it measures, and whether it is the building meter or a virtual one. For an equipment: its type, where it is, what feeds it and what it feeds, its loops and its facts. For a loop or a system: the equipment on it. For a space: what it is in. Check these before you bind, above all for a meter, where two meters can have nearly the same name. A name shown as a link selects that thing on the left. **Open on Utilities** opens the meter where its ID and account are changed.
+- The middle says what it is. For a meter: its type and utility, its building, its meter ID and utility account (and the other meters on that account), its Historian ID, the meter it is under and its submeters, what it measures, and whether it is the building meter or a virtual one. For an equipment: its type, where it is, what feeds it and what it feeds, its loops and its facts (a fact that is a web address, starting `https://` or `http://`, is a link that opens in a new tab). For a loop or a system: the equipment on it. For a space: what it is in. Check these before you bind, above all for a meter, where two meters can have nearly the same name. A name shown as a link selects that thing on the left. **Open on Utilities** opens the meter where its ID and account are changed.
 
 The model is not changed here. To add an equipment, a loop or a room, use Mechanical or Spatial; to add a meter, use Utilities.
 
@@ -91,7 +91,8 @@ After you save an adjustment and publish the building's points, the point shows 
 
 One row a point: what it is, what it belongs to, its unit, how its value is made, its device and its name there, and whether it is going to the analytics store.
 
-- The find box, the device list and **No unit** narrow the table. **No unit** lists the number points with no unit, with how many there are.
+- The find box, the device list and **No unit** narrow the table. **No unit** lists the number points with no unit, with how many there are. An on/off or a state point never has a unit, so it is not listed (0.45.0: it was).
+- An assistant asks for the same list with `points` (`missing: "unit"`), and with `compact: true` gets each point's id, name, class and unit only, which is short enough to give units to hundreds of points with `set_points`. The command line is `plenum points list BUILDING --no-unit --compact`.
 - **Store** is *flowing* when the point's samples are going to the analytics store, *held* when the point changed since it was published and waits to be published again, and *not published* when its building's point data has not been started.
 - Click a point's name to open it beside the table.
 - To change several at once, tick them (the box in the heading ticks every point shown). Then choose a class and click **Set class**, or choose a unit and click **Set unit**. Every ticked point is checked first: if one is refused, none is changed. **Set unit** sets a label and converts nothing. **Clear** unticks them.

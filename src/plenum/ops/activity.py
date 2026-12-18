@@ -34,6 +34,7 @@ _ENTITY = {
 _HALF = {"location": "Spaces", "equipment": "Equipment", "point": "Points"}
 _TABLE = {
     "relationship": "Links",
+    "loop_supply": "Links",
     "collection": None,  # the entity row says it
     "attribute": "Attributes",
     "tag": "Attributes",

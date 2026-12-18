@@ -23,6 +23,7 @@ from typing import Any
 import psycopg
 
 from plenum.ops import publish as core
+from plenum.ops import service
 from plenum.ops.mechanical import (
     HISTORIAN,
     INCLUDES,
@@ -30,7 +31,8 @@ from plenum.ops.mechanical import (
     _family,
     _kinds,
     _producers,
-    supply_pairs,
+    loop_joins,
+    stated_directions,
 )
 
 NODE, EDGE = "_serves_node", "_serves_edge"  # kept in Postgres; not store tables
@@ -280,17 +282,24 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
         lid: _family(loop_kinds.get(loops[lid].curie, set())) for lid in loops if is_loop[lid]
     }
     producers = _producers(cur, {m: equipment[m].curie for ms in members.values() for m in ms})
-    supplier: dict[str, tuple[str, list[str]]] = {}  # loop -> (its supplier, the joints)
-    for up, down, via in sorted(
-        supply_pairs(
-            {lid: set(members.get(lid, [])) for lid in family},
-            family,
-            producers,
-            {lid: len(b) for lid, b in reaches.items()},
-        ),
-        key=lambda x: (loops[x[0]].name, x[0]),
-    ):
-        supplier.setdefault(down, (up, sorted(via, key=lambda v: (equipment[v].name, v))))
+    # loop -> (its supplier, the joints, stated, both ways). A direction a person
+    # stated wins (0.45.0); a join both ways gives each loop's row the other
+    supplier: dict[str, tuple[str, list[str], bool, bool]] = {}
+    joins = loop_joins(
+        {lid: set(members.get(lid, [])) for lid in family},
+        family,
+        producers,
+        {lid: len(b) for lid, b in reaches.items()},
+        stated_directions(cur),
+    )
+    pairs = []
+    for j in joins:
+        pairs.append((j.up, j.down, j))
+        if j.both:
+            pairs.append((j.down, j.up, j))
+    for up, down, j in sorted(pairs, key=lambda x: (loops[x[0]].name, x[0])):
+        via = sorted(j.via, key=lambda v: (equipment[v].name, v))
+        supplier.setdefault(down, (up, via, j.stated, j.both))
 
     model = Model(
         scopes={},
@@ -312,6 +321,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
     if not asked:
         return model
 
+    statuses = service.status_of(cur)  # in service or not (0.45.0)
     mine: dict[str, list[_Thing]] = {b: [] for b in asked}
     for t in (*equipment.values(), *zones.values(), *loops.values()):
         if t.building in mine:
@@ -419,6 +429,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                         "part_of_id": whole,
                         "part_of_name": equipment[whole].name if whole else None,
                         "historian_id": historian,
+                        **service.store_columns(statuses, t.id),
                     },
                 )
                 if t.place:
@@ -459,7 +470,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                 kind = "loop" if is_loop[t.id] else "system"
                 system = system_of.get(t.id)
                 medium = media.get(t.iri) if is_loop[t.id] else None
-                up, via = supplier.get(t.id, (None, []))
+                up, via, stated, both = supplier.get(t.id, (None, [], False, False))
                 scope.add(
                     "loop",
                     {
@@ -478,6 +489,8 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                         "supplied_by_loop_name": loops[up].name if up else None,
                         "via_equipment_id": via[0] if via else None,
                         "via_equipment_name": equipment[via[0]].name if via else None,
+                        "supply_stated": stated if up else None,
+                        "supply_both_ways": both if up else None,
                     },
                 )
                 if system:

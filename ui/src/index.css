@@ -410,6 +410,13 @@ h2 {
 .tnode.edge > span:not(.tw) {
   opacity: 0.55;
 }
+/* out of service (0.45.0): shown only when asked for, greyed */
+.tnode.out > span:not(.tw):not(.pill) {
+  opacity: 0.55;
+}
+.dg-node.out {
+  opacity: 0.6;
+}
 .tnode.root {
   font-weight: 600;
 }

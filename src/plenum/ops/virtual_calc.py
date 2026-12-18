@@ -212,7 +212,11 @@ def _ready(cur: psycopg.Cursor) -> list[_Point]:
         join entity e on e.id = v.point_id
         join point_stream ps on ps.point_id = v.point_id and ps.removed_at is null
         join point_stream_building b on b.building_id = ps.building_id and b.streaming
+        join point p on p.id = v.point_id
         where e.origin <> 'operator-removed'
+          -- not worked out: a point of equipment out of service (0.45.0)
+          and not exists (select 1 from equipment q
+                          where q.id = p.equipment_id and not q.in_service)
         """
     )
     out = {}

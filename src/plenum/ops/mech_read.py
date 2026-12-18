@@ -22,6 +22,7 @@ import psycopg
 
 from plenum.ops.mechanical import Collection, Equipment, MechanicalResult, Ref, Zone, mechanical
 from plenum.ops.results import Result
+from plenum.ops.shown import mixes, with_building
 
 MCP_LIMIT = 100_000  # characters: a tool result an agent can still read with room to work
 FIND_LIMIT = 50
@@ -40,10 +41,40 @@ def _fact(a: dict[str, Any]) -> Any:
     return f"{a['value']} {a['unit']}" if a.get("unit") else a["value"]
 
 
-def _line(e: Equipment) -> dict[str, Any]:
+def _shown(e: Equipment, mixed: bool) -> dict[str, Any]:
+    """Its building's code, and its name as a list that mixes buildings shows
+    it: with the building in front (0.45.0). `name` stays as stored."""
+    b = e.building
+    return {
+        "building_code": getattr(b, "code", None),
+        "display_name": with_building(e.name, getattr(b, "code", None), b.name)
+        if mixed and b
+        else e.name,
+    }
+
+
+def _service(e: Equipment) -> dict[str, Any]:
+    """Out of service (0.45.0): said, with the day; in service: said only
+    when it was ever changed."""
+    if e.in_service and e.service_changed_on is None:
+        return {}
+    day = e.service_changed_on
+    return {
+        "in_service": e.in_service,
+        "service_changed_on": day.isoformat() if day else None,
+        **({"service_note": e.service_note} if e.service_note else {}),
+    }
+
+
+def _mixed(equipment: list[Equipment]) -> bool:
+    return mixes(e.building.id for e in equipment if e.building)
+
+
+def _line(e: Equipment, mixed: bool = False) -> dict[str, Any]:
     """One equipment as a line: what it is and where, and how many links."""
     return {
         "name": e.name,
+        **_shown(e, mixed),
         "class": e.curie,
         "label": e.label,
         "building": _n(e.building),
@@ -58,13 +89,15 @@ def _line(e: Equipment) -> dict[str, Any]:
         "points": e.points,
         "historian_id": e.historian_id,
         **({"aliases": e.aliases} if e.aliases else {}),  # only when it has any
+        **_service(e),
     }
 
 
-def _full(e: Equipment) -> dict[str, Any]:
+def _full(e: Equipment, mixed: bool = False) -> dict[str, Any]:
     """One equipment with its links, by name."""
     return {
         "name": e.name,
+        **_shown(e, mixed),
         "class": e.curie,
         "label": e.label,
         "building": _n(e.building),
@@ -80,6 +113,7 @@ def _full(e: Equipment) -> dict[str, Any]:
         "historian_id": e.historian_id,
         "aliases": e.aliases,
         "attributes": {k: _fact(v) for k, v in sorted(e.attributes.items())},
+        **_service(e),
     }
 
 
@@ -96,6 +130,8 @@ def _coll(c: Collection, members: bool) -> dict[str, Any]:
     }
     if members:
         d["members"] = _names(c.members)
+        if c.spans:  # members of several buildings: each with its building in front
+            d["members_display"] = c.member_names
     return d
 
 
@@ -155,7 +191,7 @@ def find_equipment(
         scope=_n(m.scope),
         total=len(hits),
         offset=offset,
-        equipment=[_line(e) for e in hits[offset : offset + limit]],
+        equipment=[_line(e, _mixed(hits)) for e in hits[offset : offset + limit]],
         by_class=dict(Counter(e.curie for e in hits).most_common()),
     )
 
@@ -175,13 +211,13 @@ def equipment_detail(
 ) -> EquipmentDetailResult:
     m = mechanical(conn, under=under)
     key = name.strip().lower()
+    found = [
+        e
+        for e in m.equipment
+        if e.name.lower() == key or e.id == name or key in {a.lower() for a in e.aliases}
+    ]
     return EquipmentDetailResult(
-        scope=_n(m.scope),
-        equipment=[
-            _full(e)
-            for e in m.equipment
-            if e.name.lower() == key or e.id == name or key in {a.lower() for a in e.aliases}
-        ],
+        scope=_n(m.scope), equipment=[_full(e, _mixed(found)) for e in found]
     )
 
 
@@ -191,7 +227,9 @@ def compact(m: MechanicalResult) -> dict[str, Any]:
     return {
         "scope": _n(m.scope),
         "roots": [e.name for e in m.equipment if e.id in set(m.roots)],
-        "equipment": [_full(e) for e in m.equipment],
+        # one building's view: names bare, but for what is in another building
+        # (the edge); the whole site: with the building wherever they mix
+        "equipment": [_full(e, e.edge if m.scope else _mixed(m.equipment)) for e in m.equipment],
         "collections": [_coll(c, True) for c in m.collections],
         "zones": [_zone(z) for z in m.zones],
     }

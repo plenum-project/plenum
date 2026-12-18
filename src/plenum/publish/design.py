@@ -35,6 +35,10 @@ from dataclasses import dataclass
 # column: no area's version moves.
 # 0.41.1 point.states and 0.44.0 point.setpoint_for_id / setpoint_for_name: a row
 # carries them only when it has something to say, so no area's version moves.
+# 0.45.0 loop.supply_stated / supply_both_ways (on a supplied loop's row only), and the
+# service status on equipment and point (in service unless a person said otherwise): as
+# with 0.43.0's loop columns, no area's version moves; a building shows them once its
+# areas are published again.
 DESIGN_VERSION = 11
 
 # What "changed since the last publish" is measured under, per area: an
@@ -232,6 +236,19 @@ EQUIPMENT = Table(
             "text",
             "Its record id in the system that holds its history today. Null when it has none.",
         ),
+        _c(
+            "in_service",
+            "bool",
+            "False when a person took it out of service (decommissioned, shut down for works) "
+            "from service_changed_at: leave it out of analytics from then. Its points are not "
+            "read after that day; what was stored before stays in point_data. True otherwise.",
+        ),
+        _c(
+            "service_changed_at",
+            "time",
+            "The start of the day (UTC) it went out of service, or came back. Null when it "
+            "never changed.",
+        ),
         _PUBLISH_NO,
     ),
     order=("building_id", "equipment_id"),
@@ -292,8 +309,9 @@ LOOP = Table(
             "supplied_by_loop_id",
             "id",
             "The loop that supplies this one: the campus loop a building's chilled water loop "
-            "takes its water from. Worked out from what is on them (the side with the chillers "
-            "or the plant, else the one reaching more buildings). Null when none does.",
+            "takes its water from. As a person stated it (supply_stated), else worked out "
+            "from what is on them (the side with the chillers or the plant, else the one "
+            "reaching more buildings). Null when none does. When several do, the first by name.",
         ),
         _c("supplied_by_loop_name", "text", "That loop's name."),
         _c(
@@ -304,6 +322,21 @@ LOOP = Table(
             "loop_member lists each.",
         ),
         _c("via_equipment_name", "text", "That equipment's name."),
+        _c(
+            "supply_stated",
+            "bool",
+            "True when a person stated which way the water goes between this loop and "
+            "supplied_by_loop_id; false when Plenum worked it out. Null when no loop supplies "
+            "this one.",
+        ),
+        _c(
+            "supply_both_ways",
+            "bool",
+            "True when the water goes both ways between this loop and supplied_by_loop_id "
+            "(a building with its own plant that feeds the campus loop and takes from it): "
+            "then that loop's row names this one as its supplier too. Null when no loop "
+            "supplies this one.",
+        ),
         _PUBLISH_NO,
     ),
     order=("loop_id",),
@@ -467,6 +500,19 @@ METER = Table(
             "Its record id in the system that holds its history today. Null when it has none.",
         ),
         _c("unit", "text", "The unit it reads in. Null until points are published."),
+        _c(
+            "in_service",
+            "bool",
+            "False when a person took it out of service (decommissioned, shut down for works) "
+            "from service_changed_at: leave it out of analytics from then. Its points are not "
+            "read after that day; what was stored before stays in point_data. True otherwise.",
+        ),
+        _c(
+            "service_changed_at",
+            "time",
+            "The start of the day (UTC) it went out of service, or came back. Null when it "
+            "never changed.",
+        ),
         _PUBLISH_NO,
     ),
     order=("meter_id",),
@@ -830,6 +876,18 @@ POINT = Table(
             "or none, and the pair is the obvious one.",
         ),
         _c("setpoint_for_name", "text", "That sensor's display name."),
+        _c(
+            "equipment_in_service",
+            "bool",
+            "False on the row of a point whose equipment is out of service (0.45.0): the "
+            "point is not read, and point_data has nothing of it from "
+            "equipment_service_changed_at. Null otherwise.",
+        ),
+        _c(
+            "equipment_service_changed_at",
+            "time",
+            "The start of the day (UTC) its equipment went out of service. Null otherwise.",
+        ),
         _c(
             "origin",
             "text",

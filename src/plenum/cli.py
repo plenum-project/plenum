@@ -40,6 +40,7 @@ from plenum.ops import stream as stream_ops
 from plenum.ops import users as user_ops
 from plenum.ops import virtual_calc as virtual_calc_ops
 from plenum.ops.results import Result
+from plenum.ops.shown import with_building
 
 # an optional dependency's import name -> the extra that installs it (pyproject.toml)
 _EXTRA_FOR_MODULE = {
@@ -2267,6 +2268,17 @@ def cmd_edit(args: argparse.Namespace) -> int:
             r = ops.define_attribute(
                 conn, args.key, args.label, args.applies_to, args.datatype, args.unit, None, **kw
             )
+        elif args.action == "undefine":
+            r = ops.remove_attribute_def(conn, args.key, **kw)
+        elif args.action == "facts":
+            f = ops.site_facts(conn)
+            lines = [
+                f"{x.key:<28} {x.label} [{x.datatype}{', ' + x.unit if x.unit else ''}] "
+                f"on {', '.join(c['label'] for c in x.applies_to)}; {x.values} value(s)"
+                for x in f.facts
+            ]
+            _emit(args, f, "\n".join(lines) or "this site has defined no facts of its own")
+            return 0
         elif args.action == "create-equipment":
             r = ops.create_equipment(
                 conn, args.name, args.brick_class, args.location, args.connection, **kw
@@ -2482,14 +2494,22 @@ def cmd_points(args: argparse.Namespace) -> int:
     with connect(args.database_url) as conn:
         if args.action == "list":
             r = ops.model_points(
-                conn, args.building, args.query, "unit" if args.no_unit else None, limit=args.limit
+                conn,
+                args.building,
+                args.query,
+                "unit" if args.no_unit else None,
+                limit=args.limit,
+                compact=args.compact,
             )
-            lines = [
-                f"{p.owner}: {p.name}  [{p.unit or 'no unit'}"
-                + (f"; {p.adjustment}" if p.adjustment else "")
-                + f"; {p.store}]  {p.device or ''} {p.device_name or ''}  {p.id}"
-                for p in r.points
-            ]
+            if args.compact:
+                lines = [f"{p.id}  {p.name}  {p.curie}  {p.unit or 'no unit'}" for p in r.points]
+            else:
+                lines = [
+                    f"{p.owner}: {p.name}  [{p.unit or 'no unit'}"
+                    + (f"; {p.adjustment}" if p.adjustment else "")
+                    + f"; {p.store}]  {p.device or ''} {p.device_name or ''}  {p.id}"
+                    for p in r.points
+                ]
             if r.ok:
                 lines.append(
                     f"{r.total} point(s)"
@@ -2811,13 +2831,19 @@ def _mech_tree(r: ops.MechanicalResult) -> str:
         e = by_id[eid]
         again = eid in path
         where = f"  @ {e.located_in.name}" if e.located_in and depth == 0 else ""
+        # from another building, reached by this one's links: with its building in front
+        shown = (
+            with_building(e.name, getattr(e.building, "code", None), e.building.name)
+            if e.edge and e.building
+            else e.name
+        )
         spaces = [f.name for f in e.fed_by if f.kind == "location"]
         if spaces:  # the exhaust side: a room feeds the box
             where += "  < " + ", ".join(spaces)
         if e.loops:
             where += "  on " + ", ".join(x.name for x in e.loops)
         lines.append(
-            f"{'  ' * depth}{mark}{e.name}  [{e.label}]{where}{'  (loop)' if again else ''}"
+            f"{'  ' * depth}{mark}{shown}  [{e.label}]{where}{'  (loop)' if again else ''}"
         )
         if again:
             return
@@ -2851,20 +2877,12 @@ def cmd_mech(args: argparse.Namespace) -> int:
         if a == "loops":
             r = ops.mechanical(conn, under=args.under)
             by_id = {c.id: c for c in r.collections}
-            home = {e.id: e.building.name for e in r.equipment if e.building}
             lines: list[str] = []
 
             def loop(c, depth: int) -> None:
-                # a loop across buildings names each equipment's building:
-                # "CH1 (Plant A), CH1 (Plant B)", not "CH1, CH1"
-                spans = len({home[m.id] for m in c.members if m.id in home}) > 1
-                names = (
-                    ", ".join(
-                        f"{m.name} ({home[m.id]})" if spans and m.id in home else m.name
-                        for m in c.members
-                    )
-                    or "nothing on it yet"
-                )
+                # a loop across buildings shows each equipment with its building
+                # in front (0.45.0, `plenum.ops.shown`): "B12 CH1, B14 CH1"
+                names = ", ".join(c.member_names) or "nothing on it yet"
                 on = f": {names}" if c.is_loop else ""
                 lines.append(f"{'  ' * depth}{c.name}  [{c.label}]{on}")
                 for child in c.loops:
@@ -2879,9 +2897,18 @@ def cmd_mech(args: argparse.Namespace) -> int:
         if a == "classes":
             r = ops.brick_classes(conn, args.kind, args.query, args.limit, args.under)
             lines = [f"{c.curie:<48} {c.label}" for c in r.classes]
-            _emit(
-                args, r, "\n".join(lines) or "no class matches (is Brick loaded? plenum brick-load)"
-            )
+            if not lines and r.message:  # 0.45.0: no such class, and the nearest ones
+                lines = [r.message]
+                if r.suggestions:
+                    lines.append("use one of these:")
+                    lines += [f"  {c.curie:<46} {c.label}" for c in r.suggestions]
+            elif not lines:
+                lines = [
+                    "no class matches"
+                    if r.loaded
+                    else "no class matches: Brick is not loaded (plenum brick-load)"
+                ]
+            _emit(args, r, "\n".join(lines))
             return 0
         if a == "import":
 
@@ -2959,9 +2986,36 @@ def cmd_mech(args: argparse.Namespace) -> int:
             verb = "has as a part" if args.part else "feeds"
             text = f"{args.subject} {'' if a == 'link' else 'no longer '}{verb} {args.object}"
         elif a == "connect-loops":
-            r = ops.connect_loops(conn, args.loop, args.supplied_by, args.via, **kw)
+            r = ops.connect_loops(
+                conn, args.loop, args.supplied_by, args.via, direction=args.direction, **kw
+            )
             via = ", ".join(r.after.get("via", [])) if r.after else ""
-            text = f"{args.loop} takes its water from {args.supplied_by} across {via}"
+            text = {
+                "supplies": f"{args.loop} supplies {args.supplied_by}",
+                "both": f"{args.loop} and {args.supplied_by} supply each other",
+            }.get(args.direction or "", f"{args.loop} takes its water from {args.supplied_by}")
+            text += f" across {via}"
+            text += "".join(f"\n  {n}" for n in r.notes)
+        elif a == "service":
+            r = ops.set_service(
+                conn,
+                args.target,
+                args.status,
+                args.date,
+                args.note,
+                include_parts=not args.no_parts,
+                **kw,
+            )
+            lines = [
+                f"{c.name}{' (part)' if c.part else ''}: {args.status.replace('_', ' ')} "
+                f"from {r.after.get('date')}, {c.points} point(s)"
+                for c in r.changes
+            ]
+            lines += [f"{n}: already so" for n in r.unchanged]
+            text = "\n".join(lines + r.notes)
+        elif a == "loop-direction":
+            r = ops.set_loop_direction(conn, args.loop, args.other, args.direction, **kw)
+            text = f"{args.loop} and {args.other}: " + str((r.after or {}).get("direction", ""))
             text += "".join(f"\n  {n}" for n in r.notes)
         elif a == "medium":
             r = ops.set_medium(conn, args.subject, args.object, args.medium, **kw)
@@ -4269,6 +4323,12 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--applies-to", nargs="+", required=True, help="class CURIEs, e.g. rec:Building")
     e.add_argument("--datatype", default="text", choices=["text", "number", "integer", "boolean"])
     e.add_argument("--unit")
+    e = es.add_parser(
+        "undefine",
+        help="remove a fact the site defined by mistake (its values are kept as other facts)",
+    )
+    e.add_argument("key")
+    e = es.add_parser("facts", help="every fact the site defined for itself, by class")
     e = es.add_parser("create-equipment", help="an equipment entity, placed in a location")
     e.add_argument("name")
     e.add_argument("--class", dest="brick_class", default="brick:Equipment")
@@ -4387,7 +4447,10 @@ def main(argv: list[str] | None = None) -> int:
     e = ps.add_parser("list", help="the model points of a building (or of every building)")
     e.add_argument("building", nargs="?", help="a building's id or name")
     e.add_argument("--query", help="only points whose name, owner or device holds this")
-    e.add_argument("--no-unit", action="store_true", help="only points with no unit")
+    e.add_argument("--no-unit", action="store_true", help="only number points with no unit")
+    e.add_argument(
+        "--compact", action="store_true", help="each point's id, name, class and unit only"
+    )
     e.add_argument("--limit", type=int, default=500)
     e = ps.add_parser("set", help="the same class or unit for several points")
     e.add_argument("points", nargs="+", help="model point ids")
@@ -4696,8 +4759,34 @@ def main(argv: list[str] | None = None) -> int:
         "enters through) goes on both loops",
     )
     c.add_argument("loop")
-    c.add_argument("supplied_by")
+    c.add_argument("supplied_by", help="the other loop (the campus loop)")
     c.add_argument("via", nargs="+")
+    c.add_argument(
+        "--direction",
+        choices=["supplied_by", "supplies", "both"],
+        help="state which way the water goes (stored; wins over what Plenum works out): "
+        "LOOP is supplied_by the other, supplies it, or both ways. Left out: worked out",
+    )
+    c.add_argument("--dry-run", action="store_true")
+    c = ms.add_parser(
+        "service",
+        help="take an equipment out of service, or put it back: its points stop (or start "
+        "again) being read; its parts follow",
+    )
+    c.add_argument("target")
+    c.add_argument("status", choices=["out_of_service", "in_service"])
+    c.add_argument("--date", help="the day it changed, YYYY-MM-DD (today when not given)")
+    c.add_argument("--note", help="why")
+    c.add_argument("--no-parts", action="store_true", help="leave its parts as they are")
+    c.add_argument("--dry-run", action="store_true")
+    c = ms.add_parser(
+        "loop-direction",
+        help="state which way the water goes between two joined loops, or with worked_out "
+        "let Plenum work it out again",
+    )
+    c.add_argument("loop")
+    c.add_argument("other")
+    c.add_argument("direction", choices=["supplied_by", "supplies", "both", "worked_out"])
     c.add_argument("--dry-run", action="store_true")
     c = ms.add_parser(
         "medium",

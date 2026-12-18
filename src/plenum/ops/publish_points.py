@@ -33,7 +33,7 @@ import psycopg
 
 from plenum.ops import publish as core
 from plenum.ops import publish_mechanical as pm
-from plenum.ops import sampling
+from plenum.ops import sampling, service
 from plenum.ops.mechanical import HISTORIAN
 from plenum.publish import design
 
@@ -170,6 +170,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
     from plenum.ops.setpoints import links as setpoint_links
 
     targets = setpoint_links(cur)  # setpoint id -> (sensor id, sensor name), 0.44.0
+    statuses = service.status_of(cur)  # equipment in service or not, 0.45.0
     decide = sampling.resolver(cur, sampling.load_rules(cur))
 
     model = Model(scopes={})
@@ -283,6 +284,11 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
             row["states"] = names
         if pid in targets:
             row["setpoint_for_id"], row["setpoint_for_name"] = targets[pid]
+        if equipment_id and equipment_id in statuses and not statuses[equipment_id][0]:
+            # its equipment is out of service (0.45.0): said on the point, with the day
+            cols = service.store_columns(statuses, equipment_id)
+            row["equipment_in_service"] = False
+            row["equipment_service_changed_at"] = cols["service_changed_at"]
         if formula is not None:
             from plenum.ops import virtual
 
