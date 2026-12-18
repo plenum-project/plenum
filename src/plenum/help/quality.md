@@ -16,6 +16,8 @@ Whether the equipment behaved well (a valve hunting, a setpoint not met) is faul
 
 The limits are wide on purpose, so that what is listed is worth reading. They can be changed for a group of points: see Rules below.
 
+The points of equipment taken out of service (Mechanical, Service) are not looked at from the day it went out, and what was found on them before no longer waits for you. The All list still shows it.
+
 ## What is on the screen
 
 The page has three tabs, at the top right:

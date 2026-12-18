@@ -236,6 +236,19 @@ EQUIPMENT = Table(
             "text",
             "Its record id in the system that holds its history today. Null when it has none.",
         ),
+        _c(
+            "in_service",
+            "bool",
+            "False when a person took it out of service (decommissioned, shut down for works) "
+            "from service_changed_at: leave it out of analytics from then. Its points are not "
+            "read after that day; what was stored before stays in point_data. True otherwise.",
+        ),
+        _c(
+            "service_changed_at",
+            "time",
+            "The start of the day (UTC) it went out of service, or came back. Null when it "
+            "never changed.",
+        ),
         _PUBLISH_NO,
     ),
     order=("building_id", "equipment_id"),
@@ -487,6 +500,19 @@ METER = Table(
             "Its record id in the system that holds its history today. Null when it has none.",
         ),
         _c("unit", "text", "The unit it reads in. Null until points are published."),
+        _c(
+            "in_service",
+            "bool",
+            "False when a person took it out of service (decommissioned, shut down for works) "
+            "from service_changed_at: leave it out of analytics from then. Its points are not "
+            "read after that day; what was stored before stays in point_data. True otherwise.",
+        ),
+        _c(
+            "service_changed_at",
+            "time",
+            "The start of the day (UTC) it went out of service, or came back. Null when it "
+            "never changed.",
+        ),
         _PUBLISH_NO,
     ),
     order=("meter_id",),
@@ -850,6 +876,18 @@ POINT = Table(
             "or none, and the pair is the obvious one.",
         ),
         _c("setpoint_for_name", "text", "That sensor's display name."),
+        _c(
+            "equipment_in_service",
+            "bool",
+            "False on the row of a point whose equipment is out of service (0.45.0): the "
+            "point is not read, and point_data has nothing of it from "
+            "equipment_service_changed_at. Null otherwise.",
+        ),
+        _c(
+            "equipment_service_changed_at",
+            "time",
+            "The start of the day (UTC) its equipment went out of service. Null otherwise.",
+        ),
         _c(
             "origin",
             "text",

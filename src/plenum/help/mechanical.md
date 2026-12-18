@@ -51,7 +51,7 @@ In the form:
 Every equipment, loop and system belongs to a building, chosen when it is added. Names can repeat across buildings: each building can have its own VAV-101.
 
 - With one building showing, you see and pick from that building's equipment, plus anything in another building that is linked to it.
-- Where a list mixes buildings, each name has its building in front: the building's code when it has one, else its name ("225 CH-1"). That is the case with *All buildings* showing, on a campus loop's list of equipment and its diagram, and for equipment of another building at the edge of one building's view. Inside one building's view names are shown bare. The stored name does not change; hover over a name to see its building.
+- Where a list mixes buildings, each name has its building in front: the building's code when it has one, else its name ("B12 CH-1"). That is the case with *All buildings* showing, on a campus loop's list of equipment and its diagram, and for equipment of another building at the edge of one building's view. Inside one building's view names are shown bare. The stored name does not change; hover over a name to see its building.
 - A plant that serves several buildings belongs where it physically is: one building, or the site for a campus plant. It feeds equipment in the other buildings and shows in each of their trees.
 - With one building showing, equipment in another building that this building's links reach is listed greyed, with its building in front of its name: "Plant 2 CH-1". It shows where the building's water or air comes from; what is beyond it is not shown. Choose that building to work on it. A campus loop is described under "Campus loops" below.
 - The building's code is what its space inventory calls it (Data integration, Identifiers). The assistant's and the command line's lists do the same: a list across buildings gives each equipment a `display_name` with the building in front, and keeps `name` as stored.
@@ -95,6 +95,22 @@ To make existing equipment feed other existing equipment, select the upstream on
 Select the equipment and use **Rename**, **Change type** or **Remove** in the bar.
 
 Removing an equipment removes its links and its points. Its parts and whatever it fed are not removed; they stay, without it.
+
+### Out of service: decommissioned or shut down
+
+An equipment that is decommissioned, or shut down for works, stays in the model: its links, facts and history are kept, and it can come back. Select it and, under **Service**, click **Take out of service…**. Give the day it went out (today when left empty) and, if you like, why. **with its parts** (on unless you clear it) takes its parts along: an air handler's fans, a plant's chillers. Click **Check what changes** to see every equipment that would change and how many points each has, then **Take out of service**.
+
+What changes from that day:
+
+- Its points are no longer read from their devices. The device is not switched off: a controller that also serves other equipment is read for them.
+- A source that sends data on its own (a sync source, an MQTT broker) keeps sending; what arrives is kept in Plenum but not sent to the analytics store.
+- Data quality stops looking at its points, and what it found before no longer waits for you. Home and the device list no longer count its points, so a device whose only points are these is not shown as gone quiet.
+- Mechanical hides it. Tick **Show out of service** to see it, greyed, with the day it went out.
+- The published model says it, on the equipment and on each of its points, with the day, so analytics can leave it out from then.
+
+Trends still shows the history it had. To put it back, select it and click **Back in service…**, then **Put back in service**: its points are read again from the day you give. Every change is in Activity, with who made it and why.
+
+Out of service is about whether the equipment runs. Whether its model was checked in the field is a different question, and this is not where it is recorded.
 
 ### Located in
 

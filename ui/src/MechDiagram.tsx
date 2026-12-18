@@ -83,7 +83,7 @@ function EqBox({ data }: NodeProps<EqNode>) {
   const from = spacesOf(e.fed_by);
   return (
     <div
-      className={"dg-node" + (data.group ? " group" : "") + (data.selected ? " sel" : "") + (data.multi ? " multi" : "")}
+      className={"dg-node" + (data.group ? " group" : "") + (data.selected ? " sel" : "") + (data.multi ? " multi" : "") + (e.in_service === false ? " out" : "")}
       data-tip={data.group ? undefined : e.curie}
     >
       <Handle type="target" position={data.across ? Position.Left : Position.Top} isConnectable={data.canLink} className={data.canLink ? "live" : ""} />
@@ -102,6 +102,7 @@ function EqBox({ data }: NodeProps<EqNode>) {
       <div className="cls">
         {e.label}
         {data.from ? <span data-tip="this loop takes its water across it from that loop"> · {data.from}</span> : null}
+        {e.in_service === false ? <span data-tip="out of service: its points are not read"> · out of service{e.service_changed_on ? ` since ${e.service_changed_on}` : ""}</span> : null}
       </div>
       <Handle type="source" position={data.across ? Position.Right : Position.Bottom} isConnectable={data.canLink} className={data.canLink ? "live" : ""} />
     </div>
@@ -486,7 +487,7 @@ export default function MechDiagram({
   }, [coll]);
   const given = useMemo(() => new Set(coll?.sources ?? []), [coll]);
   // every box with the width its text needs
-  const widths = useMemo(() => new Map(equipment.map((e) => [e.id, eqWidth(e, shownOf(e), fromOf.get(e.id) ?? null)])), // eslint-disable-next-line react-hooks/exhaustive-deps
+  const widths = useMemo(() => new Map(equipment.map((e) => [e.id, eqWidth(e, shownOf(e), fromOf.get(e.id) ?? (e.in_service === false ? "out of service since 0000-00-00" : null))])), // eslint-disable-next-line react-hooks/exhaustive-deps
     [equipment, data.scope, coll]);
   // lay out again only when what is drawn changes: the boxes, what is inside what, the links
   const shape = useMemo(

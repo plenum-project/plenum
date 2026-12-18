@@ -23,6 +23,7 @@ from typing import Any
 import psycopg
 
 from plenum.ops import publish as core
+from plenum.ops import service
 from plenum.ops.mechanical import (
     HISTORIAN,
     INCLUDES,
@@ -320,6 +321,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
     if not asked:
         return model
 
+    statuses = service.status_of(cur)  # in service or not (0.45.0)
     mine: dict[str, list[_Thing]] = {b: [] for b in asked}
     for t in (*equipment.values(), *zones.values(), *loops.values()):
         if t.building in mine:
@@ -427,6 +429,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                         "part_of_id": whole,
                         "part_of_name": equipment[whole].name if whole else None,
                         "historian_id": historian,
+                        **service.store_columns(statuses, t.id),
                     },
                 )
                 if t.place:

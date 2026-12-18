@@ -1255,6 +1255,9 @@ export const api = {
   // `direction` (0.45.0) states which way the water goes; left out, it is worked out
   connectLoops: (loop: string, supplied_by: string, via: string[], direction?: LoopDirection | null) =>
     post<EditResult>("/api/mechanical/connect-loops", { loop, supplied_by, via, direction: direction ?? null }),
+  // take an equipment out of service, or put it back, from a day (0.45.0); a dry run unless commit
+  setService: (target: string, status: "in_service" | "out_of_service", date: string | null, note: string | null, include_parts: boolean, commit: boolean) =>
+    post<ServiceResult>("/api/mechanical/service", { target, status, date, note, include_parts, commit }),
   // which way the water goes between two joined loops; null: worked out again (0.45.0)
   setLoopDirection: (loop: string, other: string, direction: LoopDirection | null) =>
     post<EditResult>("/api/mechanical/loop-direction", { loop, other, direction }),
@@ -1477,6 +1480,15 @@ export type MechEquipment = {
   aliases?: string[]; // the other names it goes by (0.14.6)
   attributes?: Record<string, EquipmentFact>; // the facts on it, by key (0.17.9)
   edge?: boolean; // in another building, reached by this one's links: shown, not walked past (0.43.0)
+  // in service or not (0.45.0): out of service, its points are not read; the day it changed
+  in_service?: boolean;
+  service_changed_on?: string | null;
+  service_note?: string | null;
+};
+// An equipment taken out of service or put back (0.45.0): what changes, parts included
+export type ServiceResult = EditResult & {
+  changes: { id: string; name: string; curie: string; part: boolean; points: number }[];
+  unchanged: string[];
 };
 // A fact on an equipment (0.17.9): its maker, model, asset tag, how it is
 // controlled. `source` is whose value is in force: "operator", or the system

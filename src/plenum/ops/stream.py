@@ -55,7 +55,7 @@ from typing import Any
 import psycopg
 from psycopg import sql
 
-from plenum.ops import jobs, publish_points
+from plenum.ops import jobs, publish_points, service
 from plenum.ops import publish as core
 from plenum.ops.edit import Ambiguous, _resolve
 from plenum.ops.results import Result, Sample
@@ -393,6 +393,12 @@ def _send(
                 (ids,),
             )
             synced = {r[0] for r in cur.fetchall()}
+            # the points of equipment out of service (0.45.0): what they send from
+            # the day it went out is looked at and not sent; what came before is
+            out = {
+                uuid.UUID(p): dt.datetime.combine(day, dt.time.min)
+                for p, day in service.out_points(cur, ids).items()
+            }
             touched: set[uuid.UUID] = set()
             cur.execute(_FETCH, {"ids": ids, "after": after, "through": through})
             rows: list[tuple] = []
@@ -407,7 +413,9 @@ def _send(
                     if top is None or _ms(ts) > top[0].replace(tzinfo=None):
                         continue
                 keep = True
-                if pid in rules:
+                if pid in out and ts >= out[pid]:
+                    keep = False
+                elif pid in rules:
                     value = [float(num) if num is not None else None, flag, text, *flags]
                     keep = _keeps(rules[pid], ts, value)
                     if keep:

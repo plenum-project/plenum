@@ -136,6 +136,10 @@ class Equipment:
     edge: bool = False
     # the facts on it (0.17.9): key -> {value, unit, source}; the value in force
     attributes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # in service, or not (0.45.0, `ops.service`): the day it changed, and why
+    in_service: bool = True
+    service_changed_on: Any = None  # a date
+    service_note: str | None = None
 
 
 @dataclass
@@ -643,7 +647,8 @@ def mechanical(
             """
             select e.id::text, e.name, b.curie, coalesce(b.label, b.local_name),
                    q.location_id::text, le.name, lb.curie, coalesce(lb.label, lb.local_name),
-                   (select count(*) from point p where p.equipment_id = e.id)
+                   (select count(*) from point p where p.equipment_id = e.id),
+                   q.in_service, q.service_changed_on, q.service_note
             from equipment q
             join entity e on e.id = q.id
             join brick_class b on b.iri = e.brick_class
@@ -662,8 +667,11 @@ def mechanical(
             {"meters": meters},
         )
         by_id: dict[str, Equipment] = {}
-        for eid, name, curie, label, loc, lname, lcurie, llabel, count in cur.fetchall():
+        for (
+            eid, name, curie, label, loc, lname, lcurie, llabel, count, on, day, why
+        ) in cur.fetchall():  # fmt: skip
             eq = Equipment(eid, name, curie, label, points=count)
+            eq.in_service, eq.service_changed_on, eq.service_note = on, day, why
             if loc:
                 eq.located_in = Ref(loc, lname, lcurie, "location", llabel)
             by_id[eid] = eq

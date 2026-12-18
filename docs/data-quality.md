@@ -350,6 +350,17 @@ point's own history:
   unusual --level normal`, `plenum quality look BUILDING GROUP '' START
   END --learn pattern`.
 
+### Equipment out of service
+
+An equipment a person took out of service (0.45.0, `set_service`) is not
+looked at: its points leave every run from then on (the points a run
+reads are joined to the equipment's status), and its findings, open or
+not, leave the to-do list and the count of what waits for a person
+(`findings(shown='todo'|'open')`, `waiting`). `shown='all'` still lists
+them, so what was found before stays readable. Put back in service, its
+points are looked at again from the next run. The points are not removed
+from `point_stream`: their history stays where it was.
+
 ## What happens to a finding
 
 **A person chooses.** As installed Plenum fixes nothing by itself, for the

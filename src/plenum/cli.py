@@ -2873,7 +2873,7 @@ def cmd_mech(args: argparse.Namespace) -> int:
 
             def loop(c, depth: int) -> None:
                 # a loop across buildings shows each equipment with its building
-                # in front (0.45.0, `plenum.ops.shown`): "225 CH1, 310 CH1"
+                # in front (0.45.0, `plenum.ops.shown`): "B12 CH1, B14 CH1"
                 names = ", ".join(c.member_names) or "nothing on it yet"
                 on = f": {names}" if c.is_loop else ""
                 lines.append(f"{'  ' * depth}{c.name}  [{c.label}]{on}")
@@ -2988,6 +2988,23 @@ def cmd_mech(args: argparse.Namespace) -> int:
             }.get(args.direction or "", f"{args.loop} takes its water from {args.supplied_by}")
             text += f" across {via}"
             text += "".join(f"\n  {n}" for n in r.notes)
+        elif a == "service":
+            r = ops.set_service(
+                conn,
+                args.target,
+                args.status,
+                args.date,
+                args.note,
+                include_parts=not args.no_parts,
+                **kw,
+            )
+            lines = [
+                f"{c.name}{' (part)' if c.part else ''}: {args.status.replace('_', ' ')} "
+                f"from {r.after.get('date')}, {c.points} point(s)"
+                for c in r.changes
+            ]
+            lines += [f"{n}: already so" for n in r.unchanged]
+            text = "\n".join(lines + r.notes)
         elif a == "loop-direction":
             r = ops.set_loop_direction(conn, args.loop, args.other, args.direction, **kw)
             text = f"{args.loop} and {args.other}: " + str((r.after or {}).get("direction", ""))
@@ -4739,6 +4756,17 @@ def main(argv: list[str] | None = None) -> int:
         help="state which way the water goes (stored; wins over what Plenum works out): "
         "LOOP is supplied_by the other, supplies it, or both ways. Left out: worked out",
     )
+    c.add_argument("--dry-run", action="store_true")
+    c = ms.add_parser(
+        "service",
+        help="take an equipment out of service, or put it back: its points stop (or start "
+        "again) being read; its parts follow",
+    )
+    c.add_argument("target")
+    c.add_argument("status", choices=["out_of_service", "in_service"])
+    c.add_argument("--date", help="the day it changed, YYYY-MM-DD (today when not given)")
+    c.add_argument("--note", help="why")
+    c.add_argument("--no-parts", action="store_true", help="leave its parts as they are")
     c.add_argument("--dry-run", action="store_true")
     c = ms.add_parser(
         "loop-direction",

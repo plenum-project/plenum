@@ -714,6 +714,9 @@ def due(conn: psycopg.Connection, node_id: str) -> list[Due]:
             left join haystack_cursor u on u.connection_point_id = cp.id
             where c.node_id = %s and c.enabled and p.topic is not null
               and cp.missing_since is null
+              -- not asked for: a point of equipment out of service (0.45.0)
+              and not exists (select 1 from equipment q
+                              where q.id = p.equipment_id and not q.in_service)
             order by 4, 1
             """,
             (keep_from, node_id),

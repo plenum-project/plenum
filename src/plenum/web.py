@@ -607,6 +607,17 @@ class ConnectLoopsIn(BaseModel):
     commit: bool = True
 
 
+class ServiceIn(BaseModel):
+    """An equipment out of service, or back in (0.45.0), from `date` (today)."""
+
+    target: str
+    status: str  # in_service | out_of_service
+    date: str | None = None
+    note: str | None = None
+    include_parts: bool = True
+    commit: bool = False
+
+
 class LoopDirectionIn(BaseModel):
     """Which way the water goes between two joined loops (0.45.0): supplied_by,
     supplies, both, or worked_out (None) to let Plenum work it out."""
@@ -2092,6 +2103,21 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 by=_who(request),
                 commit=body.commit,
                 direction=body.direction,
+            ).to_dict()
+        )
+
+    @app.post("/api/mechanical/service")
+    def mechanical_service(body: ServiceIn, request: Request):
+        return run(
+            lambda c: ops.set_service(
+                c,
+                body.target,
+                body.status,
+                body.date,
+                body.note,
+                body.include_parts,
+                by=_who(request),
+                commit=body.commit,
             ).to_dict()
         )
 

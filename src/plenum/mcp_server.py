@@ -341,7 +341,7 @@ Names where buildings mix (0.45.0): a list across buildings (find_equipment
 without `under`, a campus loop's members, equipment of another building at
 the edge of one building's view) gives each equipment `display_name`, its
 name with its building in front (the building's code when it has one, else
-its name: "225 CH1"), beside `name` as stored, and `building_code`. Show
+its name: "B12 CH1"), beside `name` as stored, and `building_code`. Show
 the person `display_name` in such a list; give the tools `name` (as
 `Building/Name` when it repeats). Inside one building, names are bare.
 
@@ -358,6 +358,17 @@ a web address (https:// or http://) shows as a link on the screens. Plenum
 is not asset tracking software: the asset tag is made by the site's
 maintenance or asset system and recorded here as the asset_tag fact and/or
 an alias, so the two join; never make one up.
+
+Out of service (0.45.0): an equipment decommissioned or shut down for works
+stays in the model. set_service(target, 'out_of_service', date, note) says
+so (its parts follow; the dry run lists them with their points); its points
+stop being read and stop going to the analytics store from that day, data
+quality and Home stop asking about them, and the published rows say so.
+History stays readable in Trends. equipment, find_equipment and mechanical
+give `in_service: false` with `service_changed_on`; leave such equipment
+out of what you suggest fixing, and do not take it as a model to check in
+the field: whether a model was verified is a different question, not this
+one. Put it back with 'in_service' only when the person says it runs again.
 
 A building's wiki page (wiki / set_wiki; the Wiki page on the screen): one
 page per building, in Markdown, for what the model cannot hold. Naming
@@ -4375,6 +4386,34 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 note=note,
                 commit=commit,
                 direction=direction,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Take an equipment out of service, or put it back: set_service(target, status="
+            "'out_of_service'|'in_service', date='YYYY-MM-DD' (today when left out), note). Its "
+            "parts follow unless include_parts=false; a meter takes it too. Out of service, its "
+            "points are no longer read from their devices (the device stays, for other "
+            "equipment), nothing they send from that day goes to the analytics store, data "
+            "quality and Home stop asking about it, Mechanical hides it unless shown, and the "
+            "published equipment and point rows say so with the day. History already stored "
+            "stays readable. The dry run lists every equipment that changes and its points. "
+            "Only on the person's word. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_service(
+        target: str,
+        status: str,
+        date: str | None = None,
+        note: str | None = None,
+        include_parts: bool = True,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_service(
+                conn, target, status, date, note, include_parts, by="agent", commit=commit
             ).to_dict()
 
     @server.tool(

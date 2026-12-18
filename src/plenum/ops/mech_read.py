@@ -53,6 +53,19 @@ def _shown(e: Equipment, mixed: bool) -> dict[str, Any]:
     }
 
 
+def _service(e: Equipment) -> dict[str, Any]:
+    """Out of service (0.45.0): said, with the day; in service: said only
+    when it was ever changed."""
+    if e.in_service and e.service_changed_on is None:
+        return {}
+    day = e.service_changed_on
+    return {
+        "in_service": e.in_service,
+        "service_changed_on": day.isoformat() if day else None,
+        **({"service_note": e.service_note} if e.service_note else {}),
+    }
+
+
 def _mixed(equipment: list[Equipment]) -> bool:
     return mixes(e.building.id for e in equipment if e.building)
 
@@ -76,6 +89,7 @@ def _line(e: Equipment, mixed: bool = False) -> dict[str, Any]:
         "points": e.points,
         "historian_id": e.historian_id,
         **({"aliases": e.aliases} if e.aliases else {}),  # only when it has any
+        **_service(e),
     }
 
 
@@ -99,6 +113,7 @@ def _full(e: Equipment, mixed: bool = False) -> dict[str, Any]:
         "historian_id": e.historian_id,
         "aliases": e.aliases,
         "attributes": {k: _fact(v) for k, v in sorted(e.attributes.items())},
+        **_service(e),
     }
 
 

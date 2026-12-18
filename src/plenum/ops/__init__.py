@@ -194,6 +194,7 @@ from plenum.ops.s223 import (
     s223_release,
     set_s223_class,
 )
+from plenum.ops.service import ServiceResult, set_service
 from plenum.ops.setpoints import (
     LinkManyResult,
     SetpointsResult,
@@ -383,6 +384,8 @@ __all__ = [
     "relate",
     "connect_loops",
     "set_loop_direction",
+    "ServiceResult",
+    "set_service",
     "set_equipment",
     "unrelate",
     "tuning_profiles",

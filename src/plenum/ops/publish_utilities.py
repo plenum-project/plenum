@@ -24,6 +24,7 @@ import psycopg
 
 from plenum.ops import publish as core
 from plenum.ops import publish_mechanical as pm
+from plenum.ops import service
 from plenum.ops.mechanical import HISTORIAN, _kinds
 from plenum.ops.utilities import (
     _METERS,
@@ -198,6 +199,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
             touched |= {x for x in (c.place, places[c.place].floor if c.place else None) if x}
     details = core._details(cur, sorted(touched))
     labels = core._labels(cur)
+    statuses = service.status_of(cur)  # in service or not (0.45.0)
 
     def code(place: str | None) -> str | None:
         return details[place].code if place in details else None
@@ -273,6 +275,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                     "parent_meter_name": parent.name if parent else None,
                     "is_virtual": m.virtual,
                     "is_building_meter": m.building_meter,
+                    **service.store_columns(statuses, m.id),
                     "historian_id": ident(HISTORIAN),
                     "unit": None,
                 },
@@ -326,6 +329,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                     "part_of_id": None,
                     "part_of_name": None,
                     "historian_id": next((v for s, v, _ in d.ids if s == HISTORIAN), None),
+                    **service.store_columns(statuses, c.id),
                 },
             )
             c.building = b

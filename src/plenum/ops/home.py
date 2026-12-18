@@ -226,7 +226,11 @@ def home(conn: psycopg.Connection) -> HomeResult:
                 join entity e on e.id = x.anc
                 where e.brick_class in ({_BUILDINGS})
             )
-            select pl.building_id::text, cp.connection_id::text, count(*)
+            select pl.building_id::text,
+                   -- a point of equipment out of service is not read (0.45.0): it is
+                   -- a point of the building, and no device's
+                   case when coalesce(q.in_service, true) then cp.connection_id end::text,
+                   count(*)
             from point p
             left join equipment q on q.id = p.equipment_id
             left join collection k on k.id = p.collection_id

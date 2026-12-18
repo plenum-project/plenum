@@ -292,7 +292,12 @@ def device_configs(
                 select cp.name, split_part(p.topic, '/', -1), p.unit, cp.external_id, cp.property,
                        p.writable, cp.description, cp.attributes -> 'modbus'
                 from point p join connection_point cp on cp.id = p.connection_point_id
-                where cp.connection_id = %s order by cp.name
+                where cp.connection_id = %s
+                  -- a point of equipment out of service is not read (0.45.0); the
+                  -- device stays, for the other equipment it serves
+                  and not exists (select 1 from equipment q
+                                  where q.id = p.equipment_id and not q.in_service)
+                order by cp.name
                 """,
                 (cid,),
             )

@@ -5,7 +5,7 @@ list that holds equipment, loops or systems of one building shows them by
 name alone. A list that mixes buildings (a campus loop's members, a search
 across the site, the equipment of another building at the edge of a
 building's view) shows each with its building in front: the building's
-short code when it has one, else its name ("225 CH1").
+short code when it has one, else its name ("B12 CH1").
 
 The stored name never changes. A result keeps `name` as stored and adds the
 shown form beside it (`display_name`), so a caller that joins on names still
@@ -42,7 +42,7 @@ def tag(code: str | None, building_name: str | None) -> str | None:
 
 
 def with_building(name: str, code: str | None = None, building_name: str | None = None) -> str:
-    """`name` with its building in front ("225 CH1"); the bare name when the
+    """`name` with its building in front ("B12 CH1"); the bare name when the
     thing is in no building."""
     front = tag(code, building_name)
     return f"{front} {name}" if front else name

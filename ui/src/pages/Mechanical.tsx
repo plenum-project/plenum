@@ -27,6 +27,7 @@ import MediumSelect from "../MediumSelect";
 import Connections from "../S223Connections";
 import Aliases from "../Aliases";
 import EquipmentFacts from "../EquipmentFacts";
+import Service from "../Service";
 import { withBuilding } from "../shown";
 import { ClassIcon } from "../icons";
 import { useUndo, type Undoable } from "../diagram";
@@ -69,6 +70,36 @@ const FOLDED = new Set<string>(); // rows open at first (a system with its loops
 const SCOPE_KEY = "draft.mechanical.scope";
 const TAB_KEY = "draft.mechanical.tab";
 const VIEW_KEY = "draft.mechanical.view";
+const OUT_KEY = "draft.mechanical.show-out-of-service";
+
+// The model without the equipment out of service (0.45.0), unless they are to
+// be shown: gone from every list, loop and diagram, with their points. What
+// they fed or held starts a tree of its own. `keep` stays (the one selected).
+function withoutOut(m: MechanicalResult | null, show: boolean, keep: string | null): MechanicalResult | null {
+  if (!m || show) return m;
+  const out = new Set(m.equipment.filter((e) => e.in_service === false && e.id !== keep).map((e) => e.id));
+  if (!out.size) return m;
+  const equipment = m.equipment.filter((e) => !out.has(e.id));
+  const orphan = (e: MechEquipment) =>
+    (e.part_of && out.has(e.part_of.id)) ||
+    (e.fed_by.some((f) => f.kind === "equipment") && e.fed_by.every((f) => f.kind !== "equipment" || out.has(f.id)));
+  const roots = [...m.roots.filter((id) => !out.has(id)), ...equipment.filter((e) => !m.roots.includes(e.id) && orphan(e)).map((e) => e.id)];
+  return {
+    ...m,
+    equipment,
+    roots,
+    collections: m.collections.map((c) => {
+      const kept = c.members.map((x, i) => [x, i] as const).filter(([x]) => !out.has(x.id));
+      return {
+        ...c,
+        members: kept.map(([x]) => x),
+        member_names: c.member_names ? kept.map(([, i]) => c.member_names![i]) : c.member_names,
+        sources: c.sources?.filter((id) => !out.has(id)),
+      };
+    }),
+    points: m.points.filter((p) => !(p.owner_kind === "equipment" && out.has(p.owner))),
+  };
+}
 const BY_KEY = "draft.mechanical.by";
 const LOOP_KEY = "draft.mechanical.loop";
 
@@ -293,6 +324,16 @@ function joinsOf(c: MechCollection): (LoopJoin & { side: "from" | "to" })[] {
   return out;
 }
 
+// out of service (0.45.0): said beside the name, with the day it went out
+export function OutOfService({ e }: { e: MechEquipment }) {
+  if (e.in_service !== false) return null;
+  return (
+    <span className="pill" data-tip={"out of service: its points are not read" + (e.service_note ? `. ${e.service_note}` : "")}>
+      out of service{e.service_changed_on ? ` since ${e.service_changed_on}` : ""}
+    </span>
+  );
+}
+
 export function EquipmentRow({
   id,
   via,
@@ -349,7 +390,7 @@ export function EquipmentRow({
   return (
     <div>
       <div
-        className={"tnode" + (selected === id && !pts.selected ? " sel" : "") + (e.edge ? " edge" : "")}
+        className={"tnode" + (selected === id && !pts.selected ? " sel" : "") + (e.edge ? " edge" : "") + (e.in_service === false ? " out" : "")}
         style={{ paddingLeft: 8 + depth * 16 }}
         onClick={() => onSelect(id)}
       >
@@ -395,6 +436,7 @@ export function EquipmentRow({
           <span>{e.name}</span>
         )}
         <span className="cls">{e.label}</span>
+        <OutOfService e={e} />
         {via === "part" ? <span className="pill">part</span> : null}
         {e.fed_by.some((f) => f.kind === "location") ? (
           <span className="cls" data-tip="a space feeds it: the exhaust or return side">
@@ -781,7 +823,9 @@ export default function Mechanical() {
   const [scope, setScope] = useState<string>(() => localStorage.getItem(SCOPE_KEY) ?? "");
   const [buildings, setBuildings] = useState<{ id: string; name: string; site: string }[]>([]);
   const [sites, setSites] = useState<{ id: string; name: string }[]>([]);
-  const [data, setData] = useState<MechanicalResult | null>(null);
+  const [raw, setData] = useState<MechanicalResult | null>(null);
+  // equipment out of service is hidden unless asked for (0.45.0); shown, it is greyed
+  const [showOut, setShowOut] = useState(() => localStorage.getItem(OUT_KEY) === "1");
   const [spaces, setSpaces] = useState<Node[]>([]);
   // opens on the first tab, Systems and loops (what equipment is put on), or
   // on the tab last used
@@ -816,6 +860,7 @@ export default function Mechanical() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  const data = useMemo(() => withoutOut(raw, showOut, selected), [raw, showOut, selected]);
   const load = useCallback(async () => {
     try {
       setData(await api.mechanical(scope || null));
@@ -1343,9 +1388,10 @@ export default function Mechanical() {
             >
               <Cog className="ico" size={14} strokeWidth={1.75} aria-hidden="true" />
               {/* 0.45.0: where buildings mix, the building goes in front of the name */}
-              <span data-tip={e.building ? `in ${e.building.name}` : undefined}>
+              <span data-tip={e.building ? `in ${e.building.name}` : undefined} className={e.in_service === false ? "muted" : undefined}>
                 {e.building && (scope ? e.building.id !== scope : true) ? withBuilding(e.name, e.building) : e.name}
               </span>
+              <OutOfService e={e} />
             </OwnerRow>
           ))}
       </TypeGroup>
@@ -1411,6 +1457,19 @@ export default function Mechanical() {
             </button>
           ))}
         </div>
+        {(raw?.equipment ?? []).some((e) => e.in_service === false) ? (
+          <label className="small" data-tip="equipment taken out of service is hidden; shown, it is greyed, with the day it went out">
+            <input
+              type="checkbox"
+              checked={showOut}
+              onChange={(e) => {
+                setShowOut(e.target.checked);
+                localStorage.setItem(OUT_KEY, e.target.checked ? "1" : "0");
+              }}
+            />{" "}
+            Show out of service ({(raw?.equipment ?? []).filter((e) => e.in_service === false).length})
+          </label>
+        ) : null}
       </BuildingScope>
       {err ? <div className="err">{err}</div> : null}
       <SplitPanes
@@ -2105,6 +2164,7 @@ export default function Mechanical() {
                 </div>
 
                 <HistorianId id={eq.id} value={eq.historian_id} canEdit={canEdit} busy={busy} run={run} />
+                <Service eq={eq} canEdit={canEdit} busy={busy} run={run} />
                 <Aliases id={eq.id} aliases={eq.aliases} canEdit={canEdit} busy={busy} run={run} />
                 <EquipmentFacts
                   id={eq.id}
