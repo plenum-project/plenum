@@ -91,7 +91,8 @@ After you save an adjustment and publish the building's points, the point shows 
 
 One row a point: what it is, what it belongs to, its unit, how its value is made, its device and its name there, and whether it is going to the analytics store.
 
-- The find box, the device list and **No unit** narrow the table. **No unit** lists the number points with no unit, with how many there are.
+- The find box, the device list and **No unit** narrow the table. **No unit** lists the number points with no unit, with how many there are. An on/off or a state point never has a unit, so it is not listed (0.45.0: it was).
+- An assistant asks for the same list with `points` (`missing: "unit"`), and with `compact: true` gets each point's id, name, class and unit only, which is short enough to give units to hundreds of points with `set_points`. The command line is `plenum points list BUILDING --no-unit --compact`.
 - **Store** is *flowing* when the point's samples are going to the analytics store, *held* when the point changed since it was published and waits to be published again, and *not published* when its building's point data has not been started.
 - Click a point's name to open it beside the table.
 - To change several at once, tick them (the box in the heading ticks every point shown). Then choose a class and click **Set class**, or choose a unit and click **Set unit**. Every ticked point is checked first: if one is refused, none is changed. **Set unit** sets a label and converts nothing. **Clear** unticks them.

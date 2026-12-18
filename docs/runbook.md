@@ -50,13 +50,20 @@ Plenum needs no extensions. Backups: section 11.
 python3 --version                            # 3.11 or newer; on 22.04 install python3.12 from deadsnakes if not
 sudo mkdir -p /opt/plenum && sudo chown "$USER" /opt/plenum
 python3.12 -m venv /opt/plenum/venv
-/opt/plenum/venv/bin/pip install "/path/to/plenum-X.Y.Z-py3-none-any.whl[brick,bacnet]"   # from the GitHub release
+/opt/plenum/venv/bin/pip install -c /path/to/constraints.txt "/path/to/plenum-X.Y.Z-py3-none-any.whl[brick,bacnet]"   # both from the GitHub release
 ```
 
 The wheel is on the [releases page](https://github.com/plenum-project/plenum/releases),
 under the release's **Assets**. Install it from that file. **Do not `pip
 install plenum`:** that name on PyPI belongs to an unrelated project, and
 Plenum is not published there yet.
+
+`constraints.txt` is beside the wheel (from 0.45.0): the version of every
+library Plenum and its extras were tested with at that release. With `-c`,
+pip takes those versions and not the newest of the day; it installs nothing
+that was not asked for. `-c` also takes the file's address in the
+repository at the release's tag, so it need not be downloaded first:
+`https://raw.githubusercontent.com/plenum-project/plenum/vX.Y.Z/constraints.txt`.
 
 The words in the square brackets are extras: the parts of Plenum that need
 another library. Take the ones you will use; adding one later is the same
@@ -81,7 +88,7 @@ closes the connection on the first error.
 
 The wheel carries the built web app and the mapping presets. To install
 from source instead you need Node 22: `cd ui && npm ci && npm run build`,
-then `pip install ".[brick,bacnet]"`.
+then `pip install -c constraints.txt ".[brick,bacnet]"`.
 
 ## 3. Configuration
 
@@ -1911,7 +1918,7 @@ Upgrading section asks for.
 ## Upgrading
 
 ```bash
-/opt/plenum/venv/bin/pip install /path/to/new.whl
+/opt/plenum/venv/bin/pip install -c /path/to/constraints.txt /path/to/new.whl   # both from the release
 set -a; . /opt/plenum/plenum.env; set +a; /opt/plenum/venv/bin/plenum migrate
 sudo systemctl restart plenum-web
 ```
@@ -2069,7 +2076,7 @@ A fresh install needs none of this table.
 | 0.44.0 | none | **Which sensor a setpoint is for.** A new link between two points, sensor held to setpoint (ASHRAE 223 `hasSetpoint`): the Ontology check has a new section, **Setpoints and their sensors**, listing setpoints whose owner has more than one sensor of their quantity, with one button to link the pairs the names agree on; the store's `point` table gains `setpoint_for_id` and `setpoint_for_name` on setpoint rows at the next publish of point data; the 223 export writes `s223:hasSetpoint`; MCP `setpoints_to_link`, `link_setpoints`, `unlink_setpoint`; CLI `plenum setpoints`. Also (was 0.43.2, never released alone): **the Ontology check page reads the same way top to bottom.** Five sections (with the new one), each a heading, one line on what it checks, its release box, its button and its results: **Brick**, **Point class vs. name** (was "Classes too general for their names"), **ASHRAE 223** and **Read in a 223 file** (was "223 files read in"). Every check button says **Check** / **Check again**; both release boxes have the same **Check a newer release** button and the same version line; table headers are in sentence case. The 223 columns are **Fails the standard** and **Missing info** (were "Against the standard" and "Not recorded yet"; `plenum s223 check` says the same), and 223 findings read without the standard's backticks, with "It" for the thing listed under them. Also: a tree `root` name that several locations share (a "Level 02" in every building) is refused with each match and its building; ask again as "Level 02 (Building)" or by id. Nothing else changes. Install the wheel and restart `plenum-web`; there is no migration. The node packages are unchanged but for the version number. |
 | 0.44.1 | none | **Fix: the Setpoints and their sensors check listed plain pairs.** A sensor counts as a candidate for a setpoint only if it fits best (same quantity, most class words in common), so a VAV box's zone temperature setpoints are no longer asked about because the box also has a discharge air sensor. Links already made are unchanged. Install the Plenum wheel and restart `plenum-web`; no migration; node wheels unchanged but for the version. |
 | 0.44.2 | none | **Home shows synced points apart from sampled ones.** A new Synced column counts the points a sync or Haystack source sends, judged by when the source was last in touch, not by the age of its newest sample (which carries the source's own time). Devices and Sampling cover only devices Plenum reads itself; a sync source's sites are no longer counted as devices, and a source out of touch is its own line under Needs attention instead of a failing device. `overview` gains `synced`, `sync_sources`, `synced_at`, `syncing`. Install the Plenum wheel and restart `plenum-web`; no migration; node wheels unchanged but for the version. |
-| 0.45.0 | 0086, 0087 | **From feedback from a second campus modelling.** Where a list mixes buildings, each equipment name has its building in front (its code, else its name); the stored name is unchanged (`display_name`, `building_code`). **Add a fact…** on Mechanical defines a design fact of the site's own, listed with **Remove…** (MCP `site_facts`, `remove_attribute_def`; `plenum edit facts`, `plenum edit undefine`). A fact that is an http(s) address is a link. `plenum mech classes` and the type picker name the nearest classes when none matches. A loop diagram puts producers and supplying joints on the source side. Which way water goes between two joined loops can be stated (supplied by, supplies, both ways), stored only when stated (migration 0086), and published in `loop.supply_stated`, `loop.supply_both_ways`. **Equipment out of service** (migration 0087): `set_service`, `plenum mech service`, **Service** on Mechanical; its points are not read nor sent to the store from that day, data quality and Home leave them out, and `equipment`, `meter` and `point` gain the status and day. Install, `plenum migrate`, restart `plenum-web`; publish mechanical, utilities and point data again for the new columns; reconnect AI clients. Node wheels unchanged but for the version. |
+| 0.45.0 | 0086, 0087 | **From feedback from a second campus modelling.** Where a list mixes buildings, each equipment name has its building in front (its code, else its name); the stored name is unchanged (`display_name`, `building_code`). **Add a fact…** on Mechanical defines a design fact of the site's own, listed with **Remove…** (MCP `site_facts`, `remove_attribute_def`; `plenum edit facts`, `plenum edit undefine`). A fact that is an http(s) address is a link. `plenum mech classes` and the type picker name the nearest classes when none matches. A loop diagram puts producers and supplying joints on the source side. Which way water goes between two joined loops can be stated (supplied by, supplies, both ways), stored only when stated (migration 0086), and published in `loop.supply_stated`, `loop.supply_both_ways`. **Equipment out of service** (migration 0087): `set_service`, `plenum mech service`, **Service** on Mechanical; its points are not read nor sent to the store from that day, data quality and Home leave them out, and `equipment`, `meter` and `point` gain the status and day. `points` takes `compact=true` (id, name, class and unit only); its "no unit" filter lists only number points. **New: `constraints.txt`**, attached to the release, holds the library versions tested; install with it: `pip install -c constraints.txt plenum-0.45.0-py3-none-any.whl` (section 2). `anthropic` is capped below 3, `brickschema` below 0.10, `pyshifty` below 0.8. `compose.yaml` runs Postgres 17.12 and ClickHouse 26.8.69.10. Install, `plenum migrate`, restart `plenum-web`; publish mechanical, utilities and point data again for the new columns; reconnect AI clients. Node wheels unchanged but for the version. |
 
 **Swapping the node packages at 0.16.0.** The old and the new Distech
 package hold the same files, so take the old one out first. On the Plenum

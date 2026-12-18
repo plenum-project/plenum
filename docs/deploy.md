@@ -84,7 +84,10 @@ a firewall that passes only a fixed source port.
 - The Plenum wheel, from the repository's
   [Releases](https://github.com/plenum-project/plenum/releases) page. It
   carries the built web app. To build from source you also need Node 22.
-  The two node wheels are on the same page.
+  The two node wheels are on the same page, and so is `constraints.txt`:
+  the versions of the libraries Plenum was tested with, which the install
+  line uses so that a new install does not take a library newer than the
+  release has seen.
 - For the agent in the web app: access to a model that can use tools, from
   any of the providers Settings lists, a gateway of your own, or a program
   that runs an open model on a machine of yours. Plenum works without it.
@@ -154,7 +157,8 @@ Plenum is early and in daily use at one owner. Honest state, so you can plan:
 
 ## Upgrading, backing up
 
-- Upgrading is three commands (the wheel, `plenum migrate`, restart); the
+- Upgrading is three commands (the wheel with the release's
+  `constraints.txt`, `plenum migrate`, restart); the
   runbook's Upgrading section lists what each release needs beyond them.
 - Back up Postgres with `plenum backup` on a nightly timer (runbook 11,
   [`backup.md`](backup.md)), and keep the credential store's master key,

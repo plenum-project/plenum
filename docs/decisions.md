@@ -4966,3 +4966,29 @@ got there.
   - Out of service is not an "unverified" value. Whether a model was
     checked in the field is a different question; folding it into service
     status would hide equipment that runs.
+  - Repeatable installs: a `constraints.txt` of every library at the
+    version the release was tested with, used with `pip install -c`, not
+    exact pins in `pyproject.toml`. Pins there would refuse a security fix
+    in a library until Plenum released again; a constraints file is used by
+    the runbook, the image and CI and can be left out or refreshed. It is
+    attached to the release beside the wheels (and is at the tag), since an
+    operator installs a wheel and has no clone. It is made from a fresh
+    venv with every extra after the full suite passed, and checked to
+    resolve on Python 3.11 and 3.12.
+  - Upper bounds in `pyproject.toml` only where a new release could break
+    Plenum without a pin catching it: `anthropic` below the next major (the
+    agent's client; 2.x tested), `brickschema` and `pyshifty` below the next
+    minor (before 1.0 a minor may break; they load, validate and export
+    Brick and check 223). Other libraries are left open; the constraints
+    file holds them.
+  - `compose.yaml` names fixed Postgres and ClickHouse releases, a patch
+    release of Postgres 17 and a long-term support ClickHouse, so a first
+    look runs what was tried. CI's ClickHouse is the same release. The
+    Plenum image line keeps `latest`, which is the newest Plenum release.
+  - "No unit" means a number point with no unit: what `no_unit` already
+    counted and Help already said. An on/off or a state point never has a
+    unit, so listing it made the list barely shorter than the whole.
+  - The short points list (`compact`) is a form of the same answer, not a
+    new tool: the same filters, `total` and counts, each point cut to id,
+    name, class (its curie, which `set_points` takes) and unit. The owner
+    is left out on purpose; the agent asks the full list when it needs it.

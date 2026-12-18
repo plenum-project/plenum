@@ -4,7 +4,8 @@ name: Release
 # three wheels and attaches them to the release: Plenum's, so an operator
 # installs with pip and no Node on the box, and the two a VOLTTRON node
 # installs (node/credentials, node/distech). All three carry the tag's
-# version; the build stops if one does not.
+# version; the build stops if one does not. constraints.txt is attached
+# beside them.
 #
 # It also builds the image that `docker compose up` downloads (compose.yaml,
 # docs/docker.md) and publishes it to GitHub's container registry as
@@ -52,7 +53,11 @@ jobs:
           test -f "dist/plenum_node_distech-$v-py3-none-any.whl"
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.whl
+          # constraints.txt: the library versions the release was tested
+          # with, for `pip install -c` beside the wheel (docs/runbook.md 2)
+          files: |
+            dist/*.whl
+            constraints.txt
           prerelease: ${{ contains(github.ref_name, 'a') || contains(github.ref_name, 'b') || contains(github.ref_name, 'rc') }}
           generate_release_notes: true
 

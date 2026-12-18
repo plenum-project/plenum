@@ -2494,14 +2494,22 @@ def cmd_points(args: argparse.Namespace) -> int:
     with connect(args.database_url) as conn:
         if args.action == "list":
             r = ops.model_points(
-                conn, args.building, args.query, "unit" if args.no_unit else None, limit=args.limit
+                conn,
+                args.building,
+                args.query,
+                "unit" if args.no_unit else None,
+                limit=args.limit,
+                compact=args.compact,
             )
-            lines = [
-                f"{p.owner}: {p.name}  [{p.unit or 'no unit'}"
-                + (f"; {p.adjustment}" if p.adjustment else "")
-                + f"; {p.store}]  {p.device or ''} {p.device_name or ''}  {p.id}"
-                for p in r.points
-            ]
+            if args.compact:
+                lines = [f"{p.id}  {p.name}  {p.curie}  {p.unit or 'no unit'}" for p in r.points]
+            else:
+                lines = [
+                    f"{p.owner}: {p.name}  [{p.unit or 'no unit'}"
+                    + (f"; {p.adjustment}" if p.adjustment else "")
+                    + f"; {p.store}]  {p.device or ''} {p.device_name or ''}  {p.id}"
+                    for p in r.points
+                ]
             if r.ok:
                 lines.append(
                     f"{r.total} point(s)"
@@ -4439,7 +4447,10 @@ def main(argv: list[str] | None = None) -> int:
     e = ps.add_parser("list", help="the model points of a building (or of every building)")
     e.add_argument("building", nargs="?", help="a building's id or name")
     e.add_argument("--query", help="only points whose name, owner or device holds this")
-    e.add_argument("--no-unit", action="store_true", help="only points with no unit")
+    e.add_argument("--no-unit", action="store_true", help="only number points with no unit")
+    e.add_argument(
+        "--compact", action="store_true", help="each point's id, name, class and unit only"
+    )
     e.add_argument("--limit", type=int, default=500)
     e = ps.add_parser("set", help="the same class or unit for several points")
     e.add_argument("points", nargs="+", help="model point ids")

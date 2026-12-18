@@ -229,15 +229,18 @@ sensor in one of them. So "the temperature in Room 211" may be read by a
 sensor in Room 210: follow fed_by to the equipment, then its point and
 that point's located_in, and say so. A point that was named wrong, needs a
 qualifier, or has no unit or the wrong one is corrected with set_point —
-show the change first. Its unit is a label: Plenum does not yet convert or
-scale a model point's value, so say so when asked to. A valve's command
-belongs to the valve, not to the box or air handler: Brick says what a
-valve controls on the valve (Reheat Valve, Chilled Water Valve, Hot Water
-Valve, a part of the equipment). When binding one, put it on that part;
-too_general lists points left too general (a valve point on its box, a
-device name and class that disagree), and move_points with new_part fixes
-them, keeping each point's id and history. Run too_general after binding a
-building and before anyone writes fault rules on it.
+show the change first. For many at once, points(missing='unit',
+compact=true) lists the number points with no unit as id, name, class and
+unit only, and set_points gives a group of them one unit. Its unit is a
+label: Plenum does not yet convert or scale a model point's value, so say
+so when asked to. A valve's command belongs to the valve, not to the box
+or air handler: Brick says what a valve controls on the valve (Reheat
+Valve, Chilled Water Valve, Hot Water Valve, a part of the equipment).
+When binding one, put it on that part; too_general lists points left too
+general (a valve point on its box, a device name and class that disagree),
+and move_points with new_part fixes them, keeping each point's id and
+history. Run too_general after binding a building and before anyone writes
+fault rules on it.
 A setpoint says which sensor it is the target for only through a link:
 when more than one of an owner's sensors fits a setpoint equally well (a loop's
 remote differential pressure sensors 1A and 1B), setpoints_to_link lists
@@ -2906,8 +2909,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "read from and its name there, how its number is adjusted, and whether it is "
             "flowing to the analytics store, held (changed since it was published) or not "
             "published. `building` is a building's id or name; none is every building. "
-            "`query` narrows by name, owner or device; missing='unit' lists the points with "
-            "no unit. Use it to find what still needs a unit or a class."
+            "`query` narrows by name, owner or device; missing='unit' lists the number "
+            "points with no unit (an on/off or a state never has one). compact=true gives "
+            "each point only its id, name, class and unit: use it to give units in bulk "
+            "(then set_points with the ids). Use it to find what still needs a unit or a "
+            "class."
         ),
     )
     @guard
@@ -2916,9 +2922,12 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         query: str | None = None,
         missing: str | None = None,
         limit: int = 500,
+        compact: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
-            return ops.model_points(conn, building, query, missing, limit=limit).to_dict()
+            return ops.model_points(
+                conn, building, query, missing, limit=limit, compact=compact
+            ).to_dict()
 
     @server.tool(
         annotations=WRITE,

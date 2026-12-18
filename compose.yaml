@@ -15,7 +15,9 @@ name: plenum
 
 services:
   postgres:
-    image: postgres:17
+    # a fixed release, so that every first look runs the same one. A newer
+    # 17.x reads the same volume; docs/docker.md says how to move
+    image: postgres:17.12
     environment:
       POSTGRES_USER: plenum
       # reachable only from the other containers here: no port is opened
@@ -85,7 +87,8 @@ services:
   #   docker compose --profile analytics up
   clickhouse:
     profiles: ["analytics"]
-    image: clickhouse/clickhouse-server:latest
+    # a long-term support release, fixed like Postgres's above
+    image: clickhouse/clickhouse-server:26.8.69.10
     environment:
       CLICKHOUSE_USER: plenum
       # reachable only from the other containers here: no port is opened

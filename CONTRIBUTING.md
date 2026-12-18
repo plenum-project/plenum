@@ -34,11 +34,33 @@ git clone https://github.com/<your-account>/plenum
 cd plenum
 git remote add upstream https://github.com/plenum-project/plenum
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install -c constraints.txt -e ".[dev]"
 pip install --no-deps -e node/distech
 ```
 
 The last line is the Distech client Plenum learns with; a few tests need it.
+
+`constraints.txt` holds the version of every library Plenum and its extras
+install, the ones the tests last passed with; CI installs with it, and so
+do the runbook, the image and a release (it is attached beside the
+wheels). Refresh it when a library is to move, in a pull request of its
+own or with the change that needs it: in a new, empty venv, install with
+no constraints and every extra, run the full suite, then write what was
+installed:
+
+```bash
+python3 -m venv /tmp/fresh && /tmp/fresh/bin/pip install -U pip
+/tmp/fresh/bin/pip install -e ".[dev,brick,s223,bacnet,distech,modbus,xlsx]"
+/tmp/fresh/bin/pip install --no-deps -e node/distech
+PATH=/tmp/fresh/bin:$PATH pytest
+/tmp/fresh/bin/pip freeze --exclude-editable | grep -viE '^plenum' > /tmp/freeze.txt
+```
+
+Keep the comment at the top of `constraints.txt` and put the list under
+it. Check that it still resolves on the oldest Python Plenum supports
+(`python3.11 -m venv …; pip install --dry-run -c constraints.txt ".[dev]"`).
+A library's next major version (next minor before 1.0) also needs its cap
+in `pyproject.toml` moved, after the tests pass with it.
 
 Tests that touch the database need a throwaway Postgres (16+):
 

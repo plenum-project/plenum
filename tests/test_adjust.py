@@ -17,7 +17,7 @@ from tests.test_point_data import (  # noqa: F401  (fixtures)
     _topic,
     bound,
 )
-from tests.test_points import world  # noqa: F401  (fixture)
+from tests.test_points import ZSP, world  # noqa: F401  (fixture)
 
 
 def _last(db, point):
@@ -253,6 +253,71 @@ def test_points_with_no_unit_are_found_and_given_one_together(bound):  # noqa: F
     again = ops.set_points(db, [dmpr], unit="°F", commit=True)
     assert again.ok and again.unchanged == 1 and not again.changed
     assert ops.set_points(db, [dmpr]).problems == ["say what to set: a class or a unit"]
+
+
+def test_no_unit_lists_only_number_points_and_compact_is_short(bound):  # noqa: F811
+    """0.45.0: missing='unit' listed every point with no unit, an on/off or a
+    state too, which never has one; on a real building the list hardly
+    narrowed and did not match the count beside it. compact=true gives each
+    point its id, name, class and unit only, for MCP, REST and the CLI."""
+    import json
+    from types import SimpleNamespace
+
+    from plenum import cli
+
+    db, b = bound["db"], bound["building"]
+    with db.cursor() as cur:
+        cur.execute("update point set unit = null where id = %s", (bound["zsp"],))
+        # the sensor turned into an on/off: no unit, and none missing
+        cur.execute("update point set unit = null, kind = 'bool' where id = %s", (bound["zat"],))
+    db.commit()
+    r = ops.model_points(db, b, missing="unit")
+    assert [p.id for p in r.points] == [bound["zsp"]] and r.total == r.no_unit == 1
+    assert ops.model_points(db, b).total == 2  # both still listed without the filter
+
+    full = ops.model_points(db, b).to_dict()["points"][0]
+    small = ops.model_points(db, b, missing="unit", compact=True).to_dict()
+    assert small["points"] == [
+        {"id": bound["zsp"], "name": "Zone Air Temperature Setpoint", "class": ZSP, "unit": None}
+    ]
+    assert small["total"] == 1 and len(json.dumps(small["points"][0])) < len(json.dumps(full)) / 2
+
+    from plenum.web import build_app
+    from tests.conftest import TEST_URL, signed_in
+
+    c = signed_in(build_app(TEST_URL))
+    got = c.get("/api/points", params={"building": b, "missing": "unit", "compact": True}).json()
+    assert got["points"] == small["points"]
+
+    import anyio
+    from mcp import Client
+
+    from plenum.mcp_server import build_server
+
+    async def go():
+        async with Client(build_server(TEST_URL)) as a:
+            res = await a.call_tool("points", {"building": b, "missing": "unit", "compact": True})
+            return res.structured_content
+
+    assert anyio.run(go)["points"] == small["points"]
+
+    args = SimpleNamespace(
+        database_url=TEST_URL,
+        action="list",
+        building=b,
+        query=None,
+        no_unit=True,
+        limit=500,
+        compact=True,
+        json=True,
+    )
+    import contextlib
+    import io
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert cli.cmd_points(args) == 0
+    assert json.loads(out.getvalue())["points"] == small["points"]
 
 
 def test_the_help_names_only_controls_the_page_has():

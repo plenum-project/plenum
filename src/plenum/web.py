@@ -1828,9 +1828,14 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     # anyone's; the changes are an operator's (required_role: a write).
     @app.get("/api/points")
     def points_list(
-        building: str | None = None, query: str | None = None, missing: str | None = None
+        building: str | None = None,
+        query: str | None = None,
+        missing: str | None = None,
+        compact: bool = False,
     ):
-        return run(lambda c: ops.model_points(c, building, query, missing).to_dict())
+        return run(
+            lambda c: ops.model_points(c, building, query, missing, compact=compact).to_dict()
+        )
 
     @app.post("/api/points/set")
     def points_set(body: PointsSetIn, request: Request):

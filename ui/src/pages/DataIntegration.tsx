@@ -621,7 +621,7 @@ export default function DataIntegration() {
     const f = q.trim().toLowerCase();
     return (list?.points ?? []).filter(
       (p) =>
-        (!noUnit || !p.unit) &&
+        (!noUnit || (!p.unit && p.kind === "number")) &&
         (!device || p.device === device) &&
         (!f || [p.name, p.owner, p.device, p.device_name, p.class_label].some((v) => (v ?? "").toLowerCase().includes(f))),
     );

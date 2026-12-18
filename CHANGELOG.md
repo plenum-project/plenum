@@ -9,7 +9,9 @@ there and in [`docs/decisions.md`](docs/decisions.md).
 
 From feedback from a second campus modelling: seven changes to how the
 model reads across buildings, what it can hold about an equipment, and
-equipment that no longer runs.
+equipment that no longer runs. Also a short form of the points list, a fix
+to its "no unit" filter, and installs that take the library versions that
+were tested.
 
 ### New: a building in front of a name where buildings mix
 
@@ -77,14 +79,46 @@ it behind **Show out of service**, greyed with the day. The published
 Every change is in Activity. History already stored stays and Trends reads
 it. Exports still include it; the status is not expressed there.
 
+### New: a short form of the points list
+
+`points` (MCP), `GET /api/points` and `plenum points list` take
+`compact=true` (`--compact`): each point is its id, name, class and unit,
+and nothing else. A list of hundreds of points to give units to is then
+short to read; `set_points` takes the ids.
+
+### Fixed: "no unit" listed points that never have one
+
+`points(missing='unit')`, `plenum points list --no-unit` and **No unit** on
+Data integration listed every point with no unit, an on/off or a state
+too. On a building with many of those the list hardly narrowed, and its
+length did not match the count beside it. They list the number points
+with no unit now, the ones counted.
+
+### Changed: installs take the library versions that were tested
+
+- `constraints.txt` at the top of the repository holds the version of
+  every library Plenum and its extras install, as tested for this release.
+  The runbook's install and upgrade lines, the README, the image and CI
+  install with it (`pip install -c constraints.txt …`), and a release
+  attaches it beside the wheels. A new install no longer takes whatever
+  version of a library is newest that day.
+- `pyproject.toml` caps the libraries whose next release could break
+  Plenum: `anthropic` below 3 (2.22 tested), `brickschema` below 0.10 (0.9.0
+  tested) and `pyshifty` below 0.8 (0.7.0 tested).
+- `compose.yaml` runs fixed releases: Postgres 17.12 and ClickHouse
+  26.8.69.10 (a long-term support release), not `17` and `latest`. A first
+  look whose store was made by a newer ClickHouse may need the store's
+  volume removed (`docs/docker.md`).
+
 ### Upgrading
 
-Install the Plenum wheel, run `plenum migrate` (0086 adds the stated loop
-directions, 0087 the equipment status), restart `plenum-web`. Publish the
-mechanical and utilities areas again, and the point data of each building
-that streams, so the store has the new columns. Reconnect an AI client so
-it reads the new tools. The node packages are unchanged but for the
-version number.
+Install the Plenum wheel with the release's `constraints.txt` (`pip install
+-c constraints.txt plenum-0.45.0-py3-none-any.whl`), run `plenum migrate`
+(0086 adds the stated loop directions, 0087 the equipment status), restart
+`plenum-web`. Publish the mechanical and utilities areas again, and the
+point data of each building that streams, so the store has the new columns.
+Reconnect an AI client so it reads the new tools. The node packages are
+unchanged but for the version number.
 
 ## 0.44.2
 

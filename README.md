@@ -262,7 +262,7 @@ named is in `examples/`, so this runs as written:
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 (cd ui && npm ci && npm run build)             # the web app, built into the package
-pip install -e ".[dev]"
+pip install -c constraints.txt -e ".[dev]"     # the library versions Plenum was tested with
 export PLENUM_DATABASE_URL=postgresql://plenum@localhost:5432/plenum   # add :password after the name if the role has one
 
 plenum migrate                                 # create the schema
