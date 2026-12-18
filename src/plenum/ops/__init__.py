@@ -146,6 +146,7 @@ from plenum.ops.mechanical import (
     relate,
     remove_mechanical,
     set_equipment,
+    set_loop_direction,
     set_medium,
     unrelate,
 )
@@ -381,6 +382,7 @@ __all__ = [
     "EquipmentDetailResult",
     "relate",
     "connect_loops",
+    "set_loop_direction",
     "set_equipment",
     "unrelate",
     "tuning_profiles",

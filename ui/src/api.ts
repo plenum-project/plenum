@@ -1252,8 +1252,12 @@ export const api = {
   link: (subject: string, object: string, predicate: "feeds" | "hasPart" = "feeds", remove = false) =>
     post<EditResult>("/api/mechanical/links", { subject, object, predicate, remove }),
   // join a loop to the loop that supplies it, across equipment put on both (0.43.0)
-  connectLoops: (loop: string, supplied_by: string, via: string[]) =>
-    post<EditResult>("/api/mechanical/connect-loops", { loop, supplied_by, via }),
+  // `direction` (0.45.0) states which way the water goes; left out, it is worked out
+  connectLoops: (loop: string, supplied_by: string, via: string[], direction?: LoopDirection | null) =>
+    post<EditResult>("/api/mechanical/connect-loops", { loop, supplied_by, via, direction: direction ?? null }),
+  // which way the water goes between two joined loops; null: worked out again (0.45.0)
+  setLoopDirection: (loop: string, other: string, direction: LoopDirection | null) =>
+    post<EditResult>("/api/mechanical/loop-direction", { loop, other, direction }),
   // what flows along `subject feeds object`; null takes it away
   setMedium: (subject: string, object: string, medium: string | null) =>
     post<EditResult>("/api/mechanical/medium", { subject, object, medium }),
@@ -1453,6 +1457,7 @@ export type MechCollection = {
 // `stated` (0.45.0): a person said which way the water goes, not worked out;
 // `both`: it goes both ways (a building with its own plant that feeds the
 // campus loop and takes from it)
+export type LoopDirection = "supplied_by" | "supplies" | "both";
 export type LoopJoin = { loop: MechRef; via: MechRef[]; stated?: boolean; both?: boolean };
 
 export type MechEquipment = {

@@ -122,3 +122,84 @@ def test_a_loops_sources_are_its_producers_and_its_joints(campus):  # noqa: F811
     assert set(loops[campus["campus"]].sources) == {campus["ch1"], campus["ch2"], campus["ch3"]}
     # the hall takes its water across the exchanger: that is its source side
     assert loops[campus["Hall A loop"]].sources == [campus["hx"]]
+
+
+# --- F. a stated direction on a loop join ------------------------------------
+
+
+def _joins(db, loop_id, under=None):
+    c = next(c for c in ops.mechanical(db, under=under).collections if c.id == loop_id)
+    return (
+        sorted((j["loop"].name, j["stated"], j["both"]) for j in c.supplied_by),
+        sorted((j["loop"].name, j["stated"], j["both"]) for j in c.supplies),
+    )
+
+
+def test_a_stated_direction_wins_and_can_be_cleared(campus):  # noqa: F811
+    db = campus["db"]
+    hall, cw = campus["Hall A loop"], campus["campus"]
+    assert ops.connect_loops(db, hall, cw, campus["hx"], commit=True).committed
+    assert _joins(db, hall) == ([("Campus CHW", False, False)], [])  # worked out
+    # said the other way round: the hall supplies the campus loop
+    dry = ops.set_loop_direction(db, hall, cw, "supplies")
+    assert dry.ok and not dry.committed
+    assert dry.before["direction"] == "worked out"
+    assert dry.after["direction"] == "CHW loop supplies Campus CHW"
+    assert ops.set_loop_direction(db, hall, cw, "supplies", commit=True).committed
+    assert _joins(db, hall) == ([], [("Campus CHW", True, False)])
+    assert _joins(db, cw)[0] == [("CHW loop", True, False)]
+    # the hall's exchanger is now on the campus loop's source side
+    loops = {c.id: c for c in ops.mechanical(db).collections}
+    assert campus["hx"] in loops[cw].sources and campus["hx"] not in loops[hall].sources
+    # the same again is no change; worked_out takes it away
+    assert ops.set_loop_direction(db, hall, cw, "supplies").notes == ["no change"]
+    assert ops.set_loop_direction(db, hall, cw, "worked_out", commit=True).committed
+    assert _joins(db, hall) == ([("Campus CHW", False, False)], [])
+
+
+def test_both_ways(campus):  # noqa: F811
+    db = campus["db"]
+    hall, cw = campus["Hall A loop"], campus["campus"]
+    r = ops.connect_loops(db, hall, cw, campus["hx"], direction="both", commit=True)
+    assert r.committed and r.after["direction"] == "both"
+    assert _joins(db, hall) == ([("Campus CHW", True, True)], [("Campus CHW", True, True)])
+    assert _joins(db, cw) == ([("CHW loop", True, True)], [("CHW loop", True, True)])
+    # with Hall A showing, the plants of the loop that supplies it are still its edge
+    m = ops.mechanical(db, under=campus["Hall A"])
+    assert {e.id for e in m.equipment if e.edge} >= {campus["ch1"], campus["ch2"]}
+
+
+def test_a_direction_needs_a_join_and_a_known_word(campus):  # noqa: F811
+    db = campus["db"]
+    r = ops.set_loop_direction(db, campus["Hall A loop"], campus["campus"], "supplies")
+    assert not r.ok and "not joined" in r.problems[0]
+    r = ops.connect_loops(
+        db, campus["Hall A loop"], campus["campus"], campus["hx"], direction="upstream"
+    )
+    assert not r.ok and "direction" in r.problems[0]
+
+
+def test_the_cli_states_and_clears_a_direction(campus, capsys):  # noqa: F811
+    url = ["--database-url", TEST_URL, "mech"]
+    hall, cw, hx = campus["Hall A loop"], campus["campus"], campus["hx"]
+    assert cli.main([*url, "connect-loops", hall, cw, hx, "--direction", "both"]) == 0
+    assert "supply each other" in capsys.readouterr().out
+    assert cli.main([*url, "loop-direction", hall, cw, "worked_out"]) == 0
+    assert "worked out" in capsys.readouterr().out
+
+
+def test_both_ways_is_published_a_row_each_way(campus):  # noqa: F811
+    from plenum.ops import publish as pub
+    from tests.test_publish import FakeStore
+
+    db, store = campus["db"], FakeStore()
+    hall, cw = campus["Hall A loop"], campus["campus"]
+    assert ops.connect_loops(db, hall, cw, campus["hx"], direction="both", commit=True).committed
+    assert pub.publish(db, "buildings", commit=True, store=store).committed
+    for area in ("spatial", "mechanical"):
+        assert pub.publish(db, area, "Hall A", commit=True, store=store).committed
+    loops = {r["loop_name"]: r for r in store.tables["loop"]}
+    assert loops["CHW loop"]["supplied_by_loop_name"] == "Campus CHW"
+    assert loops["Campus CHW"]["supplied_by_loop_name"] == "CHW loop"
+    for name in ("CHW loop", "Campus CHW"):
+        assert loops[name]["supply_stated"] is True and loops[name]["supply_both_ways"] is True

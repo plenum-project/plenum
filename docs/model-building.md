@@ -117,6 +117,8 @@ are JSON; the schema is published with the server so an agent can read it.
 | `remove_attribute_def KEY [--commit]` (CLI `plenum edit undefine`) | take away a fact the site defined by mistake; its values are kept as facts nobody defined; Plenum's own keys are refused | before (with how many values) |
 | `brick_classes KIND [Q]` | Brick's classes of one kind matching the words; when none does (0.45.0), `message` says there is no such class and `suggestions` are the nearest (close names, or the parent the words name) | the classes, or the suggestions |
 | `find_equipment [TEXT] [--class C] [--under B]` | equipment by name or class, a line each; where the hits are in several buildings each has `display_name` with its building in front (0.45.0) and `building_code` | the page of lines |
+| `connect_loops LOOP SUPPLIED_BY VIA… [--direction supplied_by\|supplies\|both] [--commit]` (CLI `plenum mech connect-loops`) | join a building's loop to a campus loop across equipment put on both (0.43.0); which supplies which is worked out unless `direction` states it (0.45.0, stored) | the links added, and how the direction reads |
+| `set_loop_direction LOOP OTHER DIRECTION [--commit]` (CLI `plenum mech loop-direction`) | state which way the water goes between two joined loops: `supplied_by`, `supplies`, `both`, or `worked_out` to take the statement away (0.45.0). A stated direction wins over what is worked out, in Mechanical, its diagrams, the building's edge and the published `loop` table | before / after, in words |
 
 `TARGET` is an id, a source external id or an exact name; an ambiguous
 name is refused with the candidates. Edits are dry run unless committed,

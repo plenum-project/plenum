@@ -123,7 +123,10 @@ look up what is there before adding: `collections` (the loops and systems),
 (one in full), `fed_by` (what is upstream). A campus (district) loop that
 several buildings take water from is one loop placed on the site, with each
 plant's equipment on it; each building's own loop is joined to it with
-connect_loops across the heat exchanger or entry pumps. `mechanical` returns the whole
+connect_loops across the heat exchanger or entry pumps. Which loop supplies
+which is worked out; where the person says otherwise, or that the water goes
+both ways (a building plant that also feeds the campus loop), state it with
+connect_loops direction=... or set_loop_direction (0.45.0). `mechanical` returns the whole
 building only while it is small; past that it returns a summary that says
 so — never try to read a built-out building whole. A class
 is picked from brick_classes, never invented, and by its `definition`, not
@@ -4346,8 +4349,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "located_in the site), not in a building, and each plant's equipment on it. Never "
             "make a placeholder 'connection' or 'loop piping' equipment. Which loop supplies "
             "which is worked out from what is on them (the side with the chillers or plant); "
-            "the result notes when it reads the other way. Water loops only. Dry run unless "
-            "commit=true."
+            "the result notes when it reads the other way. `direction` states it instead and "
+            "is stored: 'supplied_by' (loop takes water from the other), 'supplies', or "
+            "'both' (a building with its own plant that feeds the campus loop and takes from "
+            "it); leave it out to have it worked out. Only state what the person says. Water "
+            "loops only. Dry run unless commit=true."
         ),
     )
     @guard
@@ -4355,12 +4361,46 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         loop: str,
         supplied_by: str,
         via: list[str],
+        direction: str | None = None,
         note: str | None = None,
         commit: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.connect_loops(
-                conn, loop, supplied_by, via, by="agent", note=note, commit=commit
+                conn,
+                loop,
+                supplied_by,
+                via,
+                by="agent",
+                note=note,
+                commit=commit,
+                direction=direction,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Say which way the water goes between two loops already joined with "
+            "connect_loops: set_loop_direction(loop, other, direction). direction is "
+            "'supplied_by' (loop takes its water from other), 'supplies' (the other way), "
+            "'both' (each supplies the other) or 'worked_out' to take the statement away "
+            "and let Plenum work it out again. A stated direction wins over what Plenum works "
+            "out, everywhere: Mechanical, its diagrams, the building's edge and the published "
+            "loop table (supply_stated, supply_both_ways). Only state what the person says. "
+            "Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_loop_direction(
+        loop: str,
+        other: str,
+        direction: str = "worked_out",
+        note: str | None = None,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_loop_direction(
+                conn, loop, other, direction, by="agent", note=note, commit=commit
             ).to_dict()
 
     @server.tool(

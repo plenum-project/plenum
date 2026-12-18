@@ -10,6 +10,8 @@ import {
   setScreenContext,
   type ClassOption,
   type EditResult,
+  type LoopDirection,
+  type LoopJoin,
   type MechCollection,
   type MechEquipment,
   type MechPoint,
@@ -280,6 +282,15 @@ export function SpaceLeaf({
         : null}
     </>
   );
+}
+
+// a loop's joins to other loops, once each: where its water comes from, where
+// it goes, and (0.45.0) both ways, as one line
+function joinsOf(c: MechCollection): (LoopJoin & { side: "from" | "to" })[] {
+  const out: (LoopJoin & { side: "from" | "to" })[] = [];
+  for (const j of c.supplied_by ?? []) out.push({ ...j, side: "from" });
+  for (const j of c.supplies ?? []) if (!(j.both && out.some((o) => o.loop.id === j.loop.id))) out.push({ ...j, side: "to" });
+  return out;
 }
 
 export function EquipmentRow({
@@ -785,6 +796,7 @@ export default function Mechanical() {
   >(null);
   // Connect to a supplying loop (0.43.0): the loop chosen, while its joint is picked
   const [supplier, setSupplier] = useState<{ id: string; name: string } | null>(null);
+  const [joinWay, setJoinWay] = useState<LoopDirection | "">(""); // stated on the join; "" worked out (0.45.0)
   // the Equipment tab: by what feeds what, or by HVAC zone
   const [by, setBy] = useState<"feeds" | "zones" | "types">(() => {
     const v = localStorage.getItem(BY_KEY);
@@ -1943,9 +1955,10 @@ export default function Mechanical() {
                       <>
                         <h3>Campus water</h3>
                         <ul className="links">
-                          {(coll.supplied_by ?? []).map((j) => (
-                            <li key={"s" + j.loop.id}>
-                              Supplied from <a
+                          {joinsOf(coll).map((j) => (
+                            <li key={j.loop.id}>
+                              {j.both ? "Both ways with" : j.side === "from" ? "Supplied from" : "Supplies"}{" "}
+                              <a
                                 href="#"
                                 onClick={(e) => {
                                   e.preventDefault();
@@ -1953,22 +1966,33 @@ export default function Mechanical() {
                                 }}
                               >
                                 {j.loop.name}
-                              </a> across{" "}
-                              {j.via.map((v) => v.name).join(", ")}
-                            </li>
-                          ))}
-                          {(coll.supplies ?? []).map((j) => (
-                            <li key={"d" + j.loop.id}>
-                              Supplies <a
-                                href="#"
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  select(j.loop.id, false);
-                                }}
+                              </a>{" "}
+                              across {j.via.map((v) => v.name).join(", ")}{" "}
+                              <span
+                                className="muted small"
+                                data-tip={j.stated ? "a person said which way the water goes" : "Plenum worked it out: the side with the chillers or the plant, else the one reaching more buildings"}
                               >
-                                {j.loop.name}
-                              </a> across{" "}
-                              {j.via.map((v) => v.name).join(", ")}
+                                ({j.stated ? "stated" : "worked out"})
+                              </span>
+                              {canEdit ? (
+                                <select
+                                  className="small"
+                                  aria-label="which way the water goes"
+                                  data-tip="which way the water goes: what you say wins over what Plenum works out"
+                                  disabled={busy}
+                                  value={!j.stated ? "" : j.both ? "both" : j.side === "from" ? "supplied_by" : "supplies"}
+                                  onChange={(e) =>
+                                    void run(() =>
+                                      api.setLoopDirection(coll.id, j.loop.id, (e.target.value || null) as LoopDirection | null),
+                                    )
+                                  }
+                                >
+                                  <option value="">worked out</option>
+                                  <option value="supplied_by">{j.loop.name} supplies this loop</option>
+                                  <option value="supplies">this loop supplies {j.loop.name}</option>
+                                  <option value="both">both ways</option>
+                                </select>
+                              ) : null}
                             </li>
                           ))}
                         </ul>
@@ -1991,6 +2015,20 @@ export default function Mechanical() {
                           <div className="note-inline">
                             Joined to {supplier.name} across: the heat exchanger, or the pumps or valve its water enters
                             through. It goes on both loops.
+                            <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                              <span className="muted small">which way</span>
+                              <select
+                                className="small"
+                                aria-label="which way the water goes"
+                                value={joinWay}
+                                onChange={(e) => setJoinWay(e.target.value as LoopDirection | "")}
+                              >
+                                <option value="">worked out by Plenum</option>
+                                <option value="supplied_by">{supplier.name} supplies this loop</option>
+                                <option value="supplies">this loop supplies {supplier.name}</option>
+                                <option value="both">both ways</option>
+                              </select>
+                            </div>
                           </div>
                           <EquipmentPicker
                             options={withWhere((data?.equipment ?? []).filter((e) => !e.edge))}
@@ -2003,7 +2041,9 @@ export default function Mechanical() {
                               const from = supplier.id;
                               setPicking(null);
                               setSupplier(null);
-                              void run(() => api.connectLoops(coll.id, from, [o.id]));
+                              const way = joinWay || null;
+                              setJoinWay("");
+                              void run(() => api.connectLoops(coll.id, from, [o.id], way));
                             }}
                           />
                         </>

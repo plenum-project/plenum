@@ -603,6 +603,17 @@ class ConnectLoopsIn(BaseModel):
     loop: str
     supplied_by: str
     via: list[str]
+    direction: str | None = None  # 0.45.0: supplied_by | supplies | both; None: worked out
+    commit: bool = True
+
+
+class LoopDirectionIn(BaseModel):
+    """Which way the water goes between two joined loops (0.45.0): supplied_by,
+    supplies, both, or worked_out (None) to let Plenum work it out."""
+
+    loop: str
+    other: str
+    direction: str | None = None
     commit: bool = True
 
 
@@ -2074,7 +2085,21 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     def mechanical_connect_loops(body: ConnectLoopsIn, request: Request):
         return run(
             lambda c: ops.connect_loops(
-                c, body.loop, body.supplied_by, body.via, by=_who(request), commit=body.commit
+                c,
+                body.loop,
+                body.supplied_by,
+                body.via,
+                by=_who(request),
+                commit=body.commit,
+                direction=body.direction,
+            ).to_dict()
+        )
+
+    @app.post("/api/mechanical/loop-direction")
+    def mechanical_loop_direction(body: LoopDirectionIn, request: Request):
+        return run(
+            lambda c: ops.set_loop_direction(
+                c, body.loop, body.other, body.direction, by=_who(request), commit=body.commit
             ).to_dict()
         )
 

@@ -259,7 +259,14 @@ A campus (district) chilled water loop runs from central plants to many building
 2. Put each plant on it: Each chiller plant, in the building it is really in, goes on the campus loop.
 3. Join each building's own loop to it: Select the building's chilled water loop and click **Connect to a supplying loop…**. Choose the campus loop and the equipment the two loops share: the building's heat exchanger, or, where the campus water runs straight through the building, its entry pumps or valve. That equipment is put on both loops. That is the whole join.
 
-Plenum works out which loop supplies which: the side with the chillers or the plant on it supplies the other. When neither has one, the loop reaching more buildings supplies. The loop's details show **Supplied from** Campus CHW **across** HX-1, and the campus loop lists the loops it **Supplies**.
+Plenum works out which loop supplies which: the side with the chillers or the plant on it supplies the other. When neither has one, the loop reaching more buildings supplies. The loop's details show **Supplied from** Campus CHW **across** HX-1, and the campus loop lists the loops it **Supplies**. Each line says whether it was *worked out* or *stated*.
+
+When Plenum reads it wrong, or the water goes both ways, say which way:
+
+- When you connect: the connect form has **which way**: worked out by Plenum (the default), the other loop supplies this one, this loop supplies the other, or both ways.
+- On a loop already joined: under **Campus water**, choose from the list beside the join.
+- **Both ways** is for a building with its own plant that feeds the campus loop and also takes from it. Each loop then lists the other as **Both ways with**, and on the diagram the equipment they are joined across is on the source side of both loops, marked "⇄".
+- What you state wins over what Plenum works out, everywhere: the details, the diagram, the building's edge and what is published. Choose *worked out* to take your statement away.
 
 With one building showing:
 
@@ -267,7 +274,7 @@ With one building showing:
 - The plants on the campus loop are listed greyed, with their building in front ("Plant 2 CH-1"), so you can see where the water comes from. Nothing beyond them is shown: the rest of the campus is not pulled into this building.
 - The campus loop shows too, because this building's equipment is on it.
 
-When published, the campus loop is one row with no building, whichever buildings are published; each building's loop row names the loop that supplies it and the equipment it is joined across.
+When published, the campus loop is one row with no building, whichever buildings are published; each building's loop row names the loop that supplies it and the equipment it is joined across, and says whether that was stated. When the water goes both ways, each loop's row names the other.
 
 This works the same for a campus hot water or condenser water loop. Air loops are not joined this way.
 
@@ -345,7 +352,7 @@ The list at the top left chooses the loop. The diagram draws the equipment on th
 
 A water loop is drawn as a ring:
 
-- The source side is on the left: what makes the loop's water (a chiller, a boiler, a heat pump, a plant), the equipment the loop takes water across from a loop that supplies it (a heat exchanger, entry pumps, labelled "from Campus CHW"), and anything else on the loop that nothing else on the loop feeds. A plant is on the source side whether or not it has a *feeds* link: on a campus loop, every plant is drawn there, not beside the loads.
+- The source side is on the left: what makes the loop's water (a chiller, a boiler, a heat pump, a plant), the equipment the loop takes water across from a loop that supplies it (a heat exchanger, entry pumps, labelled "from Campus CHW", or "⇄ Campus CHW" when the water goes both ways), and anything else on the loop that nothing else on the loop feeds. A plant is on the source side whether or not it has a *feeds* link: on a campus loop, every plant is drawn there, not beside the loads.
 - A supply line runs along the top. Every other equipment on the loop hangs from it.
 - A return line runs along the bottom, back into the sources.
 - The lines are the loop itself. They are not single *feeds* links, so links are not drawn or removed on a water loop's picture; do that in the middle pane.

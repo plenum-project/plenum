@@ -213,26 +213,54 @@ def _family(kinds: set[str]) -> str | None:
     return carries or ("water" if "Water_Loop" in kinds else None)
 
 
-def supply_pairs(
+@dataclass
+class Join:
+    """Two loops joined by equipment on both (0.43.0): `up` supplies `down`
+    across `via`. `stated` (0.45.0): a person said which way, and it is not
+    worked out; `both`: the water goes both ways (each supplies the other)."""
+
+    up: str
+    down: str
+    via: list[str]
+    stated: bool = False
+    both: bool = False
+
+
+DIRECTIONS = ("supplied_by", "supplies", "both")
+
+
+def loop_joins(
     members: dict[str, set[str]],
     family: dict[str, str | None],
     producers: set[str],
     spans: dict[str, int],
-) -> list[tuple[str, str, list[str]]]:
+    stated: dict[frozenset[str], tuple[str, str, bool]] | None = None,
+) -> list[Join]:
     """Which loop supplies which (0.43.0), from what is there: two loops of
     one water medium that share equipment (a heat exchanger, a building's
     entry pumps) are joined by it. The one with producing equipment (a
     chiller, a plant) of its own supplies the other; when both or neither
     have, the one reaching more buildings supplies; a tie says nothing.
-    -> [(supplier, supplied, joint equipment ids)]"""
+
+    A direction a person stated for the pair (0.45.0, `stated`: pair ->
+    (supplier, supplied, both ways)) wins over all of that, for any two
+    loops that are joined."""
+    stated = stated or {}
     out = []
-    loops = sorted(lp for lp in members if family.get(lp))
+    loops = sorted(members)
     for i, a in enumerate(loops):
         for b in loops[i + 1 :]:
-            if family[a] != family[b] and "water" not in (family[a], family[b]):
+            said = stated.get(frozenset((a, b)))
+            if said is None and not (family.get(a) and family.get(b)):
                 continue
             via = members[a] & members[b]
             if not via:
+                continue
+            if said is not None:
+                up, down, both = said
+                out.append(Join(up, down, sorted(via), stated=True, both=both))
+                continue
+            if family[a] != family[b] and "water" not in (family[a], family[b]):
                 continue
             pa, pb = bool((members[a] - via) & producers), bool((members[b] - via) & producers)
             if pa != pb:
@@ -241,8 +269,32 @@ def supply_pairs(
                 up, down = (a, b) if spans.get(a, 0) > spans.get(b, 0) else (b, a)
             else:
                 continue
-            out.append((up, down, sorted(via)))
+            out.append(Join(up, down, sorted(via)))
     return out
+
+
+def supply_pairs(
+    members: dict[str, set[str]],
+    family: dict[str, str | None],
+    producers: set[str],
+    spans: dict[str, int],
+    stated: dict[frozenset[str], tuple[str, str, bool]] | None = None,
+) -> list[tuple[str, str, list[str]]]:
+    """`loop_joins` as pairs: [(supplier, supplied, joint equipment ids)]. A
+    join both ways is two pairs, one each way."""
+    out = []
+    for j in loop_joins(members, family, producers, spans, stated):
+        out.append((j.up, j.down, j.via))
+        if j.both:
+            out.append((j.down, j.up, j.via))
+    return out
+
+
+def stated_directions(cur: psycopg.Cursor) -> dict[frozenset[str], tuple[str, str, bool]]:
+    """The directions people stated on loop joins (0.45.0): pair -> (supplier,
+    supplied, both ways)."""
+    cur.execute("select supplier_id::text, supplied_id::text, both_ways from loop_supply")
+    return {frozenset((s, d)): (s, d, both) for s, d, both in cur.fetchall()}
 
 
 def _producers(cur: psycopg.Cursor, curies: dict[str, str]) -> set[str]:
@@ -734,17 +786,27 @@ def mechanical(
             for lid, ms in loop_members.items()
         }
         family = {c.id: _family(kinds.get(c.curie, set())) for c in colls.values() if c.is_loop}
-        for up, down, via in supply_pairs(loop_members, family, producers, spans):
-            u, d = colls[up], colls[down]
+        for j in loop_joins(loop_members, family, producers, spans, stated_directions(cur)):
+            u, d = colls[j.up], colls[j.down]
             joints = [
-                Ref(v, by_id[v].name, by_id[v].curie, "equipment", by_id[v].label) for v in via
+                Ref(v, by_id[v].name, by_id[v].curie, "equipment", by_id[v].label)
+                for v in j.via
+                if v in by_id
             ]
-            d.supplied_by.append(
-                {"loop": Ref(u.id, u.name, u.curie, "collection", u.label), "via": joints}
-            )
-            u.supplies.append(
-                {"loop": Ref(d.id, d.name, d.curie, "collection", d.label), "via": joints}
-            )
+
+            def said(c: Collection, j: Join = j, joints: list[Ref] = joints) -> dict[str, Any]:
+                return {
+                    "loop": Ref(c.id, c.name, c.curie, "collection", c.label),
+                    "via": joints,
+                    "stated": j.stated,  # a person said which way (0.45.0)
+                    "both": j.both,  # the water goes both ways
+                }
+
+            d.supplied_by.append(said(u))
+            u.supplies.append(said(d))
+            if j.both:
+                u.supplied_by.append(said(d))
+                d.supplies.append(said(u))
 
         keep, keep_colls = set(by_id), set(colls)
         inside: set[str] = set()
@@ -1486,6 +1548,7 @@ def connect_loops(
     by: str | None = None,
     note: str | None = None,
     commit: bool = False,
+    direction: str | None = None,
 ) -> EditResult:
     """Join a loop to the loop that supplies it (0.43.0): a building's chilled
     water loop to the campus loop, across a heat exchanger or directly. Brick
@@ -1494,9 +1557,20 @@ def connect_loops(
     through: the building's pumps or valve) is put on both loops. Which loop
     supplies which is worked out from what is on them (the side with the
     chillers or the plant); the result says so, and notes when that reads the
-    other way from `supplied_by`."""
+    other way from `supplied_by`.
+
+    `direction` (0.45.0) states it instead, and is stored: `supplied_by`
+    (`loop` takes its water from the other), `supplies` (the other way),
+    `both` (each supplies the other: a building with its own plant that
+    feeds the campus loop and takes from it). Left out, nothing is stated
+    and it is worked out; `set_loop_direction` changes it later."""
     result = EditResult(action="connect_loops")
     joints = [via] if isinstance(via, str) else list(via)
+    if direction is not None and direction not in DIRECTIONS:
+        result.problems.append(
+            f"direction is one of {', '.join(DIRECTIONS)}, or left out to work it out"
+        )
+        return _finish(conn, result, commit)
     with conn.cursor() as cur:
         try:
             lid, lname, lcurie = _resolve(cur, loop, kinds=_COLL)
@@ -1541,21 +1615,127 @@ def connect_loops(
                     return _finish(conn, result, commit)
                 added += 1
         result.after["links_added"] = added
-        if not added:
+        if direction is not None:
+            changed = _state_direction(cur, lid, sid, direction, by)
+            result.after["direction"] = direction
+            if changed:
+                _log(cur, lid, "set_loop_direction", {}, {"direction": direction}, by, note)
+        if not added and (direction is None or not changed):
             result.notes.append(f"{lname} and {sname} were already joined that way")
-    if not result.problems and added:
+    if not result.problems and added and direction is None:
         # read it back the way Mechanical will show it
         pairs = {(up, down) for up, down, _ in _supply_pairs_now(conn)}
-        if (lid, sid) in pairs:
+        if (lid, sid) in pairs and (sid, lid) in pairs:
+            result.notes.append(f"stated earlier: {lname} and {sname} supply each other")
+        elif (lid, sid) in pairs:
             result.notes.append(
                 f"Plenum reads {lname} as the supplying side: it has the producing "
-                "equipment (a chiller or a plant) or reaches more buildings"
+                "equipment (a chiller or a plant) or reaches more buildings. If that is "
+                "wrong, state the direction (direction='supplied_by', or 'both')"
             )
         elif (sid, lid) not in pairs:
             result.notes.append(
                 "joined; neither loop has a chiller or plant on it and they reach as many "
-                "buildings, so Plenum does not say which supplies which"
+                "buildings, so Plenum does not say which supplies which: state it with "
+                "direction='supplied_by'"
             )
+    return _finish(conn, result, commit)
+
+
+def _state_direction(
+    cur: psycopg.Cursor, loop_id: str, other_id: str, direction: str | None, by: str | None
+) -> bool:
+    """Store (or with None clear) the stated direction of a pair. -> changed"""
+    cur.execute(
+        "select supplier_id::text, supplied_id::text, both_ways from loop_supply "
+        "where least(supplier_id, supplied_id) = least(%(a)s::uuid, %(b)s::uuid) "
+        "and greatest(supplier_id, supplied_id) = greatest(%(a)s::uuid, %(b)s::uuid)",
+        {"a": loop_id, "b": other_id},
+    )
+    row = cur.fetchone()
+    if direction is None:
+        if row is None:
+            return False
+        cur.execute("delete from loop_supply where supplier_id = %s and supplied_id = %s", row[:2])
+        return True
+    up, down = (other_id, loop_id) if direction in ("supplied_by", "both") else (loop_id, other_id)
+    want = (up, down, direction == "both")
+    if row is not None and (tuple(row) == want or (row[2] and want[2])):
+        return False
+    if row is not None:
+        cur.execute("delete from loop_supply where supplier_id = %s and supplied_id = %s", row[:2])
+    cur.execute(
+        "insert into loop_supply (supplier_id, supplied_id, both_ways, stated_by) "
+        "values (%s, %s, %s, %s)",
+        (*want, by),
+    )
+    return True
+
+
+def _direction_words(lname: str, oname: str, row: tuple[str, str, bool] | None, lid: str) -> str:
+    if row is None:
+        return "worked out"
+    if row[2]:
+        return f"both ways: {lname} and {oname} supply each other"
+    return f"{oname} supplies {lname}" if row[1] == lid else f"{lname} supplies {oname}"
+
+
+def set_loop_direction(
+    conn: psycopg.Connection,
+    loop: str,
+    other: str,
+    direction: str | None = None,
+    by: str | None = None,
+    note: str | None = None,
+    commit: bool = False,
+) -> EditResult:
+    """Say which way the water goes between two joined loops (0.45.0):
+    `supplied_by` (`loop` takes its water from `other`), `supplies` (the
+    other way) or `both` (each supplies the other: a building plant that
+    feeds the campus loop and takes from it). A stated direction wins over
+    what Plenum works out. `direction` None (or `worked_out`) takes the
+    statement away, and Plenum works it out again. The two loops must
+    already be joined (`connect_loops`)."""
+    result = EditResult(action="set_loop_direction")
+    if direction in ("", "worked_out", "auto"):
+        direction = None
+    if direction is not None and direction not in DIRECTIONS:
+        result.problems.append(
+            f"direction is one of {', '.join(DIRECTIONS)}, or worked_out to clear it"
+        )
+        return _finish(conn, result, commit)
+    with conn.cursor() as cur:
+        try:
+            lid, lname, lcurie = _resolve(cur, loop, kinds=_COLL)
+            oid, oname, _ = _resolve(cur, other, kinds=_COLL)
+        except (ValueError, Ambiguous) as exc:
+            result.problems.append(str(exc))
+            return _finish(conn, result, commit)
+        result.target = Sample(lid, lname, lcurie)
+        if lid == oid:
+            result.problems.append(f"{lname} cannot supply itself")
+            return _finish(conn, result, commit)
+        cur.execute(
+            "select count(*) from relationship a join relationship b on b.object_id = a.object_id "
+            "where a.subject_id = %s and b.subject_id = %s and a.predicate = any(%s) "
+            "and b.predicate = any(%s)",
+            (lid, oid, list(PARTS), list(PARTS)),
+        )
+        if not cur.fetchone()[0]:
+            result.problems.append(
+                f"{lname} and {oname} are not joined: join them first (connect_loops), "
+                "across the equipment both are on"
+            )
+            return _finish(conn, result, commit)
+        was = stated_directions(cur).get(frozenset((lid, oid)))
+        result.before = {"direction": _direction_words(lname, oname, was, lid)}
+        changed = _state_direction(cur, lid, oid, direction, by)
+        now = stated_directions(cur).get(frozenset((lid, oid)))
+        result.after = {"direction": _direction_words(lname, oname, now, lid)}
+        if not changed:
+            result.notes.append("no change")
+            return _finish(conn, result, commit)
+        _log(cur, lid, "set_loop_direction", result.before, result.after, by, note)
     return _finish(conn, result, commit)
 
 
@@ -1593,8 +1773,9 @@ def _supply_pairs_now(conn: psycopg.Connection) -> list[tuple[str, str, list[str
             "where b.curie in ('rec:Building', 'rec:Hospital')"
         )
         home = dict(cur.fetchall())
+        stated = stated_directions(cur)
     spans = {c: len({home[e] for e in m if e in home}) for c, m in members.items()}
-    return supply_pairs(members, family, producers, spans)
+    return supply_pairs(members, family, producers, spans, stated)
 
 
 def unrelate(

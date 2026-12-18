@@ -207,8 +207,10 @@ rows.
 | `medium` | `air`, `chilled water`, `hot water`, `domestic water`, …, from the class |
 | `building_id`, `building_code`, `building_name` | The building it is associated with; names repeat across buildings. Null for a campus loop placed on the site: one row, whichever buildings it reaches |
 | `part_of_id`, `part_of_name` | The system it is a part of |
-| `supplied_by_loop_id`, `supplied_by_loop_name` | The loop that supplies this one (the campus loop a building's loop takes its water from), worked out from what is on them: the side with the chillers or plant, else the one reaching more buildings |
+| `supplied_by_loop_id`, `supplied_by_loop_name` | The loop that supplies this one (the campus loop a building's loop takes its water from): as a person stated it, else worked out from what is on them (the side with the chillers or plant, else the one reaching more buildings). With several, the first by name |
 | `via_equipment_id`, `via_equipment_name` | The equipment the two loops are joined across (a heat exchanger, entry pumps): it is on both. With several, the first by name; `loop_member` lists each |
+| `supply_stated` | True when a person stated the direction (0.45.0), false when Plenum worked it out. Null when no loop supplies this one |
+| `supply_both_ways` | True when the water goes both ways between the two loops (a building with its own plant that feeds the campus loop and takes from it). Then each loop's row names the other as its supplier: a row in each direction, with no new table. Null when no loop supplies this one |
 
 **`loop_member`** — one row per equipment on a loop or system.
 

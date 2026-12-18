@@ -2978,9 +2978,19 @@ def cmd_mech(args: argparse.Namespace) -> int:
             verb = "has as a part" if args.part else "feeds"
             text = f"{args.subject} {'' if a == 'link' else 'no longer '}{verb} {args.object}"
         elif a == "connect-loops":
-            r = ops.connect_loops(conn, args.loop, args.supplied_by, args.via, **kw)
+            r = ops.connect_loops(
+                conn, args.loop, args.supplied_by, args.via, direction=args.direction, **kw
+            )
             via = ", ".join(r.after.get("via", [])) if r.after else ""
-            text = f"{args.loop} takes its water from {args.supplied_by} across {via}"
+            text = {
+                "supplies": f"{args.loop} supplies {args.supplied_by}",
+                "both": f"{args.loop} and {args.supplied_by} supply each other",
+            }.get(args.direction or "", f"{args.loop} takes its water from {args.supplied_by}")
+            text += f" across {via}"
+            text += "".join(f"\n  {n}" for n in r.notes)
+        elif a == "loop-direction":
+            r = ops.set_loop_direction(conn, args.loop, args.other, args.direction, **kw)
+            text = f"{args.loop} and {args.other}: " + str((r.after or {}).get("direction", ""))
             text += "".join(f"\n  {n}" for n in r.notes)
         elif a == "medium":
             r = ops.set_medium(conn, args.subject, args.object, args.medium, **kw)
@@ -4721,8 +4731,23 @@ def main(argv: list[str] | None = None) -> int:
         "enters through) goes on both loops",
     )
     c.add_argument("loop")
-    c.add_argument("supplied_by")
+    c.add_argument("supplied_by", help="the other loop (the campus loop)")
     c.add_argument("via", nargs="+")
+    c.add_argument(
+        "--direction",
+        choices=["supplied_by", "supplies", "both"],
+        help="state which way the water goes (stored; wins over what Plenum works out): "
+        "LOOP is supplied_by the other, supplies it, or both ways. Left out: worked out",
+    )
+    c.add_argument("--dry-run", action="store_true")
+    c = ms.add_parser(
+        "loop-direction",
+        help="state which way the water goes between two joined loops, or with worked_out "
+        "let Plenum work it out again",
+    )
+    c.add_argument("loop")
+    c.add_argument("other")
+    c.add_argument("direction", choices=["supplied_by", "supplies", "both", "worked_out"])
     c.add_argument("--dry-run", action="store_true")
     c = ms.add_parser(
         "medium",
