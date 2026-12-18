@@ -394,7 +394,8 @@ def test_panel_agent_reads_only_the_uploads_folder(db, tmp_path):
     for t in anyio.run(agent.tools):
         for arg in t["input_schema"].get("properties", {}):
             if any(w in arg for w in ("file", "path", "dir", "folder")) or arg == "out":
-                assert arg in PATH_ARGS or arg == "device_path", (t["name"], arg)
+                # device_path is a device's name; direction (0.45.0) a loop join's way
+                assert arg in PATH_ARGS or arg in ("device_path", "direction"), (t["name"], arg)
 
 
 def test_the_panel_builds_its_agent_on_the_uploads_folder(db, monkeypatch, tmp_path):
