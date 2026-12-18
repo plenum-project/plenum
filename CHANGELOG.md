@@ -112,13 +112,18 @@ with no unit now, the ones counted.
 
 ### Upgrading
 
-Install the Plenum wheel with the release's `constraints.txt` (`pip install
--c constraints.txt plenum-0.45.0-py3-none-any.whl`), run `plenum migrate`
-(0086 adds the stated loop directions, 0087 the equipment status), restart
-`plenum-web`. Publish the mechanical and utilities areas again, and the
-point data of each building that streams, so the store has the new columns.
-Reconnect an AI client so it reads the new tools. The node packages are
-unchanged but for the version number.
+1. Install the Plenum wheel with the release's `constraints.txt`:
+   `pip install -c constraints.txt plenum-0.45.0-py3-none-any.whl`
+2. Run `plenum migrate` (0086 adds the stated loop directions, 0087 the
+   equipment status).
+3. Restart `plenum-web`.
+4. Run `plenum publish changed`. It is a dry run and lists the mechanical
+   and utilities areas whose published tables gain the new columns. Then
+   run `plenum publish changed --commit` to publish them. Point data needs
+   no publishing again.
+5. Reconnect an AI client so it reads the new tools.
+
+The node packages are unchanged but for the version number.
 
 ## 0.44.2
 
