@@ -68,6 +68,35 @@ run for the others: the run checks what reached the store, and the failed
 building has nothing new. They are left out only when nothing could be sent
 (the store did not answer) or another send is at work.
 
+**A run at scale (0.45.3).** Seen on an install whose checks had stopped
+for 22 hours: the first run took one building's 22 hours as one window,
+held one transaction for over half an hour writing its findings one
+statement at a time, and the five-minute send behind it in the same timer
+job fell 35 minutes behind. Now:
+
+- A window's findings are written together, a statement for all its new
+  ones and one for all its changed ones, not one a finding. What is kept
+  is the same.
+- A building that is behind is checked in pieces of six hours (`_PIECE`),
+  the newest last. Each piece commits and moves the building's
+  `checked_through`, so a run that stops loses one piece at most and the
+  progress shows on the page. A piece reads the hours before it too, as a
+  day did, for the longest check, so the pieces find what one window would
+  have. An older range asked for by a person (`check_range`) is still read
+  a day at a time.
+- The run's time is looked at between a building's pieces, not only
+  between buildings: when a building's share is spent, it stops after the
+  piece it is on and the next run goes on. Once the run's whole time is
+  spent no other building is started; the buildings checked longest ago go
+  first in every run, so the one left out goes first next time.
+- A run that ended on its time is recorded as a run that worked, with how
+  many buildings are left (Diagnostics: *worked, more to do*), so a long
+  catch-up does not read as checks that have stopped.
+- `plenum publish stream` gives the virtual points and the checks only
+  what is left of its whole time (`--total-seconds`, 270 by default, under
+  the timer's five minutes), each at most `--quality-seconds` and never
+  less than ten seconds. The send goes first and has its own `--seconds`.
+
 ## What Plenum looks for
 
 Five checks. Each runs on a point's finished values, as they are in

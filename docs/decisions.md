@@ -5102,3 +5102,36 @@ got there.
     and what it takes to act (ids, names, the suggested sensor's id; the
     first 20 pairs) unless `detail=true`. The web page and the command
     line's `--json` keep the whole rows.
+
+- **2026-12-19, 0.45.3: the checks stay in the send's timer job, inside a
+  time the send leaves them.**
+  - Seen on a real install after the checks had been stopped for 22 hours:
+    the first run took one building's 22 hours as one window and held one
+    transaction for over 30 minutes, writing its findings one insert at a
+    time. The send, the virtual points and the checks are one oneshot
+    process on a five-minute timer, so no send could start, and the store
+    fell 35 minutes behind.
+  - Kept: one timer job. A second timer for the checks would let the send
+    run while they work, but it is a second unit to install on every host,
+    and two jobs reading what the other just wrote. Bounding the checks
+    does the same with nothing to install.
+  - Each run of the checks is bounded: a window's findings are written in
+    one statement for the new and one for the changed; a building behind
+    is checked in pieces of six hours, each committed with its
+    `checked_through`; the run's time is looked at between pieces, and no
+    building is started once it is spent (those checked longest ago go
+    first). One piece is the most a run can overrun by.
+  - `plenum publish stream` gives the virtual points and the checks what is
+    left of `--total-seconds` (270) after the send, each at most
+    `--quality-seconds` and at least ten seconds, so a slow check costs the
+    next send nothing. If that is ever not enough (a piece of six hours
+    that itself takes minutes), the next step is a separate timer for the
+    checks; not built.
+  - A run that ended on its time worked: it is recorded, with "more to do"
+    and how many buildings are left, and Diagnostics reads it as *worked,
+    more to do*, not as checks that stopped.
+  - Pieces of six hours, not smaller: each piece reads the 25 hours before
+    it again for the longest check (a day's flatline), so an hour a piece
+    would read the store 26 times over. The first 30-day look-back takes
+    about two and a half times the reading it took a day at a time; it is
+    done once a building.

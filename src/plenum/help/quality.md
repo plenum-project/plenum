@@ -6,6 +6,8 @@ Whether the equipment behaved well (a valve hunting, a setpoint not met) is faul
 
 The checks run after each send to the store, every few minutes, on what was sent. When one building's send fails, the other buildings are still checked; the failed building is checked once its samples reach the store.
 
+A building that is behind (new to the checks, or after the checks were stopped) is caught up a few hours at a time, over several runs, so that the send to the store is never held up behind it. What each run got through is kept, and its page shows how far it has been checked. Diagnostics shows such a run as *worked, more to do*.
+
 ## What Plenum looks for
 
 - **Missing**: a sample that was due did not arrive. What is due comes from how the point is kept (**Settings**, Sampling rules): a point kept every minute is due every minute; a point kept on change is due at least once each heartbeat. A gap of three intervals or more is a finding.

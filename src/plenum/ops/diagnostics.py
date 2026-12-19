@@ -1364,10 +1364,16 @@ def report(
                     rows.append(Row("Of", st.last_scope))
                 if st.gap_s:
                     rows.append(Row("Runs every", _ago(st.gap_s)))
+                # a checks run that ended on its time worked, with more to do (0.45.3)
+                more = (st.last_scope or "").startswith(jobs.MORE_TO_DO)
                 rows.append(
                     Row(
                         "Result",
-                        f"failed: {st.last_error}" if st.last_error else "worked",
+                        f"failed: {st.last_error}"
+                        if st.last_error
+                        else "worked, more to do"
+                        if more
+                        else "worked",
                         bool(st.last_error),
                     )
                 )

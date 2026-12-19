@@ -168,7 +168,7 @@ or back to Plenum's own:
 | A node | has not reported for | 10 minutes |
 | The analytics store | has not answered for ten minutes | — |
 | Freshness | the newest sample in the store for a streaming building, from the points Plenum reads itself, is older than | 15 minutes |
-| A scheduled job | failed; took longer than the time between its runs; or has not run for three times that | its own |
+| A scheduled job | failed; took longer than the time between its runs; or has not run for three times that. A data quality run that ended on its time with buildings left to catch up is not a failure: its Result reads *worked, more to do* (0.45.3) | its own |
 | Postgres connections | more in use than | 80% of the most allowed |
 
 A crossed line is a warning while it is crossed and goes away by itself.

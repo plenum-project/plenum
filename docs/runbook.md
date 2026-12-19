@@ -1593,9 +1593,14 @@ sent through the checks (`data-quality.md`): `plenum publish stream` sends,
 then checks for about a minute (`--quality-seconds`; `--no-quality` sends
 only). Nothing more to install. The first time a building is met, Plenum
 looks back 30 days (`quality.look_back_days` in `setting`, read when the
-building is first checked), a day at a time, so the first look takes a few
-runs: the run's output says "more to check, the next run goes on" until it
-has caught up. Nothing in the store is changed. From the shell:
+building is first checked), six hours at a time since 0.45.3 (a day before),
+so the first look takes a few runs: the run's output says "more to check,
+the next run goes on" until it has caught up. Nothing in the store is
+changed. Since 0.45.3 the virtual points and the checks have only what is
+left of the run's whole time, `--total-seconds` (270 by default), so a long
+catch-up never makes a run outlast the timer's five minutes and hold up the
+next send; keep it under the timer's interval if you change either. From
+the shell:
 
 ```bash
 /opt/plenum/venv/bin/plenum quality list "Building 1"             # findings, by device, the last 7 days
