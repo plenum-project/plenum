@@ -5149,3 +5149,39 @@ got there.
   - **Remove** is **Unbind** wherever it took a point off, and the Points
     table gained it on each row. The tab keeps the name Bind, as asked.
     Dragging stays.
+
+- **2026-12-19, 0.45.4: Needs attention is a list of sentences; a point can
+  rightly have no unit.**
+  - The owner on 0.45.3: the titles were new terms. Following the Clean tab,
+    there are no titles to learn: a line says what is wrong and asks the
+    fix, the suggestion chosen, and the kind is a filter in plain words
+    (Wrong type, Setpoint not matched, No unit). Link is called match on
+    the page only; ops, routes, CLI and MCP names stay, so no client
+    breaks.
+  - One read a building (`needs_attention`) instead of three, each of which
+    listed every point again.
+  - Undo uses existing operations only, so the edit log tells the story:
+    the class set back and the name restored, the point moved back and the
+    part it made removed, matches unmade together (`unlink_setpoints`), the
+    device's unit given back, an answer taken back.
+  - A unit is suggested only from what the model already carries, never
+    from a name: the commonest unit of the same class on owners of the same
+    class (two or more, three quarters agreeing), else of the same Brick
+    quantity (three or more). Brick's plain Dimensionless quantity is not
+    evidence: Brick puts contact sensors and energy usage sensors under it.
+  - "Has no unit" is a boolean on the point, not a reserved unit. A unit is
+    a label from the units list with a QUDT identity, and is published and
+    hashed: a "none" unit would be sent to the store as if it were one and
+    would hold every point it was given. The boolean is read only by
+    Plenum's own lists. Giving the point a unit clears it.
+  - By class: Brick says nothing direct about "no unit". The rule kept is
+    the narrowest the ontology supports: the class carries Brick's Count
+    tag, or its quantity is one Brick defines under Dimensionless with no
+    unit it may be given (Occupancy Count). In Brick 1.5 that is Occupancy
+    Count Sensor, On Off Cycle Count Sensor and Power Cycle Count Sensor
+    (and an equipment class). Brick has no request classes; a request is
+    answered on the point, or by an owner's class added with no_unit.
+    Where Brick is silent Plenum asks.
+  - "Leave it" is a small table (`point_check_left`), only for Wrong type:
+    the check has no notion of dismissing, and a setpoint is either
+    matched or not.

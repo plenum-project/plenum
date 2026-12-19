@@ -5,6 +5,64 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.45.4
+
+From the owner's look at Needs attention on real data: better placed, but
+"Point class vs. name" and "Setpoints and their sensors" are new terms that
+will confuse people, and a heating or cooling request, which has no unit,
+was asked for one forever.
+
+### Changed: Needs attention is one list of plain sentences
+
+On Data integration's **Points** tab, the two titled sections are one list
+for the building chosen, the way Data quality's Clean tab lists what it
+found. Each line says what is wrong and asks the fix, with the suggestion
+already chosen, and one click fixes it:
+
+- *Valve Position Command on VAV-3 is a valve's point, but VAV-3 is not a
+  valve. Put it on a Reheat Valve that is part of VAV-3?* **Change**,
+  **Pick another**, **Leave it**.
+- *Differential Pressure Setpoint 1A on AHU-1 is not matched to a sensor.
+  Match it to Differential Pressure Sensor 1A?* **Match**, **Pick
+  another**; tick several and **Match N ticked**, or **Match every
+  suggested one**.
+- *Fan Speed on AHU-1 has no unit. Set it to %?* The unit box holds the
+  suggestion; **Set**, or **It has none**.
+
+Buttons at the top narrow it, with counts: **All**, **Wrong type**,
+**Setpoint not matched**, **No unit**. **Undo** takes back the last thing
+done. **Matched** lists the matches made, with **Unmatch**; **Left as it
+is** lists what was left or said to have no unit, with **Ask again**.
+Alike lines (the same point on boxes of one kind, with the same
+suggestion) are one line, "107 more like it", with **Match all 108 like
+this** and **Show them**. The list is read in one request a building.
+
+A unit is suggested only from units the model already carries: those of
+the other points of the same type on the same kind of equipment, or else
+of the same quantity, when nearly all of them agree. Otherwise nothing is
+suggested. Setting a unit on a point whose data is flowing holds it until
+the building's points are published again; the line says so.
+
+The Ontology check's two lines read "N points may be the wrong type" and
+"N setpoints are not matched to a sensor", and still link over.
+
+### New: points that rightly have no unit
+
+**It has none** says a point has no unit (a request count): it leaves the
+list and the **No unit** count for good, and can be taken back under
+**Left as it is**. It is not sent to the store and holds nothing. A type
+that is a count by the Brick ontology (Occupancy Count Sensor, On Off
+Cycle Count Sensor, Power Cycle Count Sensor) is never asked; neither is
+a type an owner added saying it has none. Brick has no request types:
+answer **It has none** on those points, or add the type saying so.
+
+MCP: new `needs_attention`; `no_unit` on `set_point`, `set_points` and
+`add_point_class`; `points(missing='unit')` and `no_unit` follow the same
+rule, and each point says why it has none (`unitless`). CLI: `plenum
+points attention`, `plenum points set ID… --has-no-unit` (and
+`--ask-unit-again`). Migration 0090. Run `plenum brick-load` once more
+(with the same file) so each type's quantity is kept for the suggestions.
+
 ## 0.45.3
 
 From the owner's use of Data integration and what an install showed after
