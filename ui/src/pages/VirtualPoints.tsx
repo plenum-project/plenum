@@ -11,6 +11,7 @@ import {
   notifyChanged,
   type ClassOption,
   type Meter,
+  type Missing,
   type PointRow,
   type VirtualCheck,
   type VirtualMeter,
@@ -35,7 +36,14 @@ type Form = {
   unit: string;
   formula: string;
   step: string; // seconds, or "" for "as its inputs"
+  missing: Missing | ""; // "": not chosen, what the class suggests (0.45.2)
 };
+
+// what a step does when an input has no reading of its own in it (0.45.2)
+const MISSING: [Missing, string][] = [
+  ["carry", "use its last reading (levels such as temperature or power)"],
+  ["gap", "leave the step empty (usage such as energy, water, gas)"],
+];
 
 const STEPS: [string, string][] = [
   ["", "as its inputs are sampled"],
@@ -271,14 +279,14 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
   const editing = form?.id ? (list ?? []).find((p) => p.id === form.id) : undefined;
 
   // the formula is checked as it is typed
-  const asked = form ? JSON.stringify([form.owner, form.formula, form.step, form.id]) : "";
+  const asked = form ? JSON.stringify([form.owner, form.formula, form.step, form.id, form.missing, form.cls?.curie]) : "";
   useEffect(() => {
     setDrawn(null);
     if (!form || !form.owner || !form.formula.trim()) return setCheck(null);
     let live = true;
     const t = setTimeout(() => {
       api
-        .checkVirtual({ owner: form.owner, formula: form.formula, step_s: form.step ? Number(form.step) : null, point: form.id })
+        .checkVirtual({ owner: form.owner, formula: form.formula, step_s: form.step ? Number(form.step) : null, point: form.id, missing: form.missing || null, brick_class: form.cls?.curie ?? null })
         .then((r) => live && setCheck(r))
         .catch((e) => live && setCheck({ ok: false, formula: "", step_s: 0, inputs: [], notes: [], problems: [(e as Error).message] }));
     }, 300);
@@ -310,7 +318,7 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
     setWide(false);
     setErr(null);
     setTopen(null);
-    setForm({ id: p.id, owner: p.owner_id, cls: { curie: p.curie, label: p.class_label, parent: null }, name: p.name, unit: p.unit ?? "", formula: p.formula, step: String(p.step_s) });
+    setForm({ id: p.id, owner: p.owner_id, cls: { curie: p.curie, label: p.class_label, parent: null }, name: p.name, unit: p.unit ?? "", formula: p.formula, step: String(p.step_s), missing: p.missing ?? "carry" });
   }
   function fresh(from?: VirtualProposal) {
     caret.current = null;
@@ -325,6 +333,7 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
       unit: from?.unit ?? "",
       formula: from?.formula ?? "",
       step: "",
+      missing: "",
     });
   }
   // a point chosen from the list goes into the formula where the cursor was
@@ -389,11 +398,13 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [points, own, everyPoint, form?.owner, form?.id, sharedName, meterById],
   );
+  // chosen, or the point's own, or what its class suggests (0.45.2)
+  const missing: Missing = form?.missing || check?.missing || check?.suggested_missing || "carry";
   async function draw() {
     if (!form) return;
     setDrawing(true);
     try {
-      setDrawn(await api.previewVirtual({ owner: form.owner, formula: form.formula, step_s: form.step ? Number(form.step) : null, point: form.id }));
+      setDrawn(await api.previewVirtual({ owner: form.owner, formula: form.formula, step_s: form.step ? Number(form.step) : null, point: form.id, missing: missing, brick_class: form.cls?.curie ?? null }));
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -416,10 +427,10 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
   }
   function save() {
     if (!form || !form.cls) return;
-    const body = { brick_class: form.cls.curie, name: form.name.trim() || form.cls.label, unit: form.unit, formula: form.formula, step_s: form.step ? Number(form.step) : null };
+    const body = { brick_class: form.cls.curie, name: form.name.trim() || form.cls.label, unit: form.unit, formula: form.formula, step_s: form.step ? Number(form.step) : null, missing };
     if (form.id) {
       const was = editing;
-      const again = was && (was.formula !== check?.formula || String(was.step_s) !== (form.step || String(check?.step_s)) || (was.unit ?? "") !== form.unit);
+      const again = was && (was.formula !== check?.formula || String(was.step_s) !== (form.step || String(check?.step_s)) || (was.unit ?? "") !== form.unit || (was.missing ?? "carry") !== missing);
       if (again && was.state !== "not published" && !window.confirm("Save this change? The point is held until the building's points are published again, and its whole history is then worked out again.")) return;
       const id = form.id;
       void go(
@@ -619,7 +630,7 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
             <span data-tip="the unit of the result. Plenum does not convert inside a formula">
               <UnitPicker value={form.unit} placeholder="the unit of the result" onChange={(u) => setForm({ ...form, unit: u })} />
             </span>
-            <label htmlFor="vp-step" data-tip="left as it is: the longest interval among the points it reads; for points from a sync source, how far apart their samples are. Each point counts at a step if its latest sample is within three steps">
+            <label htmlFor="vp-step" data-tip="left as it is: the longest interval among the points it reads; for points from a sync source, how far apart their samples are. Each point counts at a step if its latest sample is within three steps, unless the point leaves a step empty when an input has no reading in it">
               One value every
             </label>
             <select id="vp-step" value={form.step} disabled={!mayEdit} onChange={(e) => setForm({ ...form, step: e.target.value })}>
@@ -629,6 +640,19 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
                 </option>
               ))}
               {form.step && !STEPS.some(([v]) => v === form.step) ? <option value={form.step}>{every(Number(form.step))}</option> : null}
+            </select>
+            <label
+              htmlFor="vp-missing"
+              data-tip="a usage quantity (energy, water, gas used in an interval) should leave the step empty: a reading carried from the step before counts use nobody measured. A level (a temperature, a power) can use its last reading for a while. Chosen for a new point by its class: under Energy Sensor or Usage Sensor, leave it empty"
+            >
+              When an input has no reading for a step
+            </label>
+            <select id="vp-missing" value={missing} disabled={!mayEdit} onChange={(e) => setForm({ ...form, missing: e.target.value as Missing })}>
+              {MISSING.map(([v, words]) => (
+                <option key={v} value={v}>
+                  {words}
+                </option>
+              ))}
             </select>
             <label htmlFor="vp-formula">Formula</label>
             <div>
@@ -682,7 +706,7 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
                   <li>
                     <code>true</code>/<code>false</code> and <code>on</code>/<code>off</code> read as 1/0, and so does a true/false point.
                   </li>
-                  <li>At most 12 points; virtual points reading virtual points at most 5 deep. Nothing else: no comparisons, no if.</li>
+                  <li>At most 12 points, however long their names; virtual points reading virtual points at most 5 deep. Nothing else: no comparisons, no if.</li>
                   <li>
                     Examples: <code>[Meter A: Energy] + [Meter B: Energy] - [Meter C: Energy]</code>, <code>max([Pump 1: Speed], [Pump 2: Speed]) / 100</code>
                   </li>

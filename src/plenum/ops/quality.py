@@ -146,11 +146,18 @@ DEFAULTS: tuple[Default, ...] = (
 _OVERLAP = dt.timedelta(hours=max(d.flat_hours or 0 for d in DEFAULTS) + 1)
 
 
-def _overlap(points: list[_Point], conn: psycopg.Connection | None = None) -> dt.timedelta:
+def _overlap(
+    points: list[_Point],
+    conn: psycopg.Connection | None = None,
+    custom: dt.timedelta | None = None,
+) -> dt.timedelta:
     """`_OVERLAP`, or more when a rule makes a flatline longer than a day, or
-    a custom check asks for a condition to hold longer."""
+    a custom check asks for a condition to hold longer (`custom`: that, read
+    once for a whole run; else it is read here, with `conn`)."""
     longest = dt.timedelta(seconds=max((p.flat_s for p in points), default=0))
-    if conn is not None:
+    if custom is not None:
+        longest = max(longest, custom)
+    elif conn is not None:
         from plenum.ops import quality_checks
 
         with conn.cursor() as cur:
@@ -373,10 +380,45 @@ def _apply_defaults(
         p.flat_s, p.flat_zero = int(hours * 3600), zero_ok
 
 
-def _points(cur: psycopg.Cursor, building: str, only: str | None = None) -> list[_Point]:
+@dataclass
+class _Shared:
+    """What a run of the checks reads once for all its buildings (0.45.2).
+    Read again for each building, the whole model's setups
+    (`publish_points.load`) cost the run about the same for every building,
+    however few its points: most of a run on an install of many small
+    buildings."""
+
+    setups: dict[str, dict[str, str]]  # building -> point -> setup hash
+    rules: list[rules_ops.Rule]
+    look_back_days: int
+    custom: dt.timedelta  # the longest a custom check asks a condition to hold
+    above: dict[str, dict[str, int]] = field(default_factory=dict)  # `_above`, as asked
+
+
+def _shared(conn: psycopg.Connection) -> _Shared:
+    from plenum.ops import quality_checks
+
+    with conn.cursor() as cur:
+        out = _Shared(
+            setups=publish_points.load(cur, []).setups,
+            rules=rules_ops.load(cur),
+            look_back_days=look_back_days(conn),
+            custom=quality_checks.longest(cur),
+        )
+    conn.rollback()
+    return out
+
+
+def _points(
+    cur: psycopg.Cursor, building: str, only: str | None = None, shared: _Shared | None = None
+) -> list[_Point]:
     """A building's points whose samples flow: published, and still what was
-    published (the sender's own rule, `ops.stream`)."""
-    live = publish_points.load(cur, []).setups.get(building, {})
+    published (the sender's own rule, `ops.stream`). `shared`: what the run
+    has read once for every building."""
+    if shared is not None:
+        live = shared.setups.get(building, {})
+    else:
+        live = publish_points.load(cur, []).setups.get(building, {})
     cur.execute(
         """
         select ps.point_id::text, ps.setup_hash, ps.row, cp.connection_id::text
@@ -416,8 +458,15 @@ def _points(cur: psycopg.Cursor, building: str, only: str | None = None) -> list
         elif every:
             p.expect_s, p.gap_s = int(every), int(every) * MISSED
         out.append(p)
-    above = _above(cur, {p.cls for p in out})
-    rules = rules_ops.load(cur)
+    if shared is not None:
+        new = {p.cls for p in out} - set(shared.above)
+        if new:
+            got = _above(cur, new)
+            shared.above.update({c: got.get(c, {}) for c in new})
+        above, rules = shared.above, shared.rules
+    else:
+        above = _above(cur, {p.cls for p in out})
+        rules = rules_ops.load(cur)
     for p in out:
         _apply_defaults(p, above.get(p.cls, {}), rules)
     return out
@@ -946,15 +995,21 @@ def _note(conn: psycopg.Connection, bid: str, error: str | None) -> None:
 
 
 def _check_building(
-    conn: psycopg.Connection, store: Store, one: Checked, newest: dt.datetime, deadline: float
+    conn: psycopg.Connection,
+    store: Store,
+    one: Checked,
+    newest: dt.datetime,
+    deadline: float,
+    shared: _Shared | None = None,
 ) -> None:
+    shared = shared or _shared(conn)
     with conn.cursor() as cur:
-        points = _points(cur, one.id)
+        points = _points(cur, one.id, shared=shared)
         one.points = len(points)
         cur.execute(
             "insert into quality_building (building_id, look_back_from) values (%s, %s) "
             "on conflict (building_id) do nothing",
-            (one.id, newest - dt.timedelta(days=look_back_days(conn))),
+            (one.id, newest - dt.timedelta(days=shared.look_back_days)),
         )
         cur.execute(
             "select look_back_from, checked_through from quality_building where building_id = %s",
@@ -967,7 +1022,7 @@ def _check_building(
         one.caught_up = True
         return
     at = through or floor
-    overlap = _overlap(points, conn)
+    overlap = _overlap(points, custom=shared.custom)
     while at < newest:
         to = min(newest, at + _CHUNK)
         live = to == newest
@@ -1040,11 +1095,12 @@ def run(
                 result.problems.append(f"nothing was checked: {exc}")
                 return result
         deadline = time.monotonic() + budget_s / len(buildings)
+        shared = _shared(conn)
         for bid, name, newest in buildings:
             one = Checked(id=bid, name=name)
             result.buildings.append(one)
             try:
-                _check_building(conn, store, one, newest, deadline)
+                _check_building(conn, store, one, newest, deadline, shared)
                 # ranges excluded before exclusions were written to the store (0.20.3)
                 quality_fix.apply_pending(conn, store, bid)
                 # 0.33.0: what the owner's rule lets Plenum clean by itself

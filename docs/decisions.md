@@ -4992,3 +4992,80 @@ got there.
     new tool: the same filters, `total` and counts, each point cut to id,
     name, class (its curie, which `set_points` takes) and unit. The owner
     is left out on purpose; the agent asks the full list when it needs it.
+
+- **2026-12-19, 0.45.1: a virtual point's formula is limited by its points.**
+  - Seen on a real install: the virtual points job failed on every run, and
+    no virtual point was worked out. A formula is kept written out with its
+    points' full names (`[Owner: Point]`), and that text was not checked
+    again; the 500 characters were checked on what was typed. Sums of ten
+    submeters with long names were kept at 577 to 849 characters, and the
+    calculation refused them.
+  - What a virtual point may read is its 12 points. Long names are normal
+    for meters and equipment, so the characters are not a limit a person
+    should meet: a bound of 10,000 is kept only as a sanity check, and it
+    is checked on the text as kept, so save and calculation agree. A data
+    quality check's formula keeps 500: its points are named without their
+    owner, at most three.
+  - One point that cannot be worked out is that point's problem, said on
+    it, not the run's: the others go on. The checks after the stream do
+    not depend on the virtual points.
+
+- **2026-12-19, 0.45.2: a virtual point says what a step does when an input
+  has no reading.**
+  - Seen on a real install: a total of hourly utility meters counted an
+    hour of one meter twice when its next hour had not arrived. Carrying an
+    input's latest value for three steps is right for a level and wrong for
+    a quantity used in an interval.
+  - A setting on the point, not a rule from its unit or its name: `carry`
+    (as before) or `gap` (a value only when every input has a reading of its
+    own inside the step). A new point is set by its class, `gap` at or under
+    Brick's Energy Sensor or Usage Sensor, the same classes data quality
+    already treats as running totals; a person can choose either.
+  - Every existing point keeps `carry`, and `carry` is left out of the setup
+    hash, so an upgrade changes no value and holds no point. Changing it
+    holds the point and works its whole history out again, as a new formula
+    does.
+  - Inputs read more or less often than the step are a note, not a refusal:
+    a person may want only the last reading of each step.
+  - A history copy now marks the virtual points that read its points over
+    each month it added to. A revised value for a time already sent is not
+    sent by the stream at all; that is a gap in the stream, not in virtual
+    points, and is left for its own change.
+
+- **2026-12-19, 0.45.2: Diagnostics judges synced points as Home does.**
+  - Seen on a real install: Diagnostics warned that the store was three days
+    behind for buildings whose points all come from a utility sync source,
+    while Postgres was fresh and the send worked. Their data arrives a day or
+    two late by nature.
+  - The store's freshness figures come from the points Plenum reads itself:
+    a device a node polls, or an MQTT source it listens to (live, with the
+    device's times). A sync source's or a Haystack source's points are judged
+    by when the source was last in touch, as Home has done since 0.44.2, in a
+    block of their own with no warning line: a source that stops already
+    fails on Home and Data integration.
+
+- **2026-12-19, 0.45.2: Diagnostics lists only the nodes that read devices.**
+  - A sync, MQTT or Haystack source (and Plenum's own broker, which is an MQTT
+    source) is held as a row of `acquisition_node` of kind `sync`. Diagnostics
+    listed every row as a node, so each showed as one that had never reported
+    and told the person to upgrade packages it does not have. System,
+    Machines and the count of nodes now take kind `volttron` only, as the
+    nodes list (`ops.acquisition.nodes`, the `nodes` tool) does.
+
+- **2026-12-19, 0.45.2: the data quality run reads the model once.**
+  - Seen on a real install: the checks took 2.2 s with three buildings
+    streaming and 54 s with 66, most of them utility sites of a few synced
+    points: about 0.8 s a building whatever its size. Measured on a test
+    database of 60 two-point buildings beside a model of 5,000 more points:
+    each building read the whole model's setups (`publish_points.load`), and
+    the rules, the look-back and the longest custom check, again.
+  - Those are read once a run (`quality._Shared`) and handed to each
+    building. What is checked and found is the same; a person's edit made
+    during a run is seen by the next run instead of the next building.
+  - `plenum publish stream` went on to the virtual points and the checks only
+    when every building's send worked, so one building whose send failed
+    kept the checks from every other building, and nothing recorded that
+    they had not run. Now one failed building is that building's; only a
+    send that sent nothing stops what follows.
+  - A run that finds another at work still records nothing: it did nothing,
+    and the run at work records itself.

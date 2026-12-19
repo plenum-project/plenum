@@ -318,6 +318,7 @@ export type VirtualPoint = {
   template_id?: string | null; // the template that made it
   template?: string | null;
   step_s: number;
+  missing?: Missing; // what a step does when an input has no reading (0.45.2)
   state: "not published" | "held" | "waiting" | "calculating" | "up to date" | "stopped";
   words: string;
   calculated_through: string | null;
@@ -334,6 +335,7 @@ export type VirtualTemplate = {
   unit: string | null;
   step_s: number | null; // null: each point takes its inputs' longest interval
   formula: string;
+  missing?: Missing;
   made: number;
   could: number;
   cannot: number;
@@ -358,8 +360,20 @@ export type TemplatePoints = {
   // a Brick class or a point's name, on how many of them it means one point, and on how many several
   points: { text: string; what: "class" | "name"; on: number; several: number; units: string[] }[];
 };
-type TemplateBody = { name?: string; for_class?: string; brick_class?: string; point_name?: string; unit?: string; formula?: string; step_s?: number };
-export type VirtualCheck = { ok: boolean; formula: string; step_s: number; suggested_step_s?: number | null; inputs: VirtualInput[]; notes: string[]; problems: string[] };
+type TemplateBody = { name?: string; for_class?: string; brick_class?: string; point_name?: string; unit?: string; formula?: string; step_s?: number; missing?: Missing };
+// when an input has no reading for a step: carry its last reading, or leave the step empty (0.45.2)
+export type Missing = "carry" | "gap";
+export type VirtualCheck = {
+  ok: boolean;
+  formula: string;
+  step_s: number;
+  suggested_step_s?: number | null;
+  missing?: Missing;
+  suggested_missing?: Missing; // what the point's class suggests
+  inputs: VirtualInput[];
+  notes: string[];
+  problems: string[];
+};
 export type VirtualPreview = VirtualCheck & {
   values: [string, number, boolean][]; // time, value, worked out from an estimate
   samples: number;
@@ -368,8 +382,8 @@ export type VirtualPreview = VirtualCheck & {
   end: string | null;
 };
 export type VirtualProposal = { owner: string; owner_name: string; brick_class: string; class_label: string; name: string; unit: string | null; formula: string };
-type VirtualBody = { brick_class?: string; name?: string; unit?: string; formula?: string; step_s?: number | null };
-type VirtualAsk = { owner: string; formula: string; step_s?: number | null; point?: string | null };
+type VirtualBody = { brick_class?: string; name?: string; unit?: string; formula?: string; step_s?: number | null; missing?: Missing };
+type VirtualAsk = { owner: string; formula: string; step_s?: number | null; point?: string | null; missing?: Missing | null; brick_class?: string | null };
 
 // a point's samples already in the store, by the adjustment they were sent under (0.21.0)
 export type PointHistory = {

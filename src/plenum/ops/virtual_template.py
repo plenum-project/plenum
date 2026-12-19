@@ -90,6 +90,8 @@ class Template:
     made: int = 0  # points it has made
     could: int = 0  # more equipment that can have it now
     cannot: int = 0  # equipment it is for that cannot
+    # what each point does when an input has no reading in a step (0.45.2)
+    missing: str = "carry"
 
 
 @dataclass
@@ -177,7 +179,7 @@ def _load(cur: psycopg.Cursor, template: str) -> tuple:
         select t.id::text, t.name, t.equipment_class, ec.curie,
                coalesce(ec.label, replace(ec.local_name, '_', ' ')),
                t.point_class, pc.curie, coalesce(pc.label, replace(pc.local_name, '_', ' ')),
-               t.point_name, t.unit, t.step_s, t.formula
+               t.point_name, t.unit, t.step_s, t.formula, t.missing
         from virtual_template t
         join brick_class ec on ec.iri = t.equipment_class
         join brick_class pc on pc.iri = t.point_class
@@ -189,8 +191,8 @@ def _load(cur: psycopg.Cursor, template: str) -> tuple:
 
 
 def _template(row: tuple) -> Template:
-    tid, name, _eiri, ecurie, elabel, _piri, pcurie, plabel, pname, unit, step, text = row
-    return Template(tid, name, ecurie, elabel, pcurie, plabel, pname, unit, step, text)
+    tid, name, _eiri, ecurie, elabel, _piri, pcurie, plabel, pname, unit, step, text, gap = row
+    return Template(tid, name, ecurie, elabel, pcurie, plabel, pname, unit, step, text, missing=gap)
 
 
 @dataclass
@@ -325,6 +327,7 @@ def set_template(
     step_s: int | None = None,
     by: str | None = None,
     commit: bool = False,
+    missing: str | None = None,
 ) -> TemplateResult:
     """Make a template (no `template`: `name`, `for_class`, `brick_class`
     and `formula` are needed) or change one (only what is given changes).
@@ -337,6 +340,9 @@ def set_template(
     - `formula`: see the module. `[names]` are read on each equipment.
     - `step_s`: seconds between values; 0 lets each point take the longest
       interval among its own inputs (the default).
+    - `missing`: what each point does when an input has no reading in a
+      step, 'carry' or 'gap' (`virtual.set_virtual_point`); a new template
+      takes what its point class suggests.
 
     Making a template makes no point: `apply_template` does. Changing one
     changes every point it made, and the result lists each: `changed`,
@@ -352,9 +358,11 @@ def set_template(
                 )
             if old:
                 tid, o_name, e_iri, e_curie, e_label = old[:5]
-                p_iri, p_curie, p_label, o_pname, o_unit, o_step, o_formula = old[5:]
+                p_iri, p_curie, p_label, o_pname, o_unit, o_step, o_formula, o_missing = old[5:]
             else:
-                tid = o_name = o_pname = o_unit = o_step = o_formula = None
+                tid = o_name = o_pname = o_unit = o_step = o_formula = o_missing = None
+            if missing is not None and missing not in virtual.MISSING:
+                raise ValueError("missing is carry (use the last reading) or gap (leave it empty)")
             new_name = (name.strip() if name is not None else None) or o_name
             if not new_name:
                 raise ValueError("the template needs a name")
@@ -411,18 +419,30 @@ def set_template(
             result.problems.append(str(exc))
             return _finish(conn, result, commit)
 
+        new_missing = missing or o_missing or virtual.suggest_missing(cur, p_iri)
         t = Template(
             tid, new_name, e_curie, e_label, p_curie, p_label, new_pname, new_unit, new_step,
-            f.text,
+            f.text, missing=new_missing,
         )  # fmt: skip
         result.template = t
         reads = _read(cur, e_iri, f, new_pname, tid)
         if old is None:
             cur.execute(
                 "insert into virtual_template (name, equipment_class, point_class, point_name, "
-                "unit, step_s, formula, made_by, changed_by) "
-                "values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id::text",
-                (new_name, e_iri, p_iri, new_pname, new_unit, new_step, f.text, by, by),
+                "unit, step_s, formula, made_by, changed_by, missing) "
+                "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id::text",
+                (
+                    new_name,
+                    e_iri,
+                    p_iri,
+                    new_pname,
+                    new_unit,
+                    new_step,
+                    f.text,
+                    by,
+                    by,
+                    new_missing,
+                ),  # fmt: skip
             )
             t.id = cur.fetchone()[0]
             for r in reads:
@@ -443,16 +463,16 @@ def set_template(
                 )
             return _finish(conn, result, commit)
 
-        if (new_name, e_iri, p_iri, new_pname, new_unit, new_step, f.text) == (
-            o_name, old[2], old[5], o_pname, o_unit, o_step, o_formula,
+        if (new_name, e_iri, p_iri, new_pname, new_unit, new_step, f.text, new_missing) == (
+            o_name, old[2], old[5], o_pname, o_unit, o_step, o_formula, o_missing,
         ):  # fmt: skip
             result.problems.append("nothing to change")
             return _finish(conn, result, commit)
         cur.execute(
             "update virtual_template set name = %s, equipment_class = %s, point_class = %s, "
-            "point_name = %s, unit = %s, step_s = %s, formula = %s, changed_by = %s, "
-            "changed_at = now() where id = %s",
-            (new_name, e_iri, p_iri, new_pname, new_unit, new_step, f.text, by, tid),
+            "point_name = %s, unit = %s, step_s = %s, formula = %s, missing = %s, "
+            "changed_by = %s, changed_at = now() where id = %s",
+            (new_name, e_iri, p_iri, new_pname, new_unit, new_step, f.text, new_missing, by, tid),
         )
         # every point it made follows, whatever equipment it is on now
         by_eq = {r.place.equipment_id: r for r in reads}
@@ -487,6 +507,7 @@ def set_template(
             by=by,
             note=f"template {new_name}",
             template=tid,
+            missing=new_missing,
         )
         if got.ok:
             place.state, place.formula = "changed", got.after.get("formula")
@@ -552,6 +573,7 @@ def apply_template(
             by=by,
             note=f"template {t.name}",
             template=t.id,
+            missing=t.missing,
         )
         if got.ok:
             place.point_id, place.formula = got.target.id, got.after["formula"]

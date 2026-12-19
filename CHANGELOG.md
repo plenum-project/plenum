@@ -5,6 +5,149 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.45.2
+
+From what a utility-meter install showed: totals of hourly meters counted
+an hour twice, the data quality checks slowed with every building added,
+and Diagnostics warned about synced buildings and listed data sources as
+nodes.
+
+### New: a virtual point can leave a step empty when an input has no reading
+
+A virtual point used each input's latest reading for about three steps.
+That is right for a level, a temperature or a power, and wrong for a
+quantity used in an interval: when one hourly meter of a total had no
+reading for an hour, its previous hour was counted again, and the total
+held use nobody measured.
+
+Each virtual point now says what it does: **When an input has no reading
+for a step**, *use its last reading* (as before) or *leave the step empty*.
+Left empty, a step has a value only when every point it reads has a
+reading of its own inside that step. Readings that arrive late fill the
+empty steps, and so does past data copied in, which is now worked out
+again by the virtual points that read it.
+
+- A new virtual point whose class is under Energy Sensor or Usage Sensor
+  starts on *leave the step empty*; any other starts on *use its last
+  reading*. You can choose either on the form.
+- Every virtual point made before 0.45.2 keeps *use its last reading*. The
+  upgrade changes no value and holds no point.
+- Changing it holds the point until the building's points are published
+  again, and its whole history is then worked out again, as a new formula
+  does.
+- With *leave the step empty*, the check warns when a point it reads has
+  readings more or less often than the step.
+- A template carries the setting to every point it makes.
+- Not covered: a sync source that sends a new value for a time already
+  sent. The store keeps the first value (the send takes only samples newer
+  than what it has sent of a point), and so does a virtual point reading it.
+
+MCP: `set_virtual_point`, `check_virtual_point` and `set_virtual_template`
+take `missing` (`carry` or `gap`); `virtual_points` and `virtual_templates`
+show it; new `set_virtual_missing` switches many points at once. CLI:
+`--missing` on `plenum virtual set`, `check` and `template set`; new
+`plenum virtual missing gap [BUILDING]`.
+
+### Faster: the data quality checks on an install of many buildings
+
+Each building read the whole model again before its checks, so a run cost
+about the same for every building however small: 54 seconds for 66
+streaming buildings on one install. The model is now read once a run. On a
+test database of 60 small buildings beside 5,000 other points, a run with
+nothing new went from 5.8 s to 0.3 s, and a run with new samples in every
+building from 10.4 s to 4.8 s. What the checks find is unchanged.
+
+### Fixed: one building's failed send stopped the checks for every building
+
+`plenum publish stream` went on to the virtual points and the data quality
+checks only when every building's send worked. One building whose send
+failed kept the others from being checked, and Diagnostics then said the
+checks had not run for hours. Now only a send that sent nothing (the store
+not answering) stops them.
+
+### Fixed: Diagnostics warned that the store was behind for synced buildings
+
+A building whose points all come from a sync source (utility data that
+arrives a day or two late) showed as days behind in the analytics store,
+while Postgres was fresh and the send worked. The store's freshness figures
+and its warning now count only the points Plenum reads itself: devices its
+nodes poll and MQTT sources it listens to. A new **Sync sources** block
+says how long it has been since the source longest out of touch was last
+heard from, as Home judges them.
+
+### Fixed: Diagnostics listed data sources as nodes
+
+System and Machines listed every sync, Haystack and MQTT source, and
+Plenum's own broker, as a node that had never reported, with advice to
+upgrade packages it does not have; **Nodes** under Size of the model
+counted them. Only the nodes that read devices are listed and counted now,
+as on Data sources and in the `nodes` tool.
+
+### Fixed: Home and Publish were slow while past data was being copied
+
+Each month of past data copied into point data counted as a change to the
+model, so Home and Publish worked the whole model out again on every load
+for as long as a copy ran: 12 seconds for Home on one install of 83
+buildings. Copying past data no longer counts as a change to the model
+(migration 0089).
+
+### Upgrading
+
+1. Install the Plenum wheel (with the release's `constraints.txt`).
+2. `plenum migrate` (migration 0088: the new setting, `carry` on every
+   existing virtual point and template; 0089: past data copies no longer
+   count as model changes).
+3. Restart `plenum-web`; reconnect AI clients so they see the new tool and
+   parameters.
+4. Nothing needs publishing again for the upgrade itself.
+5. To switch existing usage totals to *leave the step empty*:
+   `plenum virtual missing gap` lists the virtual points under Energy
+   Sensor or Usage Sensor that would change (a dry run; add a building to
+   narrow it, `--all-classes` for every class), then
+   `plenum virtual missing gap --commit`. Points a template made are listed
+   apart: set it on their template (`plenum virtual template set --template
+   NAME --missing gap --commit`). Each changed point is held until its
+   building's points are published again: `plenum publish changed`, then
+   `plenum publish changed --commit` (or Publish all on the Publish page).
+   Its whole history is then worked out again by the next stream runs.
+
+Node wheels unchanged but for the version.
+
+## 0.45.1
+
+### Fixed: one virtual point's formula stopped every virtual point
+
+A virtual point's formula is kept written out with its points' full names
+(`[Owner: Point]`, the owner by its name, meter ID or `Name (Building)`).
+That text was never checked again after it was written, and the
+calculation reads it on every run. A formula typed short (points chosen by
+**Add a point**, or written by id or meter ID) could be kept longer than
+the 500 characters a formula was allowed, and a sum of ten meters' points
+with long names is. The calculation then refused it, and the first such
+formula ended the whole run, every run: no virtual point was worked out
+any more. Because the same timer runs the data quality checks after the
+virtual points, the checks stopped too, while the send went on.
+
+- **The limit for a virtual point is its points (12), not its length.**
+  Long equipment and meter names are fine. There is only a bound of
+  10,000 characters, and it is checked on the formula as it is kept, so a
+  formula that can be saved can always be worked out. A data quality
+  check's formula keeps its 500 characters, now also checked on the text
+  Plenum writes back.
+- **One point that cannot be worked out stops only itself.** It shows
+  *stopped* with the reason (Data integration, `virtual_points`), the run
+  goes on to the next point, and the run's line on Diagnostics gives the
+  point and the reason. A virtual point that reads a stopped one, and has
+  nothing of it yet, says so.
+- **The checks run after the stream even when the virtual points fail.**
+  `plenum publish stream` says the virtual points' error and goes on to
+  the checks.
+
+Formulas already kept that were too long are worked out after the upgrade
+with nothing to do: they were saved correctly, only read wrongly.
+
+No migration. The node packages are unchanged but for the version number.
+
 ## 0.45.0
 
 From feedback from a second campus modelling: seven changes to how the

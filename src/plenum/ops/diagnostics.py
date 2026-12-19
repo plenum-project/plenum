@@ -179,6 +179,50 @@ def _postgres_figures(cur: psycopg.Cursor, now: dt.datetime) -> list[Figure]:
     return out
 
 
+# The newest sample in the store of each streaming building, from the points
+# Plenum reads itself: a device a node polls, or an MQTT source it listens to
+# (Plenum's own broker is one). A point a sync source or a Haystack source
+# sends carries the source's own times and can arrive a day or two behind by
+# nature: Home judges those by when their source was last in touch (0.44.2),
+# and so does this page (0.45.2). A building whose points all come from such
+# sources has no row here. -> (building, its name, newest sent), oldest first.
+_STORE_BEHIND = """
+    select ps.building_id::text, e.name, max(ps.sent_through)
+    from point_stream ps
+    join point_stream_building b on b.building_id = ps.building_id and b.streaming
+    join entity e on e.id = ps.building_id
+    join point p on p.id = ps.point_id
+    left join connection_point cp on cp.id = p.connection_point_id
+    left join connection k on k.id = cp.connection_id
+    left join acquisition_node n on n.id = k.node_id
+    where ps.removed_at is null and ps.sent_through is not null
+      and k.id is not null
+      and (n.kind <> 'sync' or exists (select 1 from mqtt_source m where m.node_id = n.id))
+    group by 1, 2
+    order by 3, 2
+"""
+
+# The sources that send history at their own pace (a sync source's sender, a
+# Haystack source) with points in a streaming building, and when each was last
+# in touch: the sender asking what to send, the Haystack reader reading.
+_SYNC_TOUCH = """
+    select n.code, coalesce(greatest(sc.seen_at, hs.heard_at), sc.seen_at, hs.heard_at)
+    from acquisition_node n
+    left join sync_contact sc on sc.node_id = n.id
+    left join haystack_status hs on hs.node_id = n.id
+    where n.kind = 'sync'
+      and not exists (select 1 from mqtt_source m where m.node_id = n.id)
+      and exists (
+          select 1 from connection k
+          join connection_point cp on cp.connection_id = k.id
+          join point p on p.connection_point_id = cp.id
+          join point_stream ps on ps.point_id = p.id and ps.removed_at is null
+          join point_stream_building b on b.building_id = ps.building_id and b.streaming
+          where k.node_id = n.id and k.enabled)
+    order by 2 nulls first, 1
+"""
+
+
 def _model_figures(cur: psycopg.Cursor, now: dt.datetime) -> list[Figure]:
     out: list[Figure] = []
     cur.execute(
@@ -192,7 +236,7 @@ def _model_figures(cur: psycopg.Cursor, now: dt.datetime) -> list[Figure]:
           (select count(*) from point where connection_point_id is not null),
           (select count(*) from virtual_point),
           (select count(*) from connection),
-          (select count(*) from acquisition_node),
+          (select count(*) from acquisition_node where kind = 'volttron'),
           (select coalesce(sum(amount), 0) from job_run
             where job = 'send' and started_at > %s)
         """,  # noqa: S608
@@ -213,13 +257,19 @@ def _model_figures(cur: psycopg.Cursor, now: dt.datetime) -> list[Figure]:
     # and how far Postgres is, so a node that stopped and a send that
     # stopped can be told apart
     utc = now.astimezone(dt.UTC).replace(tzinfo=None)
-    cur.execute(
-        "select newest_sent from point_stream_building where streaming and newest_sent is not null"
-    )
-    behind = sorted(max(0.0, (utc - r[0]).total_seconds()) for r in cur.fetchall())
+    cur.execute(_STORE_BEHIND)
+    behind = sorted(max(0.0, (utc - r[2]).total_seconds()) for r in cur.fetchall())
     if behind:
         out.append(("plenum", "fresh_store_worst_s", round(behind[-1])))
         out.append(("plenum", "fresh_store_median_s", round(statistics.median(behind))))
+    # the sources judged by their last contact, as Home judges them (0.45.2)
+    cur.execute(_SYNC_TOUCH)
+    touch = cur.fetchall()
+    if touch:
+        out.append(("plenum", "sync_sources", float(len(touch))))
+        heard = [(now - at).total_seconds() for _, at in touch if at is not None]
+        if heard:
+            out.append(("plenum", "fresh_sync_worst_s", round(max(0.0, max(heard)))))
     cur.execute("select max(ts) from volttron.data where ts > %s", (utc - dt.timedelta(days=2),))
     newest = cur.fetchone()[0]
     if newest is not None:
@@ -671,12 +721,9 @@ def _warnings(
                 )
             )
         elif m == "plenum" and key == "fresh_store_worst_s" and latest > line["fresh_min"] * 60:
-            cur.execute(
-                "select e.name from point_stream_building b join entity e on e.id = b.building_id "
-                "where b.streaming and b.newest_sent is not null order by b.newest_sent limit 1"
-            )
+            cur.execute(_STORE_BEHIND)
             row = cur.fetchone()
-            name = row[0] if row else "a building"
+            name = row[1] if row else "a building"
             out.append(
                 Warning(
                     "plenum/fresh_store",
@@ -1021,7 +1068,10 @@ def report(
         migration = cur.fetchone()[0]
         cur.execute(
             "select n.code, n.label, n.host, r.reported_at, r.version, r.figures "
-            "from acquisition_node n left join node_report r on r.node_id = n.id order by n.code"
+            "from acquisition_node n left join node_report r on r.node_id = n.id "
+            # an acquisition node, as the nodes list has it: a sync, MQTT or Haystack
+            # source is a row of acquisition_node too, and has no machine to report (0.45.2)
+            "where n.kind = 'volttron' order by n.code"
         )
         nodes = cur.fetchall()
         here = machine.read()
@@ -1222,12 +1272,14 @@ def report(
                 [
                     Row(
                         "Newest sample, the building furthest behind",
-                        "no building is streaming" if worst is None else f"{_ago(worst)} old",
+                        "no building streams points Plenum reads"
+                        if worst is None
+                        else f"{_ago(worst)} old",
                         "plenum/fresh_store" in warned,
                     ),
                     Row(
                         "Newest sample, the middle building",
-                        "no building is streaming"
+                        "no building streams points Plenum reads"
                         if s.get("plenum", "fresh_store_median_s") is None
                         else f"{_ago(s.get('plenum', 'fresh_store_median_s'))} old",
                     ),
@@ -1239,8 +1291,31 @@ def report(
                     "seconds",
                     line["fresh_min"] * 60,
                 ),
+                note="From the points Plenum reads itself: devices its nodes poll and MQTT "
+                "sources it listens to. Points a sync or Haystack source sends are judged "
+                "below, by when the source was last in touch.",
             )
         )
+        sources = s.get("plenum", "sync_sources")
+        if sources:
+            touch = s.get("plenum", "fresh_sync_worst_s")
+            g.blocks.append(
+                Block(
+                    "Sync sources",
+                    [
+                        Row("Sources with streaming points", _count(sources)),
+                        Row(
+                            "Longest since one was last in touch",
+                            "none has been in touch yet" if touch is None else f"{_ago(touch)} ago",
+                        ),
+                    ],
+                    s.chart("plenum", "fresh_sync_worst_s", "Out of touch now", "seconds"),
+                    note="A sync or Haystack source's samples carry the source's own times "
+                    "and can arrive hours or days late, so they are not judged by the "
+                    "newest sample: as on Home, by when the source last asked what to send "
+                    "or was read.",
+                )
+            )
         newest = s.get("plenum", "fresh_pg_s")
         g.blocks.append(
             Block(

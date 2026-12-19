@@ -2994,7 +2994,8 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         description=(
             "The virtual points of a building (or of every building): points Plenum works "
             "out from other points by a formula, not read from a device. Each has its "
-            "formula as it reads now, the points it reads, its step and where its "
+            "formula as it reads now, the points it reads, its step, what a step does when "
+            "an input has no reading (missing: carry or gap) and where its "
             "calculation stands (state, words: not published, held, waiting, calculating, "
             "up to date, or why it stopped)."
         ),
@@ -3014,7 +3015,8 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "or [a point id]. The owner may be written by its name, its meter ID, another "
             "name it goes by, or as Name (Building); a name several owners share is refused "
             "with the choices listed, never guessed. Allowed: numbers, + - * / ( ), abs(x), "
-            "min(a, b), max(a, b), true/false or on/off read as 1/0; at most 12 points, "
+            "min(a, b), max(a, b), true/false or on/off read as 1/0; at most 12 points "
+            "(long names are fine: the limit is the points, not the characters), "
             "virtual points reading virtual points at most 5 deep. Example: "
             "[Chiller 1: Electric Power Sensor] + [Chiller 2: Electric Power Sensor]. "
             "Returns the formula as Plenum reads it, the points it names (with "
@@ -3022,8 +3024,14 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "step (for synced inputs it follows their spacing), what is wrong in words "
             "(problems), and with draw=true the values it gives over start..end (UTC; by "
             "default the last day in the store) with each input's values beneath. A synced "
-            "input's samples that arrive late are worked out again when they come. Changes "
-            "nothing."
+            "input's samples that arrive late are worked out again when they come. "
+            "`missing` is what a step does when an input has no reading of its own in it: "
+            "carry (its last reading counts for a while: levels such as temperature or "
+            "power) or gap (the step is left empty: usage such as energy, water, gas). Not "
+            "given: the point's own setting, or for a new point what `brick_class` suggests "
+            "(suggested_missing: gap for a class at or under Energy Sensor or Usage Sensor). "
+            "The drawing follows it, and with gap an input whose readings are not one a "
+            "step is said in notes. Changes nothing."
         ),
     )
     @guard
@@ -3035,10 +3043,14 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         draw: bool = False,
         start: str | None = None,
         end: str | None = None,
+        missing: str | None = None,
+        brick_class: str | None = None,
     ) -> dict[str, Any]:
         with db() as conn:
             if not draw:
-                return ops.check_virtual_formula(conn, owner, formula, step_s, point)
+                return ops.check_virtual_formula(
+                    conn, owner, formula, step_s, point, missing, brick_class
+                )
             return ops.preview_virtual_point(
                 conn,
                 owner,
@@ -3047,6 +3059,8 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 point,
                 dt.datetime.fromisoformat(start) if start else None,
                 dt.datetime.fromisoformat(end) if end else None,
+                missing=missing,
+                brick_class=brick_class,
             )
 
     @server.tool(
@@ -3077,11 +3091,17 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "adjust_point on the bound point. `name` defaults to the class's name; `unit` "
             "is the unit of the result (Plenum converts nothing inside a formula); `step_s` "
             "is one value every that many seconds, by default the longest interval among "
-            "its inputs. Check the formula first with check_virtual_point and show the "
-            "person what it gives. Nothing is worked out until the building's points are "
-            "published; changing the formula, step or unit of a published one holds it "
-            "until they are published again, and its whole history is then worked out "
-            "again. Dry run unless commit=true."
+            "its inputs. `missing` is what a step does when an input has no reading of its "
+            "own in it: carry (its last reading counts while recent: levels such as "
+            "temperature or power) or gap (the step is left empty: usage in an interval "
+            "such as energy, water, gas, where a carried reading invents use). A new point "
+            "takes gap when its class is at or under Energy Sensor or Usage Sensor, else "
+            "carry; an existing point keeps its own until changed. To switch one, give "
+            "point and missing alone. Check the formula first with check_virtual_point and "
+            "show the person what it gives. Nothing is worked out until the building's "
+            "points are published; changing the formula, step, unit or missing of a "
+            "published one holds it until they are published again, and its whole history "
+            "is then worked out again. Dry run unless commit=true."
         ),
     )
     @guard
@@ -3093,6 +3113,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         unit: str | None = None,
         formula: str | None = None,
         step_s: int | None = None,
+        missing: str | None = None,
         commit: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
@@ -3105,8 +3126,34 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 unit=unit,
                 formula=formula,
                 step_s=step_s,
+                missing=missing,
                 by="agent",
                 commit=commit,
+            ).to_dict()
+
+    @server.tool(
+        annotations=WRITE,
+        description=(
+            "Set what many virtual points do when an input has no reading for a step "
+            "(missing: carry or gap, as set_virtual_point says), in one building or in all: "
+            "by default only those whose class is at or under Energy Sensor or Usage Sensor "
+            "(usage=false: every class). Formulas and steps stay as they are. Lists each "
+            "point that changes (points, with what it was) and those left out with why "
+            "(skipped: a point a template made is set on its template). Each changed point "
+            "is held until its building's points are published again, and its whole "
+            "history is then worked out again. Dry run unless commit=true."
+        ),
+    )
+    @guard
+    def set_virtual_missing(
+        missing: str,
+        building: str | None = None,
+        usage: bool = True,
+        commit: bool = False,
+    ) -> dict[str, Any]:
+        with db() as conn:
+            return ops.set_virtual_missing(
+                conn, missing, building, usage=usage, by="agent", commit=commit
             ).to_dict()
 
     @server.tool(
@@ -3150,7 +3197,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "under it; only the equipment's own points can be named. Example, for Air "
             "Handling Unit: [Return Air Temperature Sensor] - [Supply Air Temperature "
             "Sensor]. `step_s` is seconds between values; 0 lets each point take the "
-            "longest interval among its inputs. Making a template makes no point: the "
+            "longest interval among its inputs. `missing` (carry or gap) is what each point "
+            "does when an input has no reading in a step, as set_virtual_point says; a new "
+            "template takes what its point class suggests. Making a template makes no "
+            "point: the "
             "result lists each equipment as `will` or `cannot` (with why), and "
             "apply_virtual_template makes them. Changing a template changes every point it "
             "made (`changed`, `same`, or `kept` as it was with why); a changed point that "
@@ -3169,6 +3219,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         unit: str | None = None,
         formula: str | None = None,
         step_s: int | None = None,
+        missing: str | None = None,
         commit: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
@@ -3182,6 +3233,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 unit=unit,
                 formula=formula,
                 step_s=step_s,
+                missing=missing,
                 by="agent",
                 commit=commit,
             ).to_dict()

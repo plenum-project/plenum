@@ -52,6 +52,22 @@ The cost: a finding is at most one send behind live (a few minutes). That
 is right for data quality. "This device stopped answering just now" is the
 device's status on Data sources, which reads the node.
 
+**A run, many buildings (0.45.2).** The checks run after each send, over
+every streaming building. What every building needs from the model (each
+point's published setup, the owner's rules, the look-back setting, the
+longest custom check) is read once a run, not once a building: read for
+each, the whole model's setups made the run cost about the same for every
+building however few its points, so an install of many small buildings
+(utility sites with a handful of synced points) spent most of a run there.
+A building with nothing new since it was last checked asks nothing of the
+store. Each building with new samples still asks the store six questions
+of its own; putting every building into the same questions is not done.
+
+When one building's send fails, the checks (and the virtual points) still
+run for the others: the run checks what reached the store, and the failed
+building has nothing new. They are left out only when nothing could be sent
+(the store did not answer) or another send is at work.
+
 ## What Plenum looks for
 
 Five checks. Each runs on a point's finished values, as they are in

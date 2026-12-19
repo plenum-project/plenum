@@ -10,7 +10,10 @@ Samples are not brought back to Plenum.
     an input      at each time, its latest sample at or before it, if that
                   is no older than the input's limit: three steps, or
                   longer for an input that is sampled less often or sent
-                  on change (its heartbeat)
+                  on change (its heartbeat). For a point set to leave a
+                  gap (`missing` = 'gap', 0.45.2: a quantity used in an
+                  interval) the limit is the step itself: a sample of its
+                  own with `ts - step < sample <= ts`, nothing carried
     the row       all inputs measured: a value, `quality` empty
                   any estimated: a value, `quality` = 'estimated'
                   any excluded, or with nothing inside its limit: no row
@@ -96,10 +99,11 @@ def limit_s(step: int, interval: int | None, heartbeat: int | None) -> int:
     )
 
 
-def _select(f: fx.Formula, inputs: list[_In], step: int, steps: int) -> str:
+def _select(f: fx.Formula, inputs: list[_In], step: int, steps: int, gap: bool = False) -> str:
     """(ts, v, est) for `steps` grid times after {a}; inputs are read from
     {b} to {t}. Everything in it is from here: ids are uuids, numbers are
-    numbers, the expression is `formula.store_sql`'s."""
+    numbers, the expression is `formula.store_sql`'s. `gap`: an input
+    counts only with a sample inside the step itself (0.45.2)."""
     n = len(inputs)
     keys = "".join(f", materialize({_id(p.id)}) AS k{i}" for i, p in enumerate(inputs))
     q = (
@@ -114,10 +118,15 @@ def _select(f: fx.Formula, inputs: list[_In], step: int, steps: int) -> str:
             f"WHERE d.point_id = {_id(p.id)} AND d.ts > {_T % 'b'} AND d.ts <= {_T % 't'}"
             f") AS b ON a.k{i} = b.k AND a.ts >= b.rts"
         )
-    here = " AND ".join(
-        f"r{i} IS NOT NULL AND dateDiff('second', t{i}, ts) <= {int(p.limit_s)}"
-        for i, p in enumerate(inputs)
-    )
+    if gap:
+        here = " AND ".join(
+            f"r{i} IS NOT NULL AND t{i} > addSeconds(ts, -{int(step)})" for i in range(n)
+        )
+    else:
+        here = " AND ".join(
+            f"r{i} IS NOT NULL AND dateDiff('second', t{i}, ts) <= {int(p.limit_s)}"
+            for i, p in enumerate(inputs)
+        )
     est = " OR ".join(f"ifNull(q{i} = 'estimated', 0)" for i in range(n))
     expr = fx.store_sql(f.tree, {}, [f"r{i}" for i in range(n)])
     return (
@@ -139,6 +148,7 @@ def _piece(
     step: int,
     lo: dt.datetime,
     hi: dt.datetime,
+    gap: bool = False,
 ) -> int:
     """Work the point out for the grid times in (lo, hi] and replace what
     it had there. Returns how many samples it has there now."""
@@ -159,7 +169,7 @@ def _piece(
     span = _span(lo, hi, inputs)
     store.change(
         f"INSERT INTO {{db}}.point_data ({', '.join(_COLS)}) SELECT {cols} "  # noqa: S608
-        f"FROM ({_select(f, inputs, step, steps)})",
+        f"FROM ({_select(f, inputs, step, steps, gap)})",
         {**span, "s": stamp},
     )
     mine = f"point_id = {_id(point)} AND ts > {_T % 'a'} AND ts <= {_T % 't'}"
@@ -195,6 +205,7 @@ class _Point:
     restart: bool
     redo_from: dt.datetime | None
     redo_to: dt.datetime | None
+    missing: str = "carry"  # or 'gap' (0.45.2)
     depth: int = 0
 
 
@@ -207,7 +218,8 @@ def _ready(cur: psycopg.Cursor) -> list[_Point]:
     cur.execute(
         """
         select v.point_id::text, e.name, ps.building_id::text, v.formula, v.inputs::text[],
-               v.step_s, v.calculated_through, v.restart, v.redo_from, v.redo_to, ps.setup_hash
+               v.step_s, v.calculated_through, v.restart, v.redo_from, v.redo_to, v.missing,
+               ps.setup_hash
         from virtual_point v
         join entity e on e.id = v.point_id
         join point_stream ps on ps.point_id = v.point_id and ps.removed_at is null
@@ -243,7 +255,7 @@ def _input_state(
     cur.execute(
         """
         select i.id::text, e.name, ps.row, b.newest_sent, v.point_id is not null,
-               v.calculated_through, v.step_s, ps.point_id is not null
+               v.calculated_through, v.step_s, ps.point_id is not null, v.error
         from unnest(%s::uuid[]) with ordinality as i(id, n)
         left join entity e on e.id = i.id and e.origin <> 'operator-removed'
         left join point_stream ps on ps.point_id = i.id
@@ -254,7 +266,7 @@ def _input_state(
         (p.inputs,),
     )
     inputs, through = [], None
-    for pid, name, row, newest, is_virtual, calculated, vstep, published in cur.fetchall():
+    for pid, name, row, newest, is_virtual, calculated, vstep, published, error in cur.fetchall():
         if name is None:
             return [], None, "a point its formula reads was removed: change the formula"
         if not published:
@@ -263,6 +275,8 @@ def _input_state(
         interval = vstep if is_virtual else row.get("sample_interval_s")
         inputs.append(_In(pid, limit_s(p.step, interval, row.get("heartbeat_s"))))
         at = calculated if is_virtual else newest
+        if at is None and is_virtual and error:
+            return inputs, None, f"it reads {name}, which is stopped: {error}"  # 0.45.1
         if at is None:
             return inputs, None, None  # nothing of it yet: wait
         through = at if through is None or at < through else through
@@ -371,6 +385,7 @@ def _advance(conn: psycopg.Connection, store: Store, p: _Point, deadline: float)
     if through is None:
         return one
     f = virtual.parse(p.formula)
+    gap = p.missing == "gap"
     top = _floor(through, p.step)
     at = p.through
     if p.restart or at is None:
@@ -392,7 +407,7 @@ def _advance(conn: psycopg.Connection, store: Store, p: _Point, deadline: float)
         hi = min(_floor(p.redo_to + dt.timedelta(seconds=reach + p.step), p.step), at)
         while lo < hi and time.monotonic() < deadline:
             end = min(hi, lo + dt.timedelta(seconds=MAX_STEPS * p.step))
-            one.samples += _piece(store, p.id, f, inputs, p.step, lo, end)
+            one.samples += _piece(store, p.id, f, inputs, p.step, lo, end, gap)
             lo = end
             if lo < hi:
                 _set(conn, p.id, redo_from=lo)
@@ -407,11 +422,18 @@ def _advance(conn: psycopg.Connection, store: Store, p: _Point, deadline: float)
         conn.commit()
     while at < top and time.monotonic() < deadline:
         end = min(top, at + dt.timedelta(seconds=MAX_STEPS * p.step))
-        one.samples += _piece(store, p.id, f, inputs, p.step, at, end)
+        one.samples += _piece(store, p.id, f, inputs, p.step, at, end, gap)
         at = end
         _set(conn, p.id, calculated_through=at, error=None)
     one.through, one.caught_up = at, at >= top
     return one
+
+
+def _stopped(conn: psycopg.Connection, p: _Point, why: str) -> Calculated:
+    """A point that could not be worked out this run: why, kept on it."""
+    conn.rollback()
+    _set(conn, p.id, error=why)
+    return Calculated(p.id, p.name, through=p.through, error=why)
 
 
 def _run_said(r: CalcResult, _: dict) -> dict | None:
@@ -444,12 +466,17 @@ def run(conn: psycopg.Connection, store: Store | None = None, budget_s: float = 
     deadline = time.monotonic() + budget_s
     try:
         for p in points:
+            # one point that cannot be worked out stops that point, not the run (0.45.1)
             try:
                 one = _advance(conn, store, p, deadline)
             except StoreError as exc:
-                conn.rollback()
-                one = Calculated(p.id, p.name, through=p.through, error=f"the store refused: {exc}")
-                _set(conn, p.id, error=one.error)
+                one = _stopped(conn, p, f"the store refused: {exc}")
+            except fx.FormulaError as exc:
+                one = _stopped(conn, p, f"its formula cannot be read: {exc}")
+            except (psycopg.OperationalError, psycopg.InterfaceError):
+                raise  # the database itself: nothing more can be done this run
+            except Exception as exc:  # said on the point, and by the run
+                one = _stopped(conn, p, f"it could not be worked out: {exc}")
             result.points.append(one)
     finally:
         if opened is not None:
@@ -474,11 +501,15 @@ def preview(
     start: dt.datetime | None = None,
     end: dt.datetime | None = None,
     store: Store | None = None,
+    missing: str | None = None,
+    brick_class: str | None = None,
 ) -> dict[str, Any]:
     """What a formula gives over a range (UTC; by default the last day the
     store has of its inputs), with its inputs beneath: for the graph, before
-    anything is saved. Reads the store; changes nothing."""
-    out = virtual.check_formula(conn, owner, formula, step_s, point)
+    anything is saved. `missing` as `virtual.check_formula` takes it: the
+    graph is worked out the way the point would be. Reads the store;
+    changes nothing."""
+    out = virtual.check_formula(conn, owner, formula, step_s, point, missing, brick_class)
     out.update(values=[], samples=0, estimated=0, start=None, end=None)
     if not out["ok"]:
         return out
@@ -529,7 +560,8 @@ def preview(
             steps = PREVIEW_STEPS
             out["notes"].append(f"the graph shows the last {PREVIEW_STEPS:,} values of the range")
         got = store.query(
-            _select(f, inputs, step, steps) + " ORDER BY ts", _span(start, end, inputs)
+            _select(f, inputs, step, steps, out["missing"] == "gap") + " ORDER BY ts",
+            _span(start, end, inputs),
         )
         out["samples"], out["estimated"] = len(got), sum(1 for r in got if r[2])
         out["values"] = _thin([(t, v, bool(e)) for t, v, e in got])

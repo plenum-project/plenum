@@ -474,6 +474,7 @@ class VirtualPointIn(BaseModel):
     unit: str | None = None
     formula: str | None = None
     step_s: int | None = None
+    missing: str | None = None  # carry | gap: when an input has no reading (0.45.2)
     commit: bool = False
 
 
@@ -488,6 +489,7 @@ class VirtualTemplateIn(BaseModel):
     unit: str | None = None
     formula: str | None = None
     step_s: int | None = None  # 0: each point takes its inputs' longest interval
+    missing: str | None = None  # carry | gap (0.45.2)
     commit: bool = False
 
 
@@ -516,6 +518,8 @@ class VirtualFormulaIn(BaseModel):
     formula: str
     step_s: int | None = None
     point: str | None = None  # the virtual point itself, when it exists
+    missing: str | None = None  # carry | gap; none: the point's own, or its class's
+    brick_class: str | None = None  # for a new point: what its class suggests
     start: dt.datetime | None = None
     end: dt.datetime | None = None
 
@@ -1887,7 +1891,13 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     def virtual_points_check(body: VirtualFormulaIn):
         return run(
             lambda c: ops.check_virtual_formula(
-                c, body.owner, body.formula, body.step_s, body.point
+                c,
+                body.owner,
+                body.formula,
+                body.step_s,
+                body.point,
+                body.missing,
+                body.brick_class,
             )
         )
 
@@ -1895,7 +1905,15 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     def virtual_points_preview(body: VirtualFormulaIn):
         return run(
             lambda c: ops.preview_virtual_point(
-                c, body.owner, body.formula, body.step_s, body.point, body.start, body.end
+                c,
+                body.owner,
+                body.formula,
+                body.step_s,
+                body.point,
+                body.start,
+                body.end,
+                missing=body.missing,
+                brick_class=body.brick_class,
             )
         )
 
@@ -1910,6 +1928,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 unit=body.unit,
                 formula=body.formula,
                 step_s=body.step_s,
+                missing=body.missing,
                 by=_who(request),
                 commit=body.commit,
             ).to_dict()
@@ -1926,6 +1945,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 unit=body.unit,
                 formula=body.formula,
                 step_s=body.step_s,
+                missing=body.missing,
                 by=_who(request),
                 commit=body.commit,
             ).to_dict()
@@ -1977,6 +1997,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 unit=body.unit,
                 formula=body.formula,
                 step_s=body.step_s,
+                missing=body.missing,
                 by=_who(request),
                 commit=body.commit,
             ).to_dict()

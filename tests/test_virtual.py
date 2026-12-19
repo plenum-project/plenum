@@ -58,6 +58,33 @@ def test_a_formula_for_a_virtual_point_names_points_only():
         assert "at most 12" in str(exc)
 
 
+def test_a_long_formula_is_its_points_not_its_characters():
+    """0.45.1: a sum of 12 points of meters with long names is well over the
+    500 characters a check's formula may have. The limit for a virtual point
+    is its points; the characters have only a high bound."""
+    owner = "Submeter for the east wing tenant floors, distribution panel"
+    many = " + ".join(f"[{owner} {i}: Electric Power Sensor]" for i in range(12))
+    assert len(many) > 1000
+    f = virtual.parse(many)
+    assert len(f.refs) == 12 and virtual.parse(f.text).text == f.text
+    try:
+        virtual.parse("[A]" + " + 1" * 2500)
+        raise AssertionError
+    except formula.FormulaError as exc:
+        assert "at most 10,000 characters" in str(exc)
+    # a check's formula keeps its 500, on what it is written back as too
+    try:
+        formula.parse("value > " + " + ".join(["1"] * 200))
+        raise AssertionError
+    except formula.FormulaError as exc:
+        assert "at most 500 characters" in str(exc)
+    try:
+        formula.parse("value>1" + "+1" * 245)  # 497 typed, 991 written back
+        raise AssertionError
+    except formula.FormulaError as exc:
+        assert "at most 500 characters" in str(exc)
+
+
 def test_a_virtual_point_is_a_point_with_a_formula(bound):  # noqa: F811
     db, vav = bound["db"], bound["vav"]
     dry = ops.set_virtual_point(
@@ -137,6 +164,28 @@ def test_a_formula_cannot_read_itself_and_its_inputs_cannot_go(bound):  # noqa: 
     assert ops.remove_virtual_point(db, a, by="sam", commit=True).committed
     assert ops.virtual_points(db).points == []
     assert ops.unbind(db, bound["zat"], commit=True).ok
+
+
+def test_what_is_saved_is_what_the_calculation_can_read(bound, monkeypatch):  # noqa: F811
+    """0.45.1: a formula is kept written out with its points' full names,
+    which can be longer than what was typed (a point typed by its id, an
+    owner by its meter ID). That text was never checked again, so a live
+    install kept formulas the calculation then refused. It is now checked
+    as it is kept."""
+    db, vav2 = bound["db"], bound["vav2"]
+    typed = f"[{bound['zat']}] + [{bound['zsp']}]"
+    kept = f"[VAV-201: {ZAT}] + [VAV-201: {ZSP}]"
+    assert len(typed) < len(kept)
+    monkeypatch.setattr(virtual, "MAX_LENGTH", len(typed))
+    r = ops.set_virtual_point(db, owner=vav2, brick_class=CLS, formula=typed, commit=True)
+    assert not r.committed
+    assert r.problems == [
+        f"written out with its points' full names, a formula is at most {len(typed)} characters"
+    ]
+    monkeypatch.setattr(virtual, "MAX_LENGTH", len(kept))
+    r = ops.set_virtual_point(db, owner=vav2, brick_class=CLS, formula=typed, commit=True)
+    assert r.committed and r.after["formula"] == kept
+    assert len(virtual.parse(_one(bound, r.target.id).formula).refs) == 2
 
 
 def test_the_ids_decide_what_is_read_and_the_names_follow(bound):  # noqa: F811

@@ -257,6 +257,7 @@ from plenum.ops.virtual import (
     set_virtual_point,
     virtual_points,
 )
+from plenum.ops.virtual import set_missing_many as set_virtual_missing
 from plenum.ops.virtual import (
     total_proposals as virtual_total_proposals,
 )
@@ -305,6 +306,7 @@ __all__ = [
     "set_virtual_template",
     "virtual_templates",
     "remove_virtual_point",
+    "set_virtual_missing",
     "set_virtual_point",
     "virtual_total_proposals",
     "virtual_meter_context",

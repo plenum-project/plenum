@@ -184,6 +184,75 @@ Inputs do not report at the same moments, and some report only on change.
   time**, if that value is no older than a limit (by default three steps,
   or the input's heartbeat when it is sent on change).
 - An input with nothing inside the limit has no value at that step.
+- Unless the point is set to **leave the step empty** (0.45.2, below):
+  then the limit is the step itself.
+
+### When an input has no reading (0.45.2)
+
+What "its latest value" means is right for a **level**: a temperature, a
+power, a pressure. Its value a few minutes ago is still a fair value now.
+It is wrong for a **quantity used in an interval**: the energy, water or
+gas of one hour. When one hourly meter of a sum has no reading for an
+hour, its reading of the hour before is counted again, and the total holds
+use that nobody measured.
+
+So each virtual point says which it is, in **When an input has no reading
+for a step** (`missing`):
+
+| Setting | At a step |
+|---|---|
+| **use its last reading** (`carry`) | each input gives its latest value at or before the step, inside its limit, as above |
+| **leave the step empty** (`gap`) | the step has a value only when **every** input has a reading of its own inside that step: after the step before, at or before this one (`step time - step < reading time <= step time`). Nothing is carried from an earlier step |
+
+- **A new point** takes `gap` when its class is at or under Brick's
+  **Energy Sensor** or **Usage Sensor**, and `carry` otherwise. That is the
+  whole rule: a class, not a unit or a name. A person can choose either
+  for any point; the form shows the choice, already set.
+- **A point made before 0.45.2** keeps `carry`. An upgrade changes no
+  one's values. Its setup hash is unchanged too (`carry` is left out of
+  it), so the upgrade holds no point.
+- **Changing it** works like changing the formula or the step: the point
+  is held until the building's points are published again, and its whole
+  history is then worked out again.
+- **Estimated and excluded** inputs count as before (What it carries from
+  its inputs).
+- **Readings on another spacing.** "One reading a step" holds only when
+  each input is read once a step. With `gap`, the check (and the form)
+  says so for an input read more often than the step (only its last
+  reading in each step counts: the readings are not summed) and for one
+  read less often (the steps between its readings are left empty). It is
+  a note, not a refusal. A sum of daily meters and billing-period meters
+  is not something one step can express: work each out at its own step.
+- **A reading stamped at the start or at the end of its interval** both
+  work, as long as every input of the point is stamped the same way: a
+  reading exactly on a step time belongs to that step.
+- **Late readings fill the gap.** A reading that reaches the store after
+  the point passed its time is worked out again as for any virtual point
+  (Late samples): the steps it left empty get their value.
+- **Past data copied in** (`history.copy_history`, and the past-data
+  requests that use it) marks every virtual point reading the copied
+  points to work each copied month out again, since 0.45.2.
+- **Not covered: a revised reading.** A sync source that sends a new
+  value for a time already sent replaces it in Postgres, but the stream
+  sends only samples newer than what it has sent of the point
+  (`publish.md`, Point data), so the store keeps the first value and so
+  does the virtual point. The same holds for a reading that arrives late
+  but older than its own point's newest in the store. And a history copy
+  never replaces a sample a point already has.
+
+Switching many existing points at once:
+
+```bash
+plenum virtual missing gap "Building A"            # dry run: the usage and energy totals that would change
+plenum virtual missing gap "Building A" --commit   # then publish the building's points again
+plenum virtual missing gap --all-classes           # every virtual point, whatever its class
+```
+
+One point at a time: `plenum virtual set --point <id> --missing gap
+--commit`, or over MCP `set_virtual_point` with `point` and `missing`
+alone, or `set_virtual_missing` for many. A point a template made is
+left out and named: set it on its template, which carries it to every
+point it made.
 
 Counters are summed as counters: a total of three energy counters is a
 counter. Turning a counter into a rate is a function of the language, if
@@ -195,7 +264,7 @@ counter. Turning a counter into a rate is a function of the language, if
 |---|---|
 | All measured | a value, `quality` empty |
 | Any `estimated`, none missing | a value, `quality` = `estimated` |
-| Any `excluded`, or any with no value | no row |
+| Any `excluded`, or any with no value (with `gap`: any with no reading of its own in the step) | no row |
 
 `source` is `calculated` on every row, so a reader can tell a virtual
 point's sample from a filled one (`generated`).
@@ -389,8 +458,15 @@ this differs from the design above, this is what was built.
   first when the name is in several; a point id in the brackets is taken
   too. The ids are fixed when the formula is saved and the formula is
   written out again from the points' present names. At most 12 points.
+  How long the formula is does not matter: written out with its owners'
+  names, a sum of 12 meters' points is often over 1,000 characters. There
+  is only a bound of 10,000, checked on the formula as it is kept, so a
+  formula that is saved can always be worked out (0.45.1; until then the
+  500 characters of a check's formula were checked on what was typed, the
+  formula was kept longer, and the calculation refused it).
 - **The language** is 0.20.6's parser with two options added
-  (`formula.parse(..., max_refs=, this_point=False)`): nothing beside it.
+  (`formula.parse(..., max_refs=, this_point=False)`, and `max_length=`
+  since 0.45.1): nothing beside it.
 - **The step** defaults to the longest published interval among the
   inputs, else five minutes. **The limit** on an input's age is the
   largest of three steps, twice the input's own interval, and its
@@ -398,6 +474,12 @@ this differs from the design above, this is what was built.
 - **How far it is worked out**: to what the stream has sent of each
   input's building, not to each input's own newest sample, so one dead
   input makes gaps and does not stop the point.
+- **One point that cannot be worked out** stops itself, not the run
+  (0.45.1): why is kept on the point (its state is *stopped*, with the
+  reason), the run goes on to the next, and the run's line on Diagnostics
+  gives the first such reason. A virtual point reading one that stopped
+  before it had any value says so as its own reason. Until 0.45.1 one
+  formula the calculation could not read ended the whole run, every run.
 - **Late samples** of an input, arriving after the virtual point passed
   that time, were not picked up in 0.21.0; they are since 0.22.2 (Late
   samples, below). A fill, an exclusion, an adjustment correction, and
