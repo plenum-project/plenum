@@ -39,7 +39,10 @@ import { ClassIcon } from "../icons";
 //   Bind    the model on the left (equipment, meters, loops and systems,
 //           spaces; one kind or all of them, 0.30.3),
 //           the devices on the right. Points are dragged from a device onto
-//           what they belong to and named from Brick as they land.
+//           what they belong to and named from Brick as they land, or picked
+//           on the right and bound with the Bind button above the middle
+//           (0.45.3). Unbind there takes the bound point selected on the left
+//           off its owner.
 //   Points  every point of the building in one table, to find the ones with
 //           no unit and to give several the same class or unit.
 //
@@ -50,7 +53,7 @@ const SCOPE_KEY = "plenum.integration.building";
 const TAB_KEY = "plenum.integration.tab";
 type Tab = "bind" | "points" | "virtual";
 const TABS: Record<Tab, [string, string]> = {
-  bind: ["Bind", "drag a device's points onto the equipment or space they belong to"],
+  bind: ["Bind", "bind a device's points to the equipment, meter, loop or space they belong to"],
   points: ["Points", "every point of the building in one table"],
   virtual: ["Virtual points", "points Plenum works out from other points by a formula"],
 };
@@ -189,6 +192,7 @@ export default function DataIntegration() {
   const [target, setTarget] = useState<string | null>(null); // the equipment, meter, loop or space selected on Bind
   const [pt, setPt] = useState<string | null>(() => params.get("point")); // the point whose panel is open
   const [naming, setNaming] = useState<null | { target: { id: string; name: string }; ids: string[] }>(null);
+  const [devicePicked, setDevicePicked] = useState<string[]>([]); // the unbound points picked on the right (0.45.3)
   const [find, setFind] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -334,6 +338,8 @@ export default function DataIntegration() {
       setBusy(false);
     }
   }
+  // take a point off what it is on; it stays on its device (0.45.3: "Unbind")
+  const unbind = (id: string, then?: () => void) => void run(() => api.bindEdit({ action: "unbind", point: id, commit: true }) as unknown as Promise<EditResult>, then);
   const drop = (t: Target, ids: string[]) => {
     if (!canEdit || !ids.length) return;
     setTarget(t.id);
@@ -494,7 +500,7 @@ export default function DataIntegration() {
               </Link>
             </p>
           ) : null}
-          {canEdit ? <p className="muted small">To bind, drag points from the right onto its row, or onto this panel.</p> : null}
+          {canEdit ? <p className="muted small">To bind, pick points of a device on the right and press Bind, or drag them onto its row or onto this panel.</p> : null}
         </div>
       </div>
     );
@@ -537,14 +543,52 @@ export default function DataIntegration() {
             data-tip={`take it off ${t.name}; it stays on its device`}
             onClick={(ev) => {
               ev.stopPropagation();
-              void run(() => api.bindEdit({ action: "unbind", point: p.id, commit: true }) as unknown as Promise<EditResult>);
+              unbind(p.id, p.id === pt ? () => setPt(null) : undefined);
             }}
           >
-            Remove
+            Unbind
           </button>
         ) : null}
       </div>
     ));
+  }
+
+  // Bind and Unbind above the middle (0.45.3): Unbind when a bound point is
+  // selected on the left; Bind when what it goes on is selected on the left and
+  // points not yet bound are picked on the right. A button that cannot be used
+  // says what to select.
+  function bindBar() {
+    const point = pt ? (ptRow ?? null) : null;
+    const owner = pt ? null : chosen;
+    const n = devicePicked.length;
+    const bindWhy = pt
+      ? "a bound point is selected: select an equipment, a meter, a loop or a space on the left to bind to"
+      : !owner
+        ? "select on the left the equipment, meter, loop or space to bind to"
+        : n === 0
+          ? `pick on the right the points to bind to ${owner.name}: open a device and click points not yet in the model`
+          : `bind the ${n === 1 ? "point" : `${n} points`} picked on the right to ${owner.name}; you name ${n === 1 ? "it" : "them"} next`;
+    const unbindWhy = pt
+      ? `take ${point?.name ?? "the selected point"} off ${point?.owner ?? "what it is on"}; it stays on its device`
+      : "select a bound point on the left: open an equipment, a meter, a loop or a space, and click one of its points";
+    const canBind = !pt && !!owner && n > 0;
+    return (
+      <div className="panel editbar bind-bar">
+        <div className="row">
+          {/* the tip is on a wrapper: a disabled button gets no mouse events */}
+          <span data-tip={bindWhy}>
+            <button className="primary" disabled={busy || !canBind} onClick={() => owner && setNaming({ target: { id: owner.id, name: owner.name }, ids: devicePicked })}>
+              Bind{n > 1 && canBind ? ` ${n}` : ""}
+            </button>
+          </span>
+          <span data-tip={unbindWhy}>
+            <button disabled={busy || !pt} onClick={() => pt && unbind(pt, () => setPt(null))}>
+              Unbind
+            </button>
+          </span>
+        </div>
+      </div>
+    );
   }
 
   function bindTab() {
@@ -597,6 +641,7 @@ export default function DataIntegration() {
           </div>
         </div>
         <div className="tree-side">
+          {canEdit ? bindBar() : null}
           {pt ? (
             <PointDetail id={pt} canEdit={canEdit} rooms={roomsOf(ptRow?.owner_id)} onClose={() => setPt(null)} />
           ) : chosen ? (
@@ -604,13 +649,13 @@ export default function DataIntegration() {
           ) : (
             <div className="panel">
               <Empty>
-                Choose an equipment, a meter, a loop or a space on the left to see what it is; its points open under it. To bind points, open a device on the right and drag its points onto what they
-                belong to.
+                Choose an equipment, a meter, a loop or a space on the left to see what it is; its points open under it. To bind points, select what they belong to on the left, pick them in a device on the
+                right and press Bind, or drag them onto what they belong to.
               </Empty>
             </div>
           )}
         </div>
-        <ConnectionsPane />
+        <ConnectionsPane onPicked={setDevicePicked} />
       </SplitPanes>
     );
   }
@@ -722,6 +767,7 @@ export default function DataIntegration() {
                     <th>Device</th>
                     <th>Name on the device</th>
                     <th data-tip="whether its samples are going to the analytics store">Store</th>
+                    {canEdit ? <th /> : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -763,6 +809,13 @@ export default function DataIntegration() {
                       <td>{p.device ?? ""}</td>
                       <td>{p.device_name ?? ""}</td>
                       <td>{storePill(p)}</td>
+                      {canEdit ? (
+                        <td>
+                          <button className="small" disabled={busy} data-tip={`take it off ${p.owner}; it stays on its device`} onClick={() => unbind(p.id, p.id === pt ? () => setPt(null) : undefined)}>
+                            Unbind
+                          </button>
+                        </td>
+                      ) : null}
                     </tr>
                   ))}
                 </tbody>

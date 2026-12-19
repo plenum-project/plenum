@@ -5442,7 +5442,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         annotations=WRITE,
         description=(
             "Take a point out of the model; the learned point and its history stay. "
-            "Dry run unless commit=true."
+            "The Unbind button on Data integration does this. Dry run unless commit=true."
         ),
     )
     @guard

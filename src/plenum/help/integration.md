@@ -6,7 +6,7 @@ This is where a device's points are joined to the model: put on the equipment or
 
 - **Building**, beside the page's name: the building everything below is for.
 - **Bind**, **Points** and **Virtual points** (top right): the three tabs.
-  - **Bind** has the model on the left, the devices on the right, and in the middle what the selected thing is.
+  - **Bind** has the model on the left, the devices on the right, and in the middle what the selected thing is, with **Bind** and **Unbind** above it.
   - **Points** is every point of the building in one table.
   - **Virtual points** is the points Plenum works out from other points.
 
@@ -15,7 +15,7 @@ This is where a device's points are joined to the model: put on the equipment or
 A controller is not an equipment. One controller often carries the points of several equipment, so points are put on equipment one equipment at a time.
 
 1. On the right, under **Devices**, click a device to see its points. (A sync source opens as a tree instead: see Sync sources below.) Beside each point's name is its object on the device, in the short form: AV1, BI3, MSV2 (for a Modbus point, its register: HR100). Hover it for the full identifier.
-2. Drag a point onto a row on the left, or onto the middle panel when that row is selected. To move several at once, click each one to pick it, then drag any of them.
+2. Click the row on the left the point goes on, click the point on the right to pick it (click more to pick several), and press **Bind** above the middle. Or drag the point onto a row on the left, or onto the middle panel when that row is selected; to drag several, pick them, then drag any of them.
 3. A dialog lists each point with the name it has on the device. For each, type a few letters of what it is and choose from the list: "zone air temp" finds Zone Air Temperature Sensor. The list is Brick's point names.
 4. Click **Add point**.
 
@@ -38,7 +38,12 @@ The point is named in full for what it is (Zone Air Temperature Sensor), not for
 - **Remembered names.** After you name ZN-T once, the dialog offers the same name the next time a device has a ZN-T. It is offered, not applied: check it. Nothing is offered for a device name you have not named before.
 - **Qualifier.** An equipment cannot have two points with the same name. If it has two of the same thing, give each a qualifier: North and South, or 1 and 2. The name becomes Mixed Air Temperature Sensor North. Leave it empty otherwise.
 - **New name…** If Brick has no name for the point, add your own: type the name, and choose the Brick name it is a kind of (for example Pressure Sensor). Your name is then in the list for every later point, and is exported as a subclass of the Brick name.
-- **Remove**, on a point's line under its row, takes the point off what it is on. It stays on its device and can be dragged again.
+- **Unbind** takes a bound point off what it is on. It stays on its device and can be bound again. Click the point under its row on the left and press **Unbind** above the middle, or press **Unbind** on the point's line, at the foot of its panel, or on its row in the Points table.
+
+**Bind** and **Unbind** above the middle can be pressed only when what they need is selected; hover one that cannot to see what to select.
+
+- **Unbind** needs a bound point selected on the left. **Bind** cannot be pressed then.
+- **Bind** needs an equipment, a meter, a loop or a space selected on the left and, on the right, one or more points picked that are not in the model yet. It opens the same naming dialog as a drop.
 
 ## A point
 
@@ -94,7 +99,7 @@ One row a point: what it is, what it belongs to, its unit, how its value is made
 - The find box, the device list and **No unit** narrow the table. **No unit** lists the number points with no unit, with how many there are. An on/off or a state point never has a unit, so it is not listed (0.45.0: it was).
 - An assistant asks for the same list with `points` (`missing: "unit"`), and with `compact: true` gets each point's id, name, class and unit only, which is short enough to give units to hundreds of points with `set_points`. The command line is `plenum points list BUILDING --no-unit --compact`.
 - **Store** is *flowing* when the point's samples are going to the analytics store, *held* when the point changed since it was published and waits to be published again, and *not published* when its building's point data has not been started.
-- Click a point's name to open it beside the table.
+- Click a point's name to open it beside the table. **Unbind** at the end of a row takes the point off what it is on; it stays on its device.
 - To change several at once, tick them (the box in the heading ticks every point shown). Then choose a class and click **Set class**, or choose a unit and click **Set unit**. Every ticked point is checked first: if one is refused, none is changed. **Set unit** sets a label and converts nothing. **Clear** unticks them.
 
 ## Virtual points: a value worked out from other points

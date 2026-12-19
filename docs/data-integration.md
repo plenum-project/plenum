@@ -101,6 +101,25 @@ middle is the selected thing's details from what the page already reads
 (`utilities`, `mechanical`, the space tree): no new operation. The details
 are read only; a meter's link opens it on Utilities (`?meter=&building=`).
 
+**Bind and Unbind buttons (0.45.3).** The owner found no way to unbind
+a point: the small **Remove** on a bound point's line was not seen for
+what it does, and binding was only by dragging. Above the middle there are
+now two buttons, **Bind** and **Unbind**, each usable only when its
+selection is made:
+
+- **Unbind**: a bound point is selected on the left (opened under its
+  owner's row). Bind cannot be pressed then.
+- **Bind**: an equipment, a meter, a loop or a space is selected on the
+  left, and one or more unbound points are picked on the right. It opens
+  the same naming dialog as a drop. Unbind cannot be pressed then.
+
+A button that cannot be pressed says, on hover, what to select. Dragging
+still works. **Remove** is called **Unbind** everywhere it took a point
+off (its line under the row, the foot of its panel), and the Points table
+has **Unbind** on each row. The tab keeps the name Bind. No operation
+changed: both buttons call what the drop and Remove called
+(`bind_points`, and `bind_edit` with `unbind`).
+
 On Mechanical, a point under an equipment stays listed. Choosing it shows
 what it has, to read, with a link that opens the same point on Data
 integration, where it is changed. The Devices view on Mechanical's right

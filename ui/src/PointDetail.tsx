@@ -488,7 +488,7 @@ export default function PointDetail({
               data-tip={`take it off ${owner}; it stays on its device`}
               onClick={() => void run(() => api.bindEdit({ action: "unbind", point: n.id, commit: true }) as unknown as Promise<EditResult>, onClose)}
             >
-              Remove
+              Unbind
             </button>
           </div>
         ) : null}
