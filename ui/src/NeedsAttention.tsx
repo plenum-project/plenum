@@ -1,446 +1,550 @@
-import { useEffect, useState } from "react";
-import {
-  api,
-  notifyChanged,
-  type LinkManyResult,
-  type MoveResult,
-  type PointMove,
-  type SetpointLinksResult,
-  type SetpointPair,
-  type SetpointsResult,
-  type TooGeneralResult,
-} from "./api";
+import { useEffect, useMemo, useState } from "react";
+import { api, notifyChanged, type AttentionGroup, type AttentionKind, type AttentionLine, type AttentionResult, type ClassOption, type SetpointPair } from "./api";
+import ClassPicker from "./ClassPicker";
+import UnitPicker from "./UnitPicker";
 
-// Needs attention, on Data integration's Points tab (0.45.3): two checks of
-// what points are, moved from the Ontology check page, where the owner looked
-// for them as work on points and not on the ontology. The Ontology check keeps
-// a line each with the count and a link here.
+// Needs attention, on Data integration's Points tab (0.45.4). One list of
+// plain sentences for the building chosen at the top of the page, the way
+// Data quality's Clean tab lists what it found: each line says what is wrong
+// and asks the fix, with the suggestion already chosen, and the fix is one
+// click. The last thing done has an Undo.
 //
-//   Point class vs. name          points whose class says less than their
-//                                 name does (0.42.0)
-//   Setpoints and their sensors   which sensor each setpoint is for (0.44.0):
-//                                 pick one per row and Link it, tick several,
-//                                 or link the suggested ones; the links made
-//                                 are listed with Unlink
+//   Wrong type            a point whose type says less than its name does, or
+//                         something else (too_general, 0.42.0)
+//   Setpoint not matched  a setpoint a reader cannot pair with its sensor on
+//                         its own (setpoints_to_link, 0.44.0). The page says
+//                         match and unmatch; the ops say link.
+//   No unit               a number point with no unit that nobody said has
+//                         none and whose class is not a count
 //
-// Each is read when it is opened, for the building chosen at the top of the
-// page (or every building), and again with Check again.
+// Alike lines are one line ("and 107 more like it"), fixed together or opened.
+// The whole list is one request (/api/points/attention), read again after
+// each change. Matched and Left as it is list what was answered, to take back.
 
-export type Attention = "class" | "setpoints";
+export type Attention = "all" | AttentionKind | "matched" | "left";
 
-const label = (curie: string) => curie.replace(/^[a-z]+:/, "").replace(/_/g, " ");
-const plural = (n: number, one: string, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+// what a link asks for: ?attention=type|setpoint|unit|matched|left; the
+// names of 0.45.3 still work
+export function attentionFrom(v: string | null): Attention | null {
+  if (v === "class") return "type";
+  if (v === "setpoints") return "setpoint";
+  return v === "all" || v === "type" || v === "setpoint" || v === "unit" || v === "matched" || v === "left" ? v : null;
+}
+
+const VIEWS: [Attention, string, string][] = [
+  ["all", "All", "everything that needs attention"],
+  ["type", "Wrong type", "points whose type may not be what their name says"],
+  ["setpoint", "Setpoint not matched", "setpoints not matched to the sensor they are for"],
+  ["unit", "No unit", "number points with no unit"],
+];
+
+type Problems = { problems: string[] };
+type Done = { said: string; undo?: () => Promise<Problems> };
+
+const n = (k: number, one: string, many = one + "s") => `${k.toLocaleString()} ${k === 1 ? one : many}`;
+const held = (lines: AttentionLine[]) => lines.some((l) => l.store === "flowing");
+const HOLD = "Its data waits until the building's points are published again (Publish).";
+
+// a class and every renamed point put back as they were
+async function classBack(lines: AttentionLine[]): Promise<Problems> {
+  const r = await api.setPoints(
+    lines.map((l) => l.point_id),
+    { brick_class: lines[0].curie },
+  );
+  if (r.problems.length) return r;
+  for (const l of lines) await api.edit({ action: "rename", target: l.point_id, name: l.point, commit: true });
+  return { problems: [] };
+}
 
 export default function NeedsAttention({ building, edit, open }: { building: string; edit: boolean; open: Attention | null }) {
-  return (
-    <div className="needs-attention">
-      <div className="na-title">Needs attention</div>
-      <TooGeneral building={building} edit={edit} startOpen={open === "class"} />
-      <Setpoints building={building} edit={edit} startOpen={open === "setpoints"} />
-    </div>
-  );
-}
-
-// a section that reads its check the first time it is opened
-function Section({
-  id,
-  title,
-  line,
-  count,
-  startOpen,
-  onOpen,
-  children,
-}: {
-  id: string;
-  title: string;
-  line: string;
-  count: string | null;
-  startOpen: boolean;
-  onOpen: () => void;
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = useState(startOpen);
-  useEffect(() => {
-    if (startOpen) setOpen(true);
-  }, [startOpen]);
-  useEffect(() => {
-    if (open) onOpen();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-  return (
-    <details id={id} open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
-      <summary>
-        <b>{title}</b> <span className="muted">{count ?? line}</span>
-      </summary>
-      <div className="na-body">{children}</div>
-    </details>
-  );
-}
-
-// Points whose class says less than their names do (0.42.0). The SHACL
-// check passes a valid but too general class: a reheat valve's command left
-// on the VAV box as a plain Valve Position Command. Brick says what a valve
-// controls on the valve, so the fix gives the point a part of that class
-// (Reheat Valve, Chilled Water Valve) and moves it on.
-function TooGeneral({ building, edit, startOpen }: { building: string; edit: boolean; startOpen: boolean }) {
-  const [r, setR] = useState<TooGeneralResult | null>(null);
+  const [r, setR] = useState<AttentionResult | null>(null);
+  const [view, setView] = useState<Attention>(open ?? "all");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [preview, setPreview] = useState<MoveResult | null>(null);
-  const load = () => {
-    setBusy(true);
-    setErr(null);
-    setPreview(null);
-    api
-      .tooGeneral(building || undefined)
-      .then(setR)
-      .catch((e) => setErr(e.message))
-      .finally(() => setBusy(false));
-  };
-  // another building: what was read is not its
-  useEffect(() => setR(null), [building]);
-  const fixable = r ? r.findings.filter((f) => f.suggest) : [];
-  const moves: PointMove[] = fixable.map((f) => ({
-    point: f.point_id,
-    new_part: { name: `${f.owner} ${label(f.suggest as string)}`, brick_class: f.suggest as string },
-  }));
-  const fix = (commit: boolean) => {
-    setBusy(true);
-    setErr(null);
-    api
-      .movePoints(moves, commit)
-      .then((m) => {
-        if (m.problems.length) setErr(m.problems.join("; "));
-        else if (commit) {
-          load();
-          notifyChanged();
-        } else setPreview(m);
-      })
-      .catch((e) => setErr(e.message))
-      .finally(() => setBusy(false));
-  };
-  return (
-    <Section
-      id="point-class"
-      title="Point class vs. name"
-      line="points whose class says less than their name does"
-      count={r ? `${plural(r.findings.length, "point")} of ${r.checked.toLocaleString()}` : null}
-      startOpen={startOpen}
-      onOpen={() => r || load()}
-    >
-      <div className="row" style={{ marginBottom: 10 }}>
-        <button disabled={busy} onClick={load}>
-          {busy ? "Checking…" : r ? "Check again" : "Check"}
-        </button>
-        {r ? (
-          Object.keys(r.by_kind).length ? (
-            <span className="muted">
-              {r.checked.toLocaleString()} points checked:{" "}
-              {Object.entries(r.by_kind)
-                .map(([k, n]) => `${n} ${k}`)
-                .join(", ")}
-            </span>
-          ) : (
-            <>
-              <span className="pill ok">none</span>
-              <span className="muted">{r.checked.toLocaleString()} points checked</span>
-            </>
-          )
-        ) : null}
-      </div>
-      {err ? <div className="err">{err}</div> : null}
-      {r && fixable.length && edit ? (
-        <div className="row" style={{ marginBottom: 10 }}>
-          {preview ? (
-            <>
-              <span>
-                Makes {preview.parts_made.length} valve part{preview.parts_made.length === 1 ? "" : "s"} and moves {preview.moved.length} point
-                {preview.moved.length === 1 ? "" : "s"} onto them. Each keeps its id, binding and history.
-              </span>
-              <button className="primary" disabled={busy} onClick={() => fix(true)}>
-                Commit
-              </button>
-              <button onClick={() => setPreview(null)}>Cancel</button>
-            </>
-          ) : (
-            <button disabled={busy} onClick={() => fix(false)}>
-              Give {fixable.length} point{fixable.length === 1 ? "" : "s"} the valve the words name
-            </button>
-          )}
-        </div>
-      ) : null}
-      {r && r.findings.length ? (
-        <table className="checks thin">
-          <thead>
-            <tr>
-              <th>Point</th>
-              <th>The device calls it</th>
-              <th>What is wrong</th>
-              <th>Fix</th>
-            </tr>
-          </thead>
-          <tbody>
-            {r.findings.map((f) => (
-              <tr key={f.point_id}>
-                <td>
-                  <b>{f.owner}</b> {f.point}
-                  {building ? null : <div className="muted">{f.building}</div>}
-                </td>
-                <td className="mono">{f.device_name ?? "—"}</td>
-                <td>
-                  {f.kind}: {f.says}
-                </td>
-                <td>{f.suggest ? `a ${label(f.suggest)} part of ${f.owner}` : "a person decides"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : null}
-    </Section>
-  );
-}
-
-// Which sensor a setpoint is for (0.44.0): asked only where a reader cannot
-// pair them on its own. Each row has the sensors it could be for, the
-// suggested one chosen (0.45.3), and Link; ticked rows are linked together.
-function Setpoints({ building, edit, startOpen }: { building: string; edit: boolean; startOpen: boolean }) {
-  const [r, setR] = useState<SetpointsResult | null>(null);
-  const [made, setMade] = useState<SetpointLinksResult | null>(null);
-  const [choice, setChoice] = useState<Record<string, string>>({}); // setpoint -> the sensor chosen
+  const [done, setDone] = useState<Done | null>(null);
+  const [opened, setOpened] = useState<Set<string>>(new Set()); // groups shown line by line
+  const [picking, setPicking] = useState<string | null>(null); // the line or group whose picker is open
+  const [pickedClass, setPickedClass] = useState<ClassOption | null>(null);
+  const [units, setUnits] = useState<Record<string, string>>({}); // the unit chosen on a line or group
+  const [sensor, setSensor] = useState<Record<string, string>>({}); // setpoint -> the sensor chosen
   const [ticked, setTicked] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [said, setSaid] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ pairs: SetpointPair[]; what: string; m: LinkManyResult } | null>(null);
+
   const load = () => {
     setBusy(true);
     setErr(null);
-    setPreview(null);
-    const b = building || undefined;
-    Promise.all([api.setpointsToLink(b), api.setpointLinks(b)])
-      .then(([found, links]) => {
-        setR(found);
-        setMade(links);
-        setChoice(Object.fromEntries(found.findings.map((f) => [f.point_id, f.suggest?.id ?? ""])));
+    api
+      .needsAttention(building || undefined)
+      .then((got) => {
+        setR(got);
+        if (got.problems.length) setErr(got.problems.join("; "));
         setTicked(new Set());
+        setPicking(null);
       })
       .catch((e) => setErr(e.message))
       .finally(() => setBusy(false));
   };
   useEffect(() => {
     setR(null);
-    setMade(null);
+    setDone(null);
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [building]);
-  const suggested: SetpointPair[] = r ? r.findings.filter((f) => f.suggest).map((f) => ({ setpoint: f.point_id, sensor: f.suggest!.id })) : [];
-  const tickedPairs: SetpointPair[] = r ? r.findings.filter((f) => ticked.has(f.point_id) && choice[f.point_id]).map((f) => ({ setpoint: f.point_id, sensor: choice[f.point_id] })) : [];
+  useEffect(() => {
+    if (open) {
+      setView(open);
+      document.getElementById("needs-attention")?.scrollIntoView({ block: "nearest" });
+    }
+  }, [open]);
 
-  // one row is linked at once; several are shown first, then committed
-  const link = (pairs: SetpointPair[], commit: boolean, what = "") => {
+  const groups = useMemo(() => (r ? r.groups.filter((g) => view === "all" || g.kind === view) : []), [r, view]);
+  const setpointLines = useMemo(() => (r ? r.groups.filter((g) => g.kind === "setpoint").flatMap((g) => g.lines) : []), [r]);
+  const chosenSensor = (l: AttentionLine) => sensor[l.point_id] ?? l.suggest?.id ?? "";
+
+  // every change: done, then the list read again; its Undo stays until the next
+  async function act(job: () => Promise<Problems>, said: string, undo?: () => Promise<Problems>) {
     setBusy(true);
     setErr(null);
-    setSaid(null);
-    api
-      .linkSetpoints(pairs, commit)
-      .then((m) => {
-        if (m.problems.length) return setErr(m.problems.join("; "));
-        if (!commit) return setPreview({ pairs, what, m });
-        setSaid(`${plural(m.linked.length, "setpoint")} linked`);
-        load();
-        notifyChanged();
-      })
-      .catch((e) => setErr(e.message))
-      .finally(() => setBusy(false));
-  };
-  const unlink = (setpoint: string) => {
-    setBusy(true);
-    setErr(null);
-    setSaid(null);
-    api
-      .unlinkSetpoint(setpoint, true)
-      .then((u) => {
-        if (u.problems.length) return setErr(u.problems.join("; "));
-        load();
-        notifyChanged();
-      })
-      .catch((e) => setErr(e.message))
-      .finally(() => setBusy(false));
-  };
-  const all = r !== null && r.findings.length > 0 && r.findings.every((f) => !choice[f.point_id] || ticked.has(f.point_id)) && ticked.size > 0;
+    try {
+      const got = await job();
+      if (got.problems.length) {
+        setErr(got.problems.join("; "));
+        setBusy(false);
+        return;
+      }
+      setDone({ said, undo });
+      notifyChanged();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+    load();
+  }
+  async function undoLast() {
+    if (!done?.undo) return;
+    const undo = done.undo;
+    await act(undo, "Undone.");
+  }
+
+  // --- the fixes, for one line or a whole group -------------------------------
+  const ids = (lines: AttentionLine[]) => lines.map((l) => l.point_id);
+  const who = (lines: AttentionLine[]) => (lines.length === 1 ? `${lines[0].point} on ${lines[0].owner}` : n(lines.length, "point"));
+
+  function putOnPart(lines: AttentionLine[], curie: string, label: string) {
+    let made: string[] = [];
+    void act(
+      async () => {
+        const m = await api.movePoints(
+          lines.map((l) => ({ point: l.point_id, new_part: { name: `${l.owner} ${label}`, brick_class: curie } })),
+          true,
+        );
+        made = m.parts_made.map((p) => p.id);
+        return m;
+      },
+      `${who(lines)} ${lines.length === 1 ? "is" : "are"} now on ${lines.length === 1 ? `${lines[0].owner} ${label}` : `a ${label} of each`}. Each point keeps its id, binding and history.`,
+      async () => {
+        const back = await api.movePoints(
+          lines.map((l) => ({ point: l.point_id, to: l.owner_id })),
+          true,
+        );
+        if (back.problems.length) return back;
+        for (const id of made) await api.edit({ action: "remove", target: id, commit: true });
+        return { problems: [] };
+      },
+    );
+  }
+  function setClass(lines: AttentionLine[], c: ClassOption) {
+    void act(
+      () => api.setPoints(ids(lines), { brick_class: c.curie }),
+      `${who(lines)} ${lines.length === 1 ? "is" : "are"} now ${c.label}.`,
+      () => classBack(lines),
+    );
+  }
+  function leave(lines: AttentionLine[]) {
+    void act(
+      () => api.leaveAsIs(ids(lines), true),
+      `${who(lines)} ${lines.length === 1 ? "is" : "are"} left as ${lines.length === 1 ? "it is" : "they are"}. Left as it is lists ${lines.length === 1 ? "it" : "them"}.`,
+      () => api.leaveAsIs(ids(lines), false),
+    );
+  }
+  function match(pairs: SetpointPair[], said: string) {
+    void act(
+      () => api.linkSetpoints(pairs, true),
+      said,
+      () => api.unlinkSetpoints(pairs.map((p) => p.setpoint)),
+    );
+  }
+  function setUnit(lines: AttentionLine[], unit: string) {
+    void act(
+      () => api.setPoints(ids(lines), { unit }),
+      `${who(lines)} ${lines.length === 1 ? "is" : "are"} now in ${unit}.` + (held(lines) ? " " + HOLD : ""),
+      () => api.setPoints(ids(lines), { unit: "" }),
+    );
+  }
+  function hasNone(lines: AttentionLine[]) {
+    void act(
+      () => api.setPoints(ids(lines), { no_unit: true }),
+      `${who(lines)} ${lines.length === 1 ? "has" : "have"} no unit, and ${lines.length === 1 ? "is" : "are"} not asked again. Nothing is sent to the store for this.`,
+      () => api.setPoints(ids(lines), { no_unit: false }),
+    );
+  }
+
+  // --- what a line offers -----------------------------------------------------
+  function picker(key: string, lines: AttentionLine[]) {
+    const l = lines[0];
+    if (picking !== key) return null;
+    if (l.kind === "type") {
+      const valve = l.finding === "valve on its equipment";
+      return (
+        <div className="row na-pick">
+          <ClassPicker
+            kind={valve ? "Equipment" : "Point"}
+            under={valve ? "brick:Valve" : undefined}
+            value={pickedClass}
+            onChange={setPickedClass}
+            placeholder={valve ? "the kind of valve it is on" : "the type it really is"}
+            autoFocus
+          />
+          <button
+            className="small primary"
+            disabled={busy || !pickedClass}
+            onClick={() => pickedClass && (valve ? putOnPart(lines, pickedClass.curie, pickedClass.label) : setClass(lines, pickedClass))}
+          >
+            Change
+          </button>
+          <button className="small" onClick={() => setPicking(null)}>
+            Cancel
+          </button>
+        </div>
+      );
+    }
+    if (l.kind === "setpoint") {
+      return (
+        <div className="row na-pick">
+          <select className="small" value={chosenSensor(l)} aria-label={`the sensor ${l.point} on ${l.owner} is for`} onChange={(e) => setSensor({ ...sensor, [l.point_id]: e.target.value })}>
+            <option value="">choose a sensor</option>
+            {l.candidates.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+                {l.suggest?.id === c.id ? " (suggested)" : ""}
+              </option>
+            ))}
+          </select>
+          <button
+            className="small primary"
+            disabled={busy || !chosenSensor(l)}
+            onClick={() => {
+              const s = chosenSensor(l);
+              const name = l.candidates.find((c) => c.id === s)?.name ?? "the sensor";
+              match([{ setpoint: l.point_id, sensor: s }], `${l.point} on ${l.owner} is matched to ${name}.`);
+            }}
+          >
+            Match
+          </button>
+          <button className="small" onClick={() => setPicking(null)}>
+            Cancel
+          </button>
+        </div>
+      );
+    }
+    return null;
+  }
+
+  function actions(key: string, lines: AttentionLine[]) {
+    if (!edit) return null;
+    const l = lines[0];
+    const many = lines.length > 1;
+    const like = many ? ` all ${lines.length} like this` : "";
+    const pick = (
+      <button
+        className="small"
+        disabled={busy}
+        onClick={() => {
+          setPickedClass(null);
+          setPicking(picking === key ? null : key);
+        }}
+      >
+        {l.suggest ? "Pick another" : "Pick one"}
+      </button>
+    );
+    if (l.kind === "type") {
+      const s = l.suggest;
+      return (
+        <div className="row na-acts">
+          {s?.curie ? (
+            <button className="small primary" disabled={busy} data-tip="make the part if it is not there and put the point on it; it keeps its id, binding and history" onClick={() => putOnPart(lines, s.curie!, s.label!)}>
+              {many ? `Change${like}` : "Change"}
+            </button>
+          ) : null}
+          {many ? null : pick}
+          <button className="small" disabled={busy} data-tip="it is right as it is: not listed again (Left as it is takes it back)" onClick={() => leave(lines)}>
+            {many ? `Leave${like}` : "Leave it"}
+          </button>
+        </div>
+      );
+    }
+    if (l.kind === "setpoint") {
+      const pairs = lines.filter((x) => x.suggest?.id).map((x) => ({ setpoint: x.point_id, sensor: x.suggest!.id! }));
+      return (
+        <div className="row na-acts">
+          {pairs.length ? (
+            <button
+              className="small primary"
+              disabled={busy}
+              onClick={() => match(pairs, many ? `${n(pairs.length, "setpoint")} matched to the sensor suggested for each.` : `${l.point} on ${l.owner} is matched to ${l.suggest!.name}.`)}
+            >
+              {many ? `Match${like}` : "Match"}
+            </button>
+          ) : null}
+          {many ? null : pick}
+        </div>
+      );
+    }
+    const unit = units[key] ?? l.suggest?.unit ?? "";
+    return (
+      <div className="row na-acts">
+        <span data-tip="a label: it converts nothing" onFocusCapture={() => setPicking(key)}>
+          <UnitPicker value={unit} placeholder="a unit" onChange={(u) => setUnits({ ...units, [key]: u })} />
+        </span>
+        <button className="small primary" disabled={busy || !unit} onClick={() => setUnit(lines, unit)}>
+          {many ? `Set${like}` : "Set"}
+        </button>
+        <button className="small" disabled={busy} data-tip="a count or a request: it rightly has no unit, and is not asked again" onClick={() => hasNone(lines)}>
+          {many ? `They have none` : "It has none"}
+        </button>
+      </div>
+    );
+  }
+
+  function tick(l: AttentionLine) {
+    if (!edit || l.kind !== "setpoint") return null;
+    return (
+      <input
+        type="checkbox"
+        className="na-tick"
+        checked={ticked.has(l.point_id)}
+        disabled={!chosenSensor(l)}
+        aria-label={`tick ${l.point} on ${l.owner}`}
+        onChange={(e) => {
+          const next = new Set(ticked);
+          if (e.target.checked) next.add(l.point_id);
+          else next.delete(l.point_id);
+          setTicked(next);
+        }}
+      />
+    );
+  }
+
+  function sentence(l: AttentionLine, ask = true) {
+    return (
+      <>
+        {l.text} {ask ? <b>{l.ask}</b> : null}
+        {ask && l.kind === "unit" && l.suggest?.why ? <span className="muted"> ({l.suggest.why})</span> : null}
+        {building ? null : <span className="muted"> · {l.building}</span>}
+      </>
+    );
+  }
+
+  function group(g: AttentionGroup) {
+    const first = g.lines[0];
+    const many = g.lines.length > 1;
+    const isOpen = opened.has(g.key);
+    const toggle = () => {
+      const next = new Set(opened);
+      if (isOpen) next.delete(g.key);
+      else next.add(g.key);
+      setOpened(next);
+    };
+    return (
+      <div className="na-line" key={g.key}>
+        <div className="na-text">
+          {many ? null : tick(first)}
+          <span>{sentence(first)}</span>
+        </div>
+        {many ? (
+          <div className="muted small">
+            {n(g.lines.length - 1, "more like it", "more like it")}:{" "}
+            {g.lines
+              .slice(1, 6)
+              .map((l) => l.owner)
+              .join(", ")}
+            {g.lines.length > 6 ? ", …" : ""}{" "}
+            <a
+              href="#"
+              onClick={(e) => {
+                e.preventDefault();
+                toggle();
+              }}
+            >
+              {isOpen ? "Hide them" : "Show them"}
+            </a>
+          </div>
+        ) : null}
+        {first.kind === "unit" && held(g.lines) ? <div className="muted small">{many ? "Setting a unit holds their data until the building's points are published again." : "Setting a unit holds its data until the building's points are published again."}</div> : null}
+        {actions(g.key, g.lines)}
+        {many ? null : picker(g.key, g.lines)}
+        {many && isOpen
+          ? g.lines.map((l) => (
+              <div className="na-line sub" key={l.point_id}>
+                <div className="na-text">
+                  {tick(l)}
+                  <span>{sentence(l, false)}</span>
+                </div>
+                {actions(l.point_id, [l])}
+                {picker(l.point_id, [l])}
+              </div>
+            ))
+          : null}
+      </div>
+    );
+  }
+
+  const suggested = setpointLines.filter((l) => l.suggest?.id).map((l) => ({ setpoint: l.point_id, sensor: l.suggest!.id! }));
+  const tickedPairs = setpointLines.filter((l) => ticked.has(l.point_id) && chosenSensor(l)).map((l) => ({ setpoint: l.point_id, sensor: chosenSensor(l) }));
+  const total = r ? r.counts.type + r.counts.setpoint + r.counts.unit : 0;
+  const where = building ? "in this building" : "in any building";
 
   return (
-    <Section
-      id="setpoints"
-      title="Setpoints and their sensors"
-      line="setpoints that could be for more than one sensor"
-      count={r ? `${plural(r.findings.length, "setpoint")} to link, ${r.linked.toLocaleString()} of ${r.checked.toLocaleString()} linked` : null}
-      startOpen={startOpen}
-      onOpen={() => r || load()}
-    >
-      <div className="row" style={{ marginBottom: 10 }}>
-        <button disabled={busy} onClick={load}>
-          {busy ? "Checking…" : r ? "Check again" : "Check"}
-        </button>
-        {r && !r.findings.length ? <span className="pill ok">none</span> : null}
+    <div className="needs-attention" id="needs-attention">
+      <div className="row na-head">
+        <span className="na-title">Needs attention</span>
+        <div className="row" role="group" aria-label="what to show">
+          {VIEWS.map(([k, w, tip]) => (
+            <button key={k} className={"q-chip" + (view === k ? " on" : "")} aria-pressed={view === k} data-tip={tip} onClick={() => setView(k)}>
+              {w}
+              {r ? ` ${(k === "all" ? total : r.counts[k as AttentionKind]).toLocaleString()}` : ""}
+            </button>
+          ))}
+        </div>
+        <span className="spacer" />
         {r ? (
-          <span className="muted">
-            {r.checked.toLocaleString()} setpoints checked: {r.findings.length} to link, {r.linked} linked
-          </span>
+          <>
+            <button className={"q-chip" + (view === "matched" ? " on" : "")} aria-pressed={view === "matched"} data-tip="the setpoints matched to a sensor, with Unmatch" onClick={() => setView("matched")}>
+              Matched {r.matched.length.toLocaleString()}
+            </button>
+            <button className={"q-chip" + (view === "left" ? " on" : "")} aria-pressed={view === "left"} data-tip="what you said is right as it is, or has no unit, with Ask again" onClick={() => setView("left")}>
+              Left as it is {r.left.length.toLocaleString()}
+            </button>
+          </>
         ) : null}
+        <button className="small" disabled={busy} onClick={load}>
+          {busy ? "Checking…" : "Check again"}
+        </button>
       </div>
+      {done ? (
+        <div className="q-filled" role="status">
+          <span>{done.said}</span>
+          {done.undo && edit ? (
+            <button className="small" disabled={busy} onClick={() => void undoLast()}>
+              Undo
+            </button>
+          ) : null}
+          <button className="small" disabled={busy} onClick={() => setDone(null)} aria-label="dismiss">
+            ×
+          </button>
+        </div>
+      ) : null}
       {err ? <div className="err">{err}</div> : null}
-      {said ? <div className="muted small">{said}</div> : null}
-      {r && edit && (suggested.length || ticked.size) ? (
-        <div className="row" style={{ marginBottom: 10 }}>
-          {preview ? (
-            <>
-              <span>
-                Links {plural(preview.m.linked.length, "setpoint")} to {preview.what}.
-              </span>
-              <button className="primary" disabled={busy} onClick={() => link(preview.pairs, true)}>
-                Commit
-              </button>
-              <button onClick={() => setPreview(null)}>Cancel</button>
-            </>
+      {edit && r && (view === "all" || view === "setpoint") && setpointLines.length ? (
+        <div className="row na-bulk">
+          {suggested.length ? (
+            <button className="small" disabled={busy} data-tip="each setpoint to the sensor suggested on its line; Undo takes them all back" onClick={() => match(suggested, `${n(suggested.length, "setpoint")} matched to the sensor suggested for each.`)}>
+              Match every suggested one ({suggested.length.toLocaleString()})
+            </button>
+          ) : null}
+          {ticked.size ? (
+            <button className="small" disabled={busy || !tickedPairs.length} onClick={() => match(tickedPairs, `${n(tickedPairs.length, "setpoint")} matched.`)}>
+              Match {tickedPairs.length} ticked
+            </button>
           ) : (
-            <>
-              {suggested.length ? (
-                <button disabled={busy} data-tip="each to the sensor its row suggests; shows what it would do first" onClick={() => link(suggested, false, "the sensors suggested")}>
-                  Link the {plural(suggested.length, "suggested setpoint")}
-                </button>
-              ) : null}
-              {ticked.size ? (
-                <button disabled={busy || !tickedPairs.length} data-tip="each ticked row to the sensor chosen on it; shows what it would do first" onClick={() => link(tickedPairs, false, "the sensors chosen")}>
-                  Link {tickedPairs.length} ticked
-                </button>
-              ) : null}
-            </>
+            <span className="muted small">or tick several setpoints and match them together</span>
           )}
         </div>
       ) : null}
-      {r && r.findings.length ? (
-        <table className="checks thin">
-          <thead>
-            <tr>
-              {edit ? (
-                <th>
-                  <input
-                    type="checkbox"
-                    checked={all}
-                    aria-label="tick every row with a sensor chosen"
-                    onChange={(e) => setTicked(e.target.checked ? new Set(r.findings.filter((f) => choice[f.point_id]).map((f) => f.point_id)) : new Set())}
-                  />
-                </th>
-              ) : null}
-              <th>Setpoint</th>
-              <th>Sensor it is for</th>
-              {edit ? <th /> : null}
-            </tr>
-          </thead>
-          <tbody>
-            {r.findings.map((f) => (
-              <tr key={f.point_id}>
+      <div className={"na-list" + (picking ? " picking" : "")}>
+        {!r ? (
+          <div className="muted small">{busy ? "Checking…" : ""}</div>
+        ) : view === "matched" ? (
+          r.matched.length ? (
+            r.matched.map((k) => (
+              <div className="na-line" key={k.setpoint_id}>
+                <div className="na-text">
+                  <span>
+                    {k.setpoint} on {k.owner} is matched to {k.sensor_owner && k.sensor_owner !== k.owner ? `${k.sensor_owner}: ` : ""}
+                    {k.sensor}.{building ? null : <span className="muted"> · {k.building}</span>}
+                  </span>
+                </div>
                 {edit ? (
-                  <td>
-                    <input
-                      type="checkbox"
-                      checked={ticked.has(f.point_id)}
-                      disabled={!choice[f.point_id]}
-                      aria-label={`tick ${f.point} of ${f.owner}`}
-                      onChange={(e) => {
-                        const next = new Set(ticked);
-                        if (e.target.checked) next.add(f.point_id);
-                        else next.delete(f.point_id);
-                        setTicked(next);
-                      }}
-                    />
-                  </td>
-                ) : null}
-                <td>
-                  <b>{f.owner}</b> {f.point}
-                  {building ? null : <div className="muted">{f.building}</div>}
-                </td>
-                <td>
-                  {edit ? (
-                    <select
-                      className="small"
-                      value={choice[f.point_id] ?? ""}
-                      aria-label={`the sensor ${f.point} of ${f.owner} is for`}
-                      onChange={(e) => {
-                        setChoice({ ...choice, [f.point_id]: e.target.value });
-                        if (!e.target.value) {
-                          const next = new Set(ticked);
-                          next.delete(f.point_id);
-                          setTicked(next);
-                        }
-                      }}
-                    >
-                      <option value="">choose a sensor</option>
-                      {f.candidates.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                          {f.suggest?.id === c.id ? " (suggested)" : ""}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <>
-                      {f.candidates.map((c) => c.name).join(", ")}
-                      {f.suggest ? <span className="muted"> · suggested: {f.suggest.name}</span> : null}
-                    </>
-                  )}
-                </td>
-                {edit ? (
-                  <td>
+                  <div className="row na-acts">
                     <button
                       className="small"
-                      disabled={busy || !choice[f.point_id]}
-                      data-tip={choice[f.point_id] ? "link this setpoint to the sensor chosen" : "choose the sensor it is for first"}
-                      onClick={() => link([{ setpoint: f.point_id, sensor: choice[f.point_id] }], true)}
+                      disabled={busy}
+                      data-tip="take the match away; both points stay"
+                      onClick={() =>
+                        void act(
+                          () => api.unlinkSetpoint(k.setpoint_id, true),
+                          `${k.setpoint} on ${k.owner} is no longer matched to a sensor.`,
+                          () => api.linkSetpoints([{ setpoint: k.setpoint_id, sensor: k.sensor_id }], true),
+                        )
+                      }
                     >
-                      Link
+                      Unmatch
                     </button>
-                  </td>
+                  </div>
                 ) : null}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : null}
-      {made && made.links.length ? (
-        <>
-          <h3>Linked</h3>
-          <table className="checks thin">
-            <thead>
-              <tr>
-                <th>Setpoint</th>
-                <th>Sensor it is for</th>
-                {edit ? <th /> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {made.links.map((k) => (
-                <tr key={k.setpoint_id}>
-                  <td>
-                    <b>{k.owner}</b> {k.setpoint}
-                    {building ? null : <div className="muted">{k.building}</div>}
-                  </td>
-                  <td>
-                    {k.sensor_owner && k.sensor_owner !== k.owner ? <b>{k.sensor_owner} </b> : null}
-                    {k.sensor}
-                  </td>
-                  {edit ? (
-                    <td>
-                      <button className="small" disabled={busy} data-tip="take the link away; both points stay" onClick={() => unlink(k.setpoint_id)}>
-                        Unlink
-                      </button>
-                    </td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </>
-      ) : null}
-    </Section>
+              </div>
+            ))
+          ) : (
+            <div className="muted small">No setpoint is matched to a sensor {where} yet.</div>
+          )
+        ) : view === "left" ? (
+          r.left.length ? (
+            r.left.map((x) => (
+              <div className="na-line" key={x.kind + x.point_id}>
+                <div className="na-text">
+                  <span>
+                    {x.kind === "type" ? `You left the type of ${x.point} on ${x.owner} as it is.` : `You said ${x.point} on ${x.owner} has no unit.`}
+                    {building ? null : <span className="muted"> · {x.building}</span>}
+                  </span>
+                </div>
+                {edit ? (
+                  <div className="row na-acts">
+                    <button
+                      className="small"
+                      disabled={busy}
+                      data-tip="list it again under Needs attention"
+                      onClick={() =>
+                        void (x.kind === "type"
+                          ? act(
+                              () => api.leaveAsIs([x.point_id], false),
+                              `${x.point} on ${x.owner} is checked again.`,
+                              () => api.leaveAsIs([x.point_id], true),
+                            )
+                          : act(
+                              () => api.setPoints([x.point_id], { no_unit: false }),
+                              `${x.point} on ${x.owner} is asked for a unit again.`,
+                              () => api.setPoints([x.point_id], { no_unit: true }),
+                            ))
+                      }
+                    >
+                      Ask again
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ))
+          ) : (
+            <div className="muted small">Nothing was left as it is {where}.</div>
+          )
+        ) : groups.length ? (
+          groups.map(group)
+        ) : (
+          <div className="muted small">{total ? "Nothing of this kind needs attention." : `Nothing needs attention ${where}.`}</div>
+        )}
+        {r && r.not_asked && (view === "all" || view === "unit") ? (
+          <div className="muted small na-note">
+            {n(r.not_asked, "count is", "counts are")} not asked for a unit: {r.not_asked === 1 ? "its type has" : "their types have"} none by nature.
+          </div>
+        ) : null}
+      </div>
+    </div>
   );
 }

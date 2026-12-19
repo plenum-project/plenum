@@ -30,6 +30,7 @@ export type TooGeneralResult = {
   findings: TooGeneralFinding[];
   by_kind: Record<string, number>;
   checked: number;
+  left?: number;
   problems: string[];
 };
 export type SetpointToLink = {
@@ -64,6 +65,39 @@ export type LinkManyResult = {
   linked: { setpoint: string; sensor: string }[];
   problems: string[];
 };
+// Needs attention (0.45.4): one list of sentences for a building's points
+export type AttentionKind = "type" | "setpoint" | "unit";
+export type AttentionLine = {
+  kind: AttentionKind;
+  point_id: string;
+  point: string;
+  owner: string;
+  owner_id: string;
+  building: string;
+  curie: string;
+  class_label: string;
+  text: string;
+  ask: string;
+  // type: {how: "part", curie, label, part_name}; setpoint: the sensor {id, name}; unit: {unit, why}
+  suggest: { how?: "part" | "class"; curie?: string; label?: string; part_name?: string; id?: string; name?: string; unit?: string; why?: string } | null;
+  candidates: { id: string; name: string }[];
+  finding: string | null;
+  store: "flowing" | "held" | "not published" | "";
+  device_unit: string | null;
+};
+export type AttentionGroup = { key: string; kind: AttentionKind; lines: AttentionLine[] };
+export type AttentionLeft = { kind: "type" | "unit"; point_id: string; point: string; owner: string; building: string };
+export type AttentionResult = {
+  building: { id: string; name: string } | null;
+  counts: Record<AttentionKind, number>;
+  groups: AttentionGroup[];
+  matched: SetpointLink[];
+  left: AttentionLeft[];
+  not_asked: number;
+  problems: string[];
+};
+export type LeaveResult = { committed: boolean; changed: { id: string; name: string }[]; unchanged: number; problems: string[] };
+export type UnlinkManyResult = { committed: boolean; unlinked: { setpoint: string; sensor: string }[]; problems: string[] };
 export type PointMove = { point: string; to?: string; new_part?: { name: string; brick_class: string } };
 export type MoveResult = {
   committed: boolean;
@@ -438,6 +472,8 @@ export type PointRow = {
   device_unit: string | null;
   adjustment: string | null;
   store: "flowing" | "held" | "not published";
+  // 0.45.4: why a number point with no unit is not missing one
+  unitless: "point" | "class" | null;
 };
 
 export type PointsResult = {
@@ -975,6 +1011,10 @@ export const api = {
     call<SetpointLinksResult>(`/api/points/setpoints/links${q({ building })}`),
   unlinkSetpoint: (setpoint: string, commit: boolean) =>
     post<EditResult>("/api/points/setpoints/unlink", { setpoint, commit }),
+  unlinkSetpoints: (setpoints: string[]) => post<UnlinkManyResult>("/api/points/setpoints/unlink-many", { setpoints, commit: true }),
+  // Needs attention (0.45.4)
+  needsAttention: (building?: string) => call<AttentionResult>(`/api/points/attention${q({ building })}`),
+  leaveAsIs: (points: string[], leave: boolean) => post<LeaveResult>("/api/points/attention/leave", { points, leave, kind: "type", commit: true }),
   approveDeviations: (findings: BrickFinding[], reason: string) =>
     post<DeviationEdit>("/api/brick/deviations", {
       findings: findings.map((f) => ({
@@ -1174,7 +1214,7 @@ export const api = {
       "/api/points?" +
         new URLSearchParams({ ...(building ? { building } : {}), ...(missing ? { missing } : {}) }).toString(),
     ),
-  setPoints: (points: string[], body: { brick_class?: string; unit?: string }) =>
+  setPoints: (points: string[], body: { brick_class?: string; unit?: string; no_unit?: boolean }) =>
     post<SetPointsResult>("/api/points/set", { points, ...body, commit: true }),
   // commit false: what the point's latest sample would read (before.reads, after.reads)
   adjustPoint: (

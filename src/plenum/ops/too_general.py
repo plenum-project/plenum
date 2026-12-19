@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 
 import psycopg
 
-from plenum.ops.point_list import model_points
+from plenum.ops.point_list import PointRow, PointsResult, model_points
 from plenum.ops.results import Result
 
 # Whole words (after a device name is split at case changes, digits and
@@ -117,6 +117,7 @@ class TooGeneralResult(Result):
     findings: list[TooGeneral] = field(default_factory=list)
     by_kind: dict[str, int] = field(default_factory=dict)
     checked: int = 0
+    left: int = 0  # findings a person left as they are (0.45.4), not listed
     problems: list[str] = field(default_factory=list)
 
     @property
@@ -135,11 +136,16 @@ def _under(cur: psycopg.Cursor, curie: str) -> set[str]:
     return {r[0] for r in cur.fetchall()}
 
 
-def too_general(conn: psycopg.Connection, building: str | None = None) -> TooGeneralResult:
+def too_general(
+    conn: psycopg.Connection, building: str | None = None, listed: PointsResult | None = None
+) -> TooGeneralResult:
     """Every point of `building` (or of every building) whose class says less
-    than its names do. Reads only."""
+    than its names do. A point a person left as it is (Needs attention,
+    Leave it, 0.45.4) is not listed: `left` counts them. Reads only.
+    `listed`: the building's points, when the caller has read them already."""
     result = TooGeneralResult()
-    listed = model_points(conn, building, limit=10**9)
+    if listed is None:
+        listed = model_points(conn, building, limit=10**9)
     if listed.problems:
         result.problems = list(listed.problems)
         return result
@@ -153,46 +159,62 @@ def too_general(conn: psycopg.Connection, building: str | None = None) -> TooGen
             (list(owners),),
         )
         owner_class = dict(cur.fetchall())
+        left = left_points(cur, "type")
     conn.rollback()
     for p in listed.points:
         result.checked += 1
-        ws = words(p.device_name) + words(p.name)
-        label_words = set(words(p.class_label))
-        is_valve_point = "valve" in label_words
-        oc = owner_class.get(p.owner_id)
-        if is_valve_point and p.owner_kind == "equipment" and oc not in valves:
-            cls = valve_class(ws + words(p.owner), oc in terminals)
-            says = cls.split(":", 1)[1].replace("_", " ").lower() if cls else "no medium named"
-            result.findings.append(
-                TooGeneral(
-                    p.id,
-                    p.name,
-                    p.owner,
-                    p.building,
-                    p.device_name,
-                    p.curie,
-                    "valve on its equipment",
-                    says,
-                    cls,
-                )
-            )
+        found = _finding(p, owner_class, valves, terminals)
+        if found is None:
             continue
-        dev = families(words(p.device_name))
-        cls_f = families(list(label_words))
-        if dev and cls_f and not dev & cls_f:
-            result.findings.append(
-                TooGeneral(
-                    p.id,
-                    p.name,
-                    p.owner,
-                    p.building,
-                    p.device_name,
-                    p.curie,
-                    "name and class disagree",
-                    f"name says {', '.join(sorted(dev))}; class says {', '.join(sorted(cls_f))}",
-                )
-            )
+        if p.id in left:
+            result.left += 1
+        else:
+            result.findings.append(found)
     for f in result.findings:
         result.by_kind[f.kind] = result.by_kind.get(f.kind, 0) + 1
     result.findings.sort(key=lambda f: (f.building.lower(), f.kind, f.owner.lower(), f.point))
     return result
+
+
+def left_points(cur: psycopg.Cursor, kind: str) -> set[str]:
+    """The points a person left as they are for a check (0.45.4)."""
+    cur.execute("select point_id::text from point_check_left where check_kind = %s", (kind,))
+    return {r[0] for r in cur.fetchall()}
+
+
+def _finding(
+    p: PointRow, owner_class: dict[str, str], valves: set[str], terminals: set[str]
+) -> TooGeneral | None:
+    """What is wrong with one point's class, or None."""
+    ws = words(p.device_name) + words(p.name)
+    label_words = set(words(p.class_label))
+    is_valve_point = "valve" in label_words
+    oc = owner_class.get(p.owner_id)
+    if is_valve_point and p.owner_kind == "equipment" and oc not in valves:
+        cls = valve_class(ws + words(p.owner), oc in terminals)
+        says = cls.split(":", 1)[1].replace("_", " ").lower() if cls else "no medium named"
+        return TooGeneral(
+            p.id,
+            p.name,
+            p.owner,
+            p.building,
+            p.device_name,
+            p.curie,
+            "valve on its equipment",
+            says,
+            cls,
+        )
+    dev = families(words(p.device_name))
+    cls_f = families(list(label_words))
+    if dev and cls_f and not dev & cls_f:
+        return TooGeneral(
+            p.id,
+            p.name,
+            p.owner,
+            p.building,
+            p.device_name,
+            p.curie,
+            "name and class disagree",
+            f"name says {', '.join(sorted(dev))}; class says {', '.join(sorted(cls_f))}",
+        )
+    return None

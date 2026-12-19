@@ -374,6 +374,20 @@ class SetpointUnlinkIn(BaseModel):
     commit: bool = False
 
 
+class SetpointsUnlinkIn(BaseModel):
+    setpoints: list[str]
+    commit: bool = False
+
+
+class LeaveIn(BaseModel):
+    """Leave points as they are for a check, or ask again (0.45.4)."""
+
+    points: list[str]
+    leave: bool = True
+    kind: str = "type"
+    commit: bool = False
+
+
 class PointLocationIn(BaseModel):
     located_in: str | None = None  # None clears it
     commit: bool = False
@@ -2403,6 +2417,27 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
         return run(
             lambda c: ops.unlink_setpoint(
                 c, body.setpoint, by=_who(request), commit=body.commit
+            ).to_dict()
+        )
+
+    @app.post("/api/points/setpoints/unlink-many")
+    def points_unlink_setpoints(body: SetpointsUnlinkIn, request: Request):
+        return run(
+            lambda c: ops.unlink_setpoints(
+                c, body.setpoints, by=_who(request), commit=body.commit
+            ).to_dict()
+        )
+
+    # Needs attention (0.45.4): one list a building, read in one request
+    @app.get("/api/points/attention")
+    def points_attention(building: str | None = None):
+        return run(lambda c: ops.needs_attention(c, building).to_dict())
+
+    @app.post("/api/points/attention/leave")
+    def points_attention_leave(body: LeaveIn, request: Request):
+        return run(
+            lambda c: ops.leave_as_is(
+                c, body.points, body.leave, body.kind, by=_who(request), commit=body.commit
             ).to_dict()
         )
 

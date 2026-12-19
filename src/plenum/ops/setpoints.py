@@ -359,17 +359,21 @@ def _served(cur: psycopg.Cursor) -> dict[str, set[str]]:
     }
 
 
-def setpoints_to_link(conn: psycopg.Connection, building: str | None = None) -> SetpointsResult:
+def setpoints_to_link(
+    conn: psycopg.Connection, building: str | None = None, listed: Any = None
+) -> SetpointsResult:
     """The setpoints of `building` (or of every building) a reader cannot
     pair with their sensor on its own: no link says which sensor, and
     more than one of the owner's sensors fits it equally well. A zone's
     temperature setpoint is never offered a supply air sensor, and is
     paired with the one zone air temperature sensor of its owner or of the
-    spaces it feeds (0.45.3). Reads only."""
+    spaces it feeds (0.45.3). Reads only. `listed`: the building's points
+    (`model_points`), when the caller has read them already."""
     from plenum.ops.point_list import model_points
 
     result = SetpointsResult()
-    listed = model_points(conn, building, limit=10**9)
+    if listed is None:
+        listed = model_points(conn, building, limit=10**9)
     if listed.problems:
         result.problems = list(listed.problems)
         return result
@@ -459,14 +463,17 @@ class SetpointLinksResult(Result):
         return not self.problems
 
 
-def setpoint_links(conn: psycopg.Connection, building: str | None = None) -> SetpointLinksResult:
+def setpoint_links(
+    conn: psycopg.Connection, building: str | None = None, listed: Any = None
+) -> SetpointLinksResult:
     """The links made (0.45.3): each setpoint of `building` (or of every
     building) that says which sensor it is for, with both points' owners.
     Reads only."""
     from plenum.ops.point_list import model_points
 
     result = SetpointLinksResult()
-    listed = model_points(conn, building, limit=10**9)
+    if listed is None:
+        listed = model_points(conn, building, limit=10**9)
     if listed.problems:
         result.problems = list(listed.problems)
         return result
@@ -581,4 +588,53 @@ def _commit_all(
     else:
         conn.commit()
         result.committed = True
+    return result
+
+
+@dataclass
+class UnlinkManyResult(Result):
+    committed: bool = False
+    unlinked: list[dict[str, str]] = field(default_factory=list)  # {setpoint, sensor}
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+
+def unlink_setpoints(
+    conn: psycopg.Connection,
+    setpoints: list[str],
+    by: str | None = None,
+    note: str | None = None,
+    commit: bool = False,
+) -> UnlinkManyResult:
+    """Take away the links of several setpoints in one go (0.45.4: the Undo of
+    a group matched together on Data integration). All or nothing: a setpoint
+    that is not linked refuses them all. Dry run unless commit."""
+    result = UnlinkManyResult()
+    with conn.cursor() as cur:
+        for ref in dict.fromkeys(setpoints):
+            try:
+                spid, spname, _, _, _ = _point(cur, ref)
+            except ValueError as exc:
+                result.problems.append(str(exc))
+                continue
+            cur.execute(
+                "delete from relationship r using entity e where e.id = r.subject_id "
+                "and r.predicate = %s and r.object_id = %s returning r.subject_id::text, e.name",
+                (HAS_SETPOINT, spid),
+            )
+            row = cur.fetchone()
+            if row is None:
+                result.problems.append(f"{spname} is not linked to a sensor")
+                continue
+            before = {"setpoint_for": {"id": row[0], "name": row[1]}}
+            _log(cur, spid, "unrelate", before, {"setpoint_for": None}, by, note)
+            result.unlinked.append({"setpoint": spname, "sensor": row[1]})
+    if commit and result.ok:
+        conn.commit()
+        result.committed = True
+    else:
+        conn.rollback()
     return result

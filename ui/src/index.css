@@ -3039,14 +3039,21 @@ a.button:hover {
   min-height: 0;
   flex: 1;
 }
-/* 0.45.3: Needs attention above the Points table: two sections that open in
-   place; an open one scrolls inside itself so the table keeps its room */
+/* 0.45.4: Needs attention above the Points table: one list of sentences,
+   which scrolls inside itself so the table keeps its room */
 .needs-attention {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
   padding: 10px 12px 0;
+}
+.needs-attention .na-head {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.needs-attention .na-head .spacer {
+  flex: 1;
 }
 .needs-attention .na-title {
   font-size: var(--fs-xs);
@@ -3054,18 +3061,46 @@ a.button:hover {
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
-.needs-attention details {
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  padding: 4px 8px;
+.needs-attention .q-filled {
+  margin: 0;
 }
-.needs-attention summary {
-  cursor: pointer;
+.needs-attention .na-bulk {
+  gap: 8px;
 }
-.needs-attention .na-body {
+.needs-attention .na-list {
   max-height: 40vh;
   overflow: auto;
-  padding: 8px 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 6px;
+}
+/* a picker's list opens below its box: the list stops scrolling meanwhile */
+.needs-attention .na-list.picking {
+  max-height: none;
+  overflow: visible;
+}
+.needs-attention .na-line {
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 6px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.needs-attention .na-line.sub {
+  margin-left: 16px;
+  border-style: dashed;
+}
+.needs-attention .na-text {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.needs-attention .na-acts,
+.needs-attention .na-pick {
+  gap: 6px;
+  flex-wrap: wrap;
 }
 .pts-table .bulk-bar {
   gap: 8px;
@@ -4057,7 +4092,7 @@ select.medium {
   padding-left: 18px;
 }
 
-/* Ontology check: every section (Brick, Point class vs. name, ASHRAE 223,
+/* Ontology check: every section (Brick, point checks, ASHRAE 223,
    Read in a 223 file) is a heading, one line on what it checks, then its
    release box, its button and its results. */
 h2.check-section {
