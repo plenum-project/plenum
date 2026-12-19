@@ -5051,3 +5051,21 @@ got there.
     and told the person to upgrade packages it does not have. System,
     Machines and the count of nodes now take kind `volttron` only, as the
     nodes list (`ops.acquisition.nodes`, the `nodes` tool) does.
+
+- **2026-12-19, 0.45.2: the data quality run reads the model once.**
+  - Seen on a real install: the checks took 2.2 s with three buildings
+    streaming and 54 s with 66, most of them utility sites of a few synced
+    points: about 0.8 s a building whatever its size. Measured on a test
+    database of 60 two-point buildings beside a model of 5,000 more points:
+    each building read the whole model's setups (`publish_points.load`), and
+    the rules, the look-back and the longest custom check, again.
+  - Those are read once a run (`quality._Shared`) and handed to each
+    building. What is checked and found is the same; a person's edit made
+    during a run is seen by the next run instead of the next building.
+  - `plenum publish stream` went on to the virtual points and the checks only
+    when every building's send worked, so one building whose send failed
+    kept the checks from every other building, and nothing recorded that
+    they had not run. Now one failed building is that building's; only a
+    send that sent nothing stops what follows.
+  - A run that finds another at work still records nothing: it did nothing,
+    and the run at work records itself.

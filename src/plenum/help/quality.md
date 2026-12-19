@@ -4,6 +4,8 @@ Plenum looks at the samples in the analytics store and asks one thing of each: i
 
 Whether the equipment behaved well (a valve hunting, a setpoint not met) is fault detection, and is not on this page.
 
+The checks run after each send to the store, every few minutes, on what was sent. When one building's send fails, the other buildings are still checked; the failed building is checked once its samples reach the store.
+
 ## What Plenum looks for
 
 - **Missing**: a sample that was due did not arrive. What is due comes from how the point is kept (**Settings**, Sampling rules): a point kept every minute is due every minute; a point kept on change is due at least once each heartbeat. A gap of three intervals or more is a finding.

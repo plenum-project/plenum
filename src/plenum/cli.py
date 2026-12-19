@@ -1976,7 +1976,12 @@ def cmd_publish(args: argparse.Namespace) -> int:
             )
             _emit(args, t, text, t.problems)
             v, v_failed = None, False
-            if t.ok and not t.busy:
+            # one building's send failing is that building's: the others' samples
+            # went, and are worked out and checked (0.45.2). Nothing goes on when
+            # nothing could be sent (the store could not be opened) or another
+            # run is at work
+            sent = not t.busy and not t.problems
+            if sent:
                 # the virtual points are worked out from what was just sent (0.21.0).
                 # Their failing does not keep the checks below from running (0.45.1):
                 # the run's error is recorded on Diagnostics by the job itself
@@ -1995,14 +2000,14 @@ def cmd_publish(args: argparse.Namespace) -> int:
                     print(f"  virtual point {p.name}: {did}{more}")
                 for line in v.problems:
                     print("  " + line, file=sys.stderr)
-            if t.ok and not t.busy and not args.no_quality:
+            if sent and not args.no_quality:
                 # the samples just sent go through the checks (0.20.0)
                 q = quality_ops.run(conn, budget_s=args.quality_seconds)
                 if not args.json:
                     print(_quality_lines(q))
                 for line in q.problems:
                     print("  " + line, file=sys.stderr)
-                return 0 if q.ok and not v_failed else 1
+                return 0 if t.ok and q.ok and not v_failed else 1
             return 0 if t.ok and not v_failed else 1
         if a == "stop":
             w = stream_ops.stop_streaming(conn, args.building, by=_cli_actor(), commit=args.commit)
