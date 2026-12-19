@@ -421,7 +421,9 @@ function MovedChecks() {
       </h2>
       <p className="check-line">
         {tg ? (
-          <>{plural(tg.findings.length, "point")} whose class says less than their name does, of {tg.checked.toLocaleString()}. </>
+          <>
+            Points whose class says less than their name does: {tg.findings.length.toLocaleString()} of {tg.checked.toLocaleString()}.{" "}
+          </>
         ) : (
           <span className="muted">Counting points whose class says less than their name does… </span>
         )}
@@ -433,8 +435,8 @@ function MovedChecks() {
       <p className="check-line">
         {sp ? (
           <>
-            {plural(sp.findings.length, "setpoint")} with no sensor linked that could be for more than one; {sp.linked.toLocaleString()} of{" "}
-            {sp.checked.toLocaleString()} linked.{" "}
+            Setpoints with no sensor linked that could be for more than one: {sp.findings.length.toLocaleString()}. Linked: {sp.linked.toLocaleString()} of{" "}
+            {sp.checked.toLocaleString()} setpoints.{" "}
           </>
         ) : (
           <span className="muted">Counting setpoints with no sensor linked… </span>

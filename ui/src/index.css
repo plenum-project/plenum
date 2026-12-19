@@ -3046,6 +3046,7 @@ a.button:hover {
   flex-direction: column;
   gap: 4px;
   flex-shrink: 0;
+  padding: 10px 12px 0;
 }
 .needs-attention .na-title {
   font-size: var(--fs-xs);
