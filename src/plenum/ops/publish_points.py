@@ -150,7 +150,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                case when t.use_cov or k.kind = 'sync' then null else t.interval_s end,
                (select min(i.external_id) from identifier i
                  where i.entity_id = p.id and i.source_system = %s),
-               v.formula, v.inputs::text[], v.step_s,
+               v.formula, v.inputs::text[], v.step_s, v.missing,
                p.adjust_mul, p.adjust_div, p.adjust_add, p.convert_from,
                cp.enum_labels
         from point p
@@ -202,6 +202,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
         formula,
         inputs,
         step_s,
+        missing,
         *adjustment,
         labels,
     ) in points:
@@ -231,7 +232,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
             from plenum.ops import virtual
 
             model.virtual.add(pid)
-            protocol, decoding = "virtual", virtual.setup(formula, inputs, step_s)
+            protocol, decoding = "virtual", virtual.setup(formula, inputs, step_s, missing)
             interval_s = step_s
         model.setups.setdefault(building, {})[pid] = setup_hash(
             topic,

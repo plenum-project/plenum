@@ -32,10 +32,16 @@ Rules kept here:
 - a point that a formula reads cannot be removed or unbound (`readers`)
 - a point made by a template (0.22.1, `ops.virtual_template`) is changed
   through its template, or by hand once detached from it
-- the formula, the step and the unit are what a virtual point's numbers
-  mean (`publish_points.setup_hash`): changing one holds the point until
-  the building's points are published again, and the publish has its whole
+- the formula, the step, the unit and what it does when an input has no
+  reading (`missing`, 0.45.2) are what a virtual point's numbers mean
+  (`publish_points.setup_hash`): changing one holds the point until the
+  building's points are published again, and the publish has its whole
   history worked out again (`published`)
+- `missing`: 'carry', an input's latest reading counts while it is inside
+  its limit (a level: a temperature, a power); 'gap', a step has a value
+  only when every input has a reading of its own inside it (a quantity
+  used in an interval: energy, water, gas). A new point takes 'gap' when
+  its class is at or under Energy Sensor or Usage Sensor (`suggest_missing`)
 
 Like every edit, a dry run unless `commit=True`.
 """
@@ -64,6 +70,11 @@ MAX_INPUTS = 12  # points one formula may read
 MAX_LENGTH = 10_000
 MAX_DEPTH = 5  # a virtual point reading a virtual point reading ...
 DEFAULT_STEP_S = 300
+# what a step does when an input has no reading of its own in it (0.45.2)
+MISSING = ("carry", "gap")
+# a new point of a class at or under one of these leaves a gap: what they
+# measure is used in an interval, and a reading carried over invents use
+USAGE_CLASSES = ("brick:Energy_Sensor", "brick:Usage_Sensor")
 STEPS = (60, 300, 900, 1800, 3600, 86400)  # what the page offers; any 1..86400 is taken
 SYNTAX = (
     "a formula can use: points in [square brackets], numbers, + - * /, ( ), "
@@ -419,6 +430,76 @@ def synced_spacing(cur: psycopg.Cursor, ids: list[str]) -> dict[str, int]:
     return {pid: int(round(gap)) for pid, gap in cur.fetchall() if gap}
 
 
+def suggest_missing(cur: psycopg.Cursor, iri: str | None) -> str:
+    """'gap' for a point class at or under Energy Sensor or Usage Sensor
+    (`USAGE_CLASSES`), else 'carry'. The rule is Brick's classes, nothing
+    else: a unit or a name says nothing here."""
+    if not iri:
+        return "carry"
+    cur.execute(
+        """
+        with recursive up as (
+            select %s::text as iri
+            union
+            select s.parent_iri from brick_subclass s join up on s.class_iri = up.iri
+        )
+        select exists (select 1 from up join brick_class b on b.iri = up.iri
+                       where b.curie = any(%s))
+        """,
+        (iri, list(USAGE_CLASSES)),
+    )
+    return "gap" if cur.fetchone()[0] else "carry"
+
+
+def _spacing(cur: psycopg.Cursor, ids: list[str]) -> dict[str, int]:
+    """How far apart each input's samples are meant to be, in seconds, where
+    that is known: a virtual input's step, a polled point's published
+    sampling interval, a synced point's usual spacing. A point sent on
+    change has none."""
+    cur.execute(
+        "select i.id::text, coalesce(v.step_s, (ps.row ->> 'sample_interval_s')::int) "
+        "from unnest(%s::uuid[]) as i(id) "
+        "left join point_stream ps on ps.point_id = i.id and ps.removed_at is null "
+        "left join virtual_point v on v.point_id = i.id",
+        (ids,),
+    )
+    out = {pid: int(s) for pid, s in cur.fetchall() if s}
+    for pid, s in synced_spacing(cur, ids).items():
+        out.setdefault(pid, s)
+    return out
+
+
+def gap_notes(cur: psycopg.Cursor, inputs: list[Input], step_s: int) -> list[str]:
+    """For a point that leaves a gap: the inputs whose readings are not one
+    a step, so that "a reading of its own in each step" does not hold."""
+    spacing = _spacing(cur, [i.id for i in inputs])
+    out = []
+    for i in inputs:
+        every = spacing.get(i.id)
+        if not every or abs(every - step_s) <= 0.05 * step_s:
+            continue
+        if every < step_s:
+            out.append(
+                f"{i.name} has a reading about every {_said(every)}, more often than the "
+                f"step of {_said(step_s)}: only its last reading in each step counts, not "
+                "their sum"
+            )
+        else:
+            out.append(
+                f"{i.name} has a reading about every {_said(every)}, less often than the "
+                f"step of {_said(step_s)}: the steps between its readings are left empty"
+            )
+    return out
+
+
+def _said(seconds: int) -> str:
+    for n, word in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= n and seconds % n == 0:
+            k = seconds // n
+            return word if k == 1 else f"{k} {word}s"
+    return f"{seconds} seconds"
+
+
 def _snap(seconds: int) -> int:
     """The step the page offers that is the nearest at or above `seconds`."""
     return next((s for s in STEPS if s >= seconds * 0.95), STEPS[-1])
@@ -514,22 +595,24 @@ def draft(
 def _row(cur: psycopg.Cursor, pid: str) -> tuple | None:
     cur.execute(
         "select v.formula, v.inputs::text[], v.step_s, p.unit, "
-        "p.equipment_id::text, p.location_id::text, p.collection_id::text "
+        "p.equipment_id::text, p.location_id::text, p.collection_id::text, v.missing "
         "from virtual_point v join point p on p.id = v.point_id where v.point_id = %s",
         (pid,),
     )
     return cur.fetchone()
 
 
-def _keep_formula(cur, pid: str, d: Draft, unit: str | None, by: str | None) -> None:
+def _keep_formula(
+    cur, pid: str, d: Draft, unit: str | None, by: str | None, missing: str = "carry"
+) -> None:
     cur.execute(
         "update virtual_point_formula set to_at = now() where point_id = %s and to_at is null",
         (pid,),
     )
     cur.execute(
-        "insert into virtual_point_formula (point_id, formula, inputs, step_s, unit, set_by) "
-        "values (%s, %s, %s::uuid[], %s, %s, %s)",
-        (pid, d.shown, [i.id for i in d.inputs], d.step_s, unit, by),
+        "insert into virtual_point_formula (point_id, formula, inputs, step_s, unit, set_by, "
+        "missing) values (%s, %s, %s::uuid[], %s, %s, %s, %s)",
+        (pid, d.shown, [i.id for i in d.inputs], d.step_s, unit, by, missing),
     )
 
 
@@ -545,6 +628,7 @@ def set_virtual_point(
     by: str | None = None,
     note: str | None = None,
     commit: bool = False,
+    missing: str | None = None,
 ) -> EditResult:
     """Make a virtual point (no `point`: `owner`, `brick_class` and `formula`
     are needed) or change one (only what is given changes).
@@ -557,13 +641,29 @@ def set_virtual_point(
     - `formula`: see the module. Points are named in [square brackets].
     - `step_s`: one value every this many seconds; by default the longest
       interval among its inputs, or five minutes.
+    - `missing`: what a step does when an input has no reading of its own
+      in it: 'carry' (its latest reading counts while inside its limit) or
+      'gap' (no value). A new point takes 'gap' when its class is a usage
+      or energy quantity (`suggest_missing`), else 'carry'.
 
     Nothing is calculated here: the point reaches the store when the
     building's points are published, and is worked out after that. Changing
     the formula, step or unit of a published one holds it until then."""
     return _finish(
         conn,
-        _set(conn, point, owner, brick_class, name, unit, formula, step_s, by, note),
+        _set(
+            conn,
+            point,
+            owner,
+            brick_class,
+            name,
+            unit,
+            formula,
+            step_s,
+            by,
+            note,
+            missing=missing,
+        ),
         commit,
     )
 
@@ -590,6 +690,7 @@ def _set(
     by: str | None = None,
     note: str | None = None,
     template: str | None = None,
+    missing: str | None = None,
 ) -> EditResult:
     """`set_virtual_point` without its commit or rollback, so a template
     (`ops.virtual_template`) can make or change many in one transaction.
@@ -599,12 +700,17 @@ def _set(
     with conn.cursor() as cur:
         pid = None
         try:
+            if missing is not None and missing not in MISSING:
+                raise ValueError(
+                    "when an input has no reading, a virtual point either carries its last "
+                    "reading (carry) or leaves the step empty (gap)"
+                )
             if point is not None:
                 pid, old_name, curie = _resolve(cur, point, kinds=("point",))
                 row = _row(cur, pid)
                 if row is None:
                     raise ValueError(f"{old_name} is not a virtual point: it is read from a device")
-                old_formula, old_inputs, old_step, old_unit, *own = row
+                old_formula, old_inputs, old_step, old_unit, *own, old_missing = row
                 own_er = Owner(*own)
                 if owner is not None:
                     raise ValueError(
@@ -623,6 +729,7 @@ def _set(
                     )
                 own_er, _target = _owner(cur, owner)
                 old_name, curie, old_formula, old_inputs, old_step, old_unit = (None,) * 6
+                old_missing = None
             owner_id = next(o for o in own_er if o)
             iri = label = None
             if brick_class is not None:
@@ -664,6 +771,7 @@ def _set(
             result.notes.extend(d.notes)
 
         if pid is None:
+            new_missing = missing or suggest_missing(cur, iri)
             cur.execute(
                 "insert into entity (kind, brick_class, name, origin, name_origin) "
                 "values ('point', %s, %s, 'operator', 'operator') returning id::text",
@@ -683,16 +791,20 @@ def _set(
                 )
             cur.execute(
                 "insert into virtual_point (point_id, formula, inputs, step_s, made_by, "
-                "changed_by, template_id) values (%s, %s, %s::uuid[], %s, %s, %s, %s)",
-                (pid, d.shown, [i.id for i in d.inputs], d.step_s, by, by, template),
+                "changed_by, template_id, missing) "
+                "values (%s, %s, %s::uuid[], %s, %s, %s, %s, %s)",
+                (pid, d.shown, [i.id for i in d.inputs], d.step_s, by, by, template, new_missing),
             )
-            _keep_formula(cur, pid, d, new_unit, by)
+            _keep_formula(cur, pid, d, new_unit, by, new_missing)
+            if new_missing == "gap":
+                result.notes.extend(gap_notes(cur, d.inputs, d.step_s))
             result.after = {
                 "name": new_name,
                 "class": new_curie,
                 "unit": new_unit,
                 "formula": d.shown,
                 "step_s": d.step_s,
+                "missing": new_missing,
             }
             _log(cur, pid, "create", {}, result.after, by, note)
             result.target = Sample(pid, new_name, new_curie)
@@ -716,6 +828,8 @@ def _set(
                 before["formula"], after["formula"] = was_shown, d.shown
             if d.step_s != old_step:
                 before["step_s"], after["step_s"] = old_step, d.step_s
+        if missing is not None and missing != old_missing:
+            before["missing"], after["missing"] = old_missing, missing
         if not after:
             result.problems.append("nothing to change")
             return result
@@ -741,23 +855,32 @@ def _set(
                 (new_unit, pid),
             )
             _log(cur, pid, "set_unit", {"unit": old_unit}, {"unit": new_unit}, by, note)
-        if "formula" in after or "step_s" in after:
+        if {"formula", "step_s", "missing"} & set(after):
+            if d is None:  # the setting alone: the formula as it is (0.45.2)
+                d = draft(cur, was_shown, owner_id, old_step, pid)
+                if d.problems:
+                    result.problems.extend(d.problems)
+                    return result
+            now_missing = after.get("missing", old_missing)
             cur.execute(
                 "update virtual_point set formula = %s, inputs = %s::uuid[], step_s = %s, "
-                "changed_by = %s, changed_at = now() where point_id = %s",
-                (d.shown, [i.id for i in d.inputs], d.step_s, by, pid),
+                "missing = %s, changed_by = %s, changed_at = now() where point_id = %s",
+                (d.shown, [i.id for i in d.inputs], d.step_s, now_missing, by, pid),
             )
-            _keep_formula(cur, pid, d, new_unit, by)
+            _keep_formula(cur, pid, d, new_unit, by, now_missing)
+            if now_missing == "gap":
+                result.notes.extend(gap_notes(cur, d.inputs, d.step_s))
+            keys = ("formula", "step_s", "missing")
             _log(
                 cur,
                 pid,
                 "set_formula",
-                {k: v for k, v in before.items() if k in ("formula", "step_s")},
-                {k: v for k, v in after.items() if k in ("formula", "step_s")},
+                {k: v for k, v in before.items() if k in keys},
+                {k: v for k, v in after.items() if k in keys},
                 by,
                 note,
             )
-        if {"formula", "step_s", "unit"} & set(after):
+        if {"formula", "step_s", "unit", "missing"} & set(after):
             cur.execute(
                 "select 1 from point_stream where point_id = %s and removed_at is null", (pid,)
             )
@@ -794,7 +917,7 @@ def remove_virtual_point(
         if why:
             result.problems.append(why)
             return _finish(conn, result, commit)
-        owner_id = next(o for o in row[4:] if o)
+        owner_id = next(o for o in row[4:7] if o)
         was = shown(row[0], _inputs(cur, row[1]), owner_id, cur)
         result.before = {"name": name, "formula": was}
         _log(cur, owner_id, "remove", {"point": pid, **result.before}, {}, by, note)
@@ -804,6 +927,87 @@ def remove_virtual_point(
         )
         cur.execute("delete from entity where id = %s", (pid,))
     return _finish(conn, result, commit)
+
+
+@dataclass
+class MissingResult(Result):
+    """Many virtual points switched to one `missing` at once (0.45.2)."""
+
+    action: str = "set_virtual_missing"
+    missing: str = "gap"
+    committed: bool = False
+    # each point that changes (with commit: changed): {id, name, owner, building, was}
+    points: list[dict[str, Any]] = field(default_factory=list)
+    # left as they are, with why: {id, name, owner, building, why}
+    skipped: list[dict[str, Any]] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+
+def set_missing_many(
+    conn: psycopg.Connection,
+    missing: str,
+    building: str | None = None,
+    usage: bool = True,
+    by: str | None = None,
+    commit: bool = False,
+) -> MissingResult:
+    """Set what a step does when an input has no reading on many virtual
+    points at once: those of a building (or of every building), by default
+    only those whose class is a usage or energy quantity (`usage`; the rule
+    of `suggest_missing`). The formula and step stay as they are. A point a
+    template made is left out and named: set it on its template. Each point
+    that changes is held until its building's points are published again,
+    and is then worked out again over its whole history. A dry run (the
+    default) lists them."""
+    result = MissingResult(missing=missing)
+    if missing not in MISSING:
+        result.problems.append("missing is carry or gap")
+        return result
+    listed = virtual_points(conn, building)
+    if listed.problems:
+        result.problems.extend(listed.problems)
+        return result
+    with conn.cursor() as cur:
+        for p in listed.points:
+            one = {"id": p.id, "name": p.name, "owner": p.owner, "building": p.building}
+            if p.missing == missing:
+                continue
+            if usage:
+                cur.execute("select brick_class from entity where id = %s", (p.id,))
+                if suggest_missing(cur, cur.fetchone()[0]) != "gap":
+                    continue
+            if p.template:
+                result.skipped.append(
+                    {**one, "why": f"made by the template {p.template}: set it there"}
+                )
+                continue
+            cur.execute("savepoint one")
+            got = _set(conn, point=p.id, missing=missing, by=by, note="set on many at once")
+            if got.ok:
+                cur.execute("release savepoint one")
+                result.points.append({**one, "was": p.missing})
+            else:
+                cur.execute("rollback to savepoint one")
+                result.skipped.append({**one, "why": "; ".join(got.problems)})
+    changed = {p["id"] for p in result.points}
+    if not result.points:
+        result.notes.append("there is nothing to change")
+    elif any(p.state != "not published" for p in listed.points if p.id in changed):
+        result.notes.append(
+            "each point that changes is held until its building's points are published "
+            "again (Publish), and its whole history is then worked out again"
+        )
+    if commit and result.points:
+        conn.commit()
+        result.committed = True
+    else:
+        conn.rollback()
+    return result
 
 
 # --- the list ---------------------------------------------------------------------
@@ -829,6 +1033,8 @@ class VirtualPoint:
     error: str | None = None
     template_id: str | None = None  # the template that made it (ops.virtual_template)
     template: str | None = None
+    # what a step does when an input has no reading in it: carry | gap (0.45.2)
+    missing: str = "carry"
 
 
 @dataclass
@@ -871,7 +1077,7 @@ def virtual_points(
                    ps.setup_hash, ps.point_id is not null and ps.removed_at is null,
                    (select newest_sent from point_stream_building s
                      where s.building_id = ps.building_id),
-                   t.id::text, t.name
+                   t.id::text, t.name, v.missing
             from virtual_point v
             left join virtual_template t on t.id = v.template_id
             join point p on p.id = v.point_id
@@ -885,7 +1091,7 @@ def virtual_points(
         )
         for (
             pid, name, curie, label, unit, owner_id, owner, text, ids, step, through,
-            restart, redo, error, was, published, newest, tid, tname,
+            restart, redo, error, was, published, newest, tid, tname, missing,
         ) in cur.fetchall():  # fmt: skip
             if point and pid != point:
                 continue
@@ -932,6 +1138,7 @@ def virtual_points(
                     error=error,
                     template_id=tid,
                     template=tname,
+                    missing=missing,
                 )
             )
     conn.rollback()
@@ -946,10 +1153,16 @@ def check_formula(
     formula: str,
     step_s: int | None = None,
     point: str | None = None,
+    missing: str | None = None,
+    brick_class: str | None = None,
 ) -> dict[str, Any]:
     """A formula checked for a virtual point on `owner`, saved or not: how
     it reads, the points it names, the step it would take, and what is
-    wrong with it in words. Changes nothing."""
+    wrong with it in words. `missing`: what a step does when an input has
+    no reading ('carry' or 'gap'); not given, the point's own setting, or
+    for a new one what its class suggests (`brick_class`). In 'gap' an
+    input whose readings are not one a step is said in `notes`. Changes
+    nothing."""
     with conn.cursor() as cur:
         try:
             own_er, target = _owner(cur, owner)
@@ -957,16 +1170,38 @@ def check_formula(
             conn.rollback()
             return {"ok": False, "problems": [str(exc)], "notes": [], "inputs": []}
         d = draft(cur, formula, target.id, step_s, point)
+        if missing is not None and missing not in MISSING:
+            d.problems.append("missing is carry or gap")
         ids = [i.id for i in d.inputs]
         synced = synced_spacing(cur, ids) if ids else {}
         suggested = default_step(cur, ids) if ids and not d.problems else None
         written = _ref_names(d.inputs, target.id, cur) if d.inputs else []
+        iri = None
+        if brick_class:
+            try:
+                iri = _point_class(cur, brick_class)[0]
+            except ValueError:
+                iri = None
+        elif point:
+            cur.execute("select brick_class from entity where id::text = %s", (point,))
+            got = cur.fetchone()
+            iri = got[0] if got else None
+        suggested_missing = suggest_missing(cur, iri)
+        if missing is None and point:
+            cur.execute("select missing from virtual_point where point_id::text = %s", (point,))
+            got = cur.fetchone()
+            missing = got[0] if got else None
+        missing = missing or suggested_missing
+        if missing == "gap" and not d.problems:
+            d.notes.extend(gap_notes(cur, d.inputs, d.step_s))
     conn.rollback()
     return {
         "ok": not d.problems,
         "formula": d.shown,
         "step_s": d.step_s,
         "suggested_step_s": suggested,
+        "missing": missing,
+        "suggested_missing": suggested_missing,
         "inputs": [
             {
                 "id": i.id,
@@ -987,9 +1222,14 @@ def check_formula(
 # --- publishing -------------------------------------------------------------------
 
 
-def setup(text: str, inputs: list[str], step_s: int) -> dict[str, Any]:
-    """What a virtual point's numbers are made of, for its setup hash."""
-    return {"formula": text, "inputs": inputs, "step_s": step_s}
+def setup(text: str, inputs: list[str], step_s: int, missing: str = "carry") -> dict[str, Any]:
+    """What a virtual point's numbers are made of, for its setup hash. The
+    default 'carry' is left out, so a point published before 0.45.2 keeps
+    its hash and is not held by the upgrade."""
+    out: dict[str, Any] = {"formula": text, "inputs": inputs, "step_s": step_s}
+    if missing != "carry":
+        out["missing"] = missing
+    return out
 
 
 def published(cur: psycopg.Cursor, setups: dict[str, str]) -> None:

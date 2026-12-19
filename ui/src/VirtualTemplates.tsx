@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import FindPicker, { type FindRow } from "./FindPicker";
 import ClassPicker from "./ClassPicker";
 import UnitPicker from "./UnitPicker";
-import { api, notifyChanged, type ClassOption, type TemplateCheck, type TemplatePlace, type TemplatePoints, type TemplateResult, type VirtualTemplate } from "./api";
+import { api, notifyChanged, type ClassOption, type Missing, type TemplateCheck, type TemplatePlace, type TemplatePoints, type TemplateResult, type VirtualTemplate } from "./api";
 
 // Virtual point templates (0.22.1): a virtual point written once for a kind
 // of equipment and made on every equipment of that kind. The list sits above
@@ -82,7 +82,14 @@ export function TemplateList({ templates, open, selected, canEdit, onNew }: { te
   );
 }
 
-type Form = { name: string; forCls: ClassOption | null; cls: ClassOption | null; pointName: string; unit: string; step: string; formula: string };
+type Form = { name: string; forCls: ClassOption | null; cls: ClassOption | null; pointName: string; unit: string; step: string; formula: string; missing: Missing | "" };
+
+// what each point does when an input has no reading for a step (0.45.2); "": as its class suggests
+const MISSING: [Missing | "", string][] = [
+  ["", "as the point's class suggests (usage and energy: leave it empty)"],
+  ["carry", "use its last reading (levels such as temperature or power)"],
+  ["gap", "leave the step empty (usage such as energy, water, gas)"],
+];
 
 export function TemplateEdit({
   template,
@@ -109,6 +116,7 @@ export function TemplateEdit({
     unit: template?.unit ?? "",
     step: template?.step_s ? String(template.step_s) : "",
     formula: template?.formula ?? "",
+    missing: template?.missing ?? "",
   });
   const [form, setForm] = useState<Form>(start);
   const [check, setCheck] = useState<TemplateCheck | null>(null);
@@ -195,6 +203,7 @@ export function TemplateEdit({
     unit: form.unit,
     formula: form.formula,
     step_s: form.step ? Number(form.step) : 0,
+    ...(form.missing ? { missing: form.missing } : {}),
   });
   const changed =
     !template ||
@@ -204,6 +213,7 @@ export function TemplateEdit({
     (form.pointName.trim() || form.cls?.label) !== template.point_name ||
     form.unit !== (template.unit ?? "") ||
     form.step !== (template.step_s ? String(template.step_s) : "") ||
+    (form.missing || "carry") !== (template.missing ?? "carry") ||
     (check?.formula ?? form.formula) !== template.formula;
   const usable = !!form.name.trim() && !!form.forCls && !!form.cls && !!check?.ok;
 
@@ -343,6 +353,16 @@ export function TemplateEdit({
             </option>
           ))}
           {form.step && !STEPS.some(([v]) => v === form.step) ? <option value={form.step}>{form.step} s</option> : null}
+        </select>
+        <label htmlFor="vt-missing" data-tip="a usage quantity (energy, water, gas used in an interval) should leave the step empty: a reading carried from the step before counts use nobody measured">
+          When an input has no reading for a step
+        </label>
+        <select id="vt-missing" value={form.missing} disabled={!canEdit} onChange={(e) => setForm({ ...form, missing: e.target.value as Missing | "" })}>
+          {MISSING.filter(([v]) => v || !template).map(([v, words]) => (
+            <option key={v} value={v}>
+              {words}
+            </option>
+          ))}
         </select>
         <label htmlFor="vt-formula">Formula</label>
         <div>

@@ -40,9 +40,10 @@ A wrong match is the mistake that matters: it puts another point's history
 under a point. `remove_history` takes a point's imported samples out again,
 so the historian id can be put right and the copy run again.
 
-Not done here, and said in the docs: data quality checks and virtual points
-are not run again over an imported range, and rows no point claims stay in
-the landing table until someone removes them in the store.
+Not done here, and said in the docs: data quality checks are not run again
+over an imported range, and rows no point claims stay in the landing table
+until someone removes them in the store. A virtual point reading a point is
+worked out again over each month that the copy added samples to (0.45.2).
 """
 
 from __future__ import annotations
@@ -942,6 +943,15 @@ def copy_history(
                     (added, newest.get(key), b.id, first),
                 )
                 m.copied = cur.fetchone()[0]
+                if added:
+                    # the virtual points reading these points work the month out
+                    # again on their next run (0.45.2): a gap that waited for a
+                    # reading is filled by the copied one
+                    from plenum.ops import virtual_calc
+
+                    end = _start(_next_month(first)) - dt.timedelta(milliseconds=1)
+                    for pid in lines:
+                        virtual_calc.mark(cur, pid, _start(first), end)
             conn.commit()
             m.state = "copied"
             result.samples += added

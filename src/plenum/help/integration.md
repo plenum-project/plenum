@@ -128,6 +128,7 @@ How it is worked out:
 - **One value every** is its step: one value at each step, on the clock. Left as it is, the step is the longest interval among the points it reads, or five minutes.
 - At each step every point gives its latest sample at or before that time, if it is recent enough: within three steps, or longer for a point that is sampled less often or kept on change.
 - If a point it reads has no recent sample, or its sample there was excluded on Data quality, the virtual point has no value at that step. It is a gap, not a guess. Fix the point it reads, and the gap closes.
+- **When an input has no reading for a step** says what a step does when one of its points has no reading of its own in it. *Use its last reading* is for levels such as a temperature or a power: a point's latest reading counts for about three steps. *Leave the step empty* is for usage such as energy, water or gas used in an interval: the step has a value only when every point it reads has a reading inside that step, so an hour a meter has not reported is never counted twice. A new virtual point whose class is an energy or usage class (under Energy Sensor or Usage Sensor) starts on *leave the step empty*; others start on *use its last reading*. Virtual points made before 0.45.2 use their last reading until you change them. With *leave the step empty*, the form warns when a point it reads has readings more or less often than the step. Readings that arrive late, and past data copied in, fill the empty steps.
 - If a point it reads was filled on Data quality, the virtual point's value there is marked estimated.
 - It is worked out again after every few minutes' new samples. When a point it reads is filled, excluded or corrected, that stretch is worked out again.
 - If one virtual point cannot be worked out, it shows **stopped** with the reason, and the others go on being worked out. A virtual point that reads a stopped one says so.
@@ -142,7 +143,7 @@ Points from a sync source (another historian, MQTT, Haystack):
 
 The list shows each virtual point's **Calculation**: *not published* until the building's points are published, *waiting* or *calculating* while its history is worked out, *up to date*, *held*, or *stopped* with the reason when you hover it.
 
-- Click a virtual point to change it. Changing its formula, step or unit holds it until the building's points are published again, and its whole history is then worked out again. **Save** asks first.
+- Click a virtual point to change it. Changing its formula, step, unit or what it does when an input has no reading holds it until the building's points are published again, and its whole history is then worked out again. **Save** asks first. To switch many usage totals at once, use `plenum virtual missing gap "Building"` on the host (a dry run until `--commit`).
 - **Remove** takes it out of the model. Its samples stay in the store.
 - A point that a formula reads cannot be removed or unbound until the formula is changed.
 - Data quality does not check a virtual point's samples. A fault in one is a fault in a point it reads or in its formula.
@@ -157,7 +158,7 @@ To make one:
 
 1. Click **New template** and give it a name.
 2. **For every**: the kind of equipment. Kinds under it are taken in: Air Handling Unit takes in every kind of air handler. A meter is equipment, so a kind of meter can be chosen.
-3. **It makes a**, **Named**, **Unit**: the point each equipment gets. The name is the class's name unless you type one.
+3. **It makes a**, **Named**, **Unit**: the point each equipment gets. The name is the class's name unless you type one. **When an input has no reading for a step** is set on every point it makes, as on a single virtual point; a new template follows the class of the point it makes unless you choose.
 4. Write the **Formula**, naming each point by what it is in [square brackets]:
 
    ```
@@ -304,6 +305,7 @@ plenum virtual list "Building A"
 plenum virtual check "Main Meter" "[Meter A: Electric Power Sensor] + [Meter B: Electric Power Sensor]"
 plenum virtual set --owner "Main Meter" --class "Electric Power Sensor" --unit kW --formula "[Meter A: Electric Power Sensor] + [Meter B: Electric Power Sensor]" --commit
 plenum virtual proposals "Building A"
+plenum virtual missing gap "Building A"        # usage and energy totals: leave a step empty when an input has no reading (add --commit)
 ```
 
 Templates:

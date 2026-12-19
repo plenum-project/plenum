@@ -2355,6 +2355,13 @@ def cmd_trend(args: argparse.Namespace) -> int:
     return 0 if r.ok else 1
 
 
+MISSING_CHOICES = ("carry", "gap")
+MISSING_HELP = (
+    "when an input has no reading for a step: carry (use its last reading; levels such as "
+    "temperature or power) or gap (leave the step empty; usage such as energy, water, gas)"
+)
+
+
 def cmd_virtual(args: argparse.Namespace) -> int:
     """Virtual points: points worked out from other points by a formula."""
     with connect(args.database_url) as conn:
@@ -2363,17 +2370,23 @@ def cmd_virtual(args: argparse.Namespace) -> int:
             r = ops.virtual_points(conn, args.building)
             lines = [
                 f"{p.owner}: {p.name} = {p.formula}  [{p.unit or 'no unit'}; every "
-                f"{p.step_s} s; {p.words}]  {p.id}"
+                f"{p.step_s} s; {'no reading: gap' if p.missing == 'gap' else 'carries'}; "
+                f"{p.words}]  {p.id}"
                 for p in r.points
             ]
             _emit(args, r, "\n".join(lines) or "no virtual points", r.problems)
             return 0 if r.ok else 1
         if a == "check":
-            c = ops.check_virtual_formula(conn, args.owner, args.formula, args.step)
+            c = ops.check_virtual_formula(
+                conn, args.owner, args.formula, args.step, None, args.missing, args.brick_class
+            )
             text = ""
             if c["ok"]:
                 reads = ", ".join(f"{i['owner']}: {i['name']}" for i in c["inputs"])
-                text = f"{c['formula']}\n  every {c['step_s']} s; reads {reads}"
+                text = (
+                    f"{c['formula']}\n  every {c['step_s']} s; reads {reads}; "
+                    f"an input with no reading: {c['missing']}"
+                )
                 for n in c["notes"]:
                     text += "\n  " + n
             if args.json:
@@ -2406,6 +2419,25 @@ def cmd_virtual(args: argparse.Namespace) -> int:
             return 0 if v.ok else 1
         if a == "template":
             return _virtual_template(args, conn)
+        if a == "missing":
+            m = ops.set_virtual_missing(
+                conn,
+                args.missing,
+                args.building,
+                usage=not args.all_classes,
+                by=args.by or "cli",
+                commit=args.commit,
+            )
+            verb = "committed" if m.committed else "dry run (add --commit)"
+            lines = [
+                f"{x['owner']}: {x['name']}: {x['was']} -> {m.missing}  {x['id']}" for x in m.points
+            ]
+            lines += [f"left out: {x['owner']}: {x['name']}: {x['why']}" for x in m.skipped]
+            lines += m.notes
+            if m.points:
+                lines.append(f"{len(m.points)} point(s) [{verb}]")
+            _emit(args, m, "\n".join(lines), m.problems)
+            return 0 if m.ok else 1
         if a == "detach":
             r = ops.detach_virtual_point(conn, args.point, by=args.by or "cli", commit=args.commit)
             verb = "committed" if r.committed else "dry run (add --commit)"
@@ -2425,6 +2457,7 @@ def cmd_virtual(args: argparse.Namespace) -> int:
             unit=args.unit,
             formula=args.formula,
             step_s=args.step,
+            missing=args.missing,
             by=args.by or "cli",
             commit=args.commit,
         )
@@ -2474,6 +2507,7 @@ def _virtual_template(args: argparse.Namespace, conn) -> int:
             unit=args.unit,
             formula=args.formula,
             step_s=args.step,
+            missing=args.missing,
             by=args.by or "cli",
             commit=args.commit,
         )
@@ -4398,6 +4432,8 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("owner", help="what the point would belong to: an equipment, meter or space")
     e.add_argument("formula", help='e.g. "[Meter A: Electric Power Sensor] + [Meter B: ...]"')
     e.add_argument("--step", type=int, help="seconds between values")
+    e.add_argument("--missing", choices=MISSING_CHOICES, help=MISSING_HELP)
+    e.add_argument("--class", dest="brick_class", help="for a new point: what it would be")
     e = vs.add_parser("set", help="make a virtual point, or change one (--point)")
     e.add_argument("--point", help="the virtual point to change; omit to make one")
     e.add_argument("--owner", help="what a new one belongs to")
@@ -4406,6 +4442,21 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--unit", help='the unit of the result; "" for none')
     e.add_argument("--formula")
     e.add_argument("--step", type=int, help="seconds between values")
+    e.add_argument("--missing", choices=MISSING_CHOICES, help=MISSING_HELP)
+    e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
+    e.add_argument("--by")
+    e = vs.add_parser(
+        "missing",
+        help="set what many virtual points do when an input has no reading "
+        "(by default only usage and energy classes)",
+    )
+    e.add_argument("missing", choices=MISSING_CHOICES, help=MISSING_HELP)
+    e.add_argument("building", nargs="?", help="one building; every building when not given")
+    e.add_argument(
+        "--all-classes",
+        action="store_true",
+        help="every virtual point, not only those under Energy Sensor or Usage Sensor",
+    )
     e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
     e.add_argument("--by")
     e = vs.add_parser("remove", help="take a virtual point out of the model")
@@ -4430,6 +4481,7 @@ def main(argv: list[str] | None = None) -> int:
         "--formula", help='e.g. "[Return Air Temperature Sensor] - [Supply Air Temperature Sensor]"'
     )
     e.add_argument("--step", type=int, help="seconds between values; 0: from each point's inputs")
+    e.add_argument("--missing", choices=MISSING_CHOICES, help=MISSING_HELP)
     e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
     e.add_argument("--by")
     e = ts.add_parser("apply", help="make a template's point on the equipment it is for")

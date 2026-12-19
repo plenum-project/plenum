@@ -5009,3 +5009,25 @@ got there.
   - One point that cannot be worked out is that point's problem, said on
     it, not the run's: the others go on. The checks after the stream do
     not depend on the virtual points.
+
+- **2026-12-19, 0.45.2: a virtual point says what a step does when an input
+  has no reading.**
+  - Seen on a real install: a total of hourly utility meters counted an
+    hour of one meter twice when its next hour had not arrived. Carrying an
+    input's latest value for three steps is right for a level and wrong for
+    a quantity used in an interval.
+  - A setting on the point, not a rule from its unit or its name: `carry`
+    (as before) or `gap` (a value only when every input has a reading of its
+    own inside the step). A new point is set by its class, `gap` at or under
+    Brick's Energy Sensor or Usage Sensor, the same classes data quality
+    already treats as running totals; a person can choose either.
+  - Every existing point keeps `carry`, and `carry` is left out of the setup
+    hash, so an upgrade changes no value and holds no point. Changing it
+    holds the point and works its whole history out again, as a new formula
+    does.
+  - Inputs read more or less often than the step are a note, not a refusal:
+    a person may want only the last reading of each step.
+  - A history copy now marks the virtual points that read its points over
+    each month it added to. A revised value for a time already sent is not
+    sent by the stream at all; that is a gap in the stream, not in virtual
+    points, and is left for its own change.

@@ -76,7 +76,7 @@ NOT_WATCHED = {
 # (acquisition_node), the virtual points job how far it has worked (virtual_point)
 WATCHED_COLUMNS = {
     "acquisition_node": ("code", "label", "kind", "host", "notes"),
-    "virtual_point": ("formula", "inputs", "step_s", "template_id"),
+    "virtual_point": ("formula", "inputs", "step_s", "template_id", "missing"),
 }
 
 _kept: dict[tuple[str, str], tuple[str, float, Any]] = {}
