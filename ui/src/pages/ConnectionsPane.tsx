@@ -69,8 +69,14 @@ export default function ConnectionsPane({
   };
   useEffect(() => {
     load();
-    window.addEventListener(CHANGED, load);
-    return () => window.removeEventListener(CHANGED, load);
+    // after a bind (or any change) nothing stays picked: a sync source's
+    // points are not read again here, so what was bound would stay picked
+    const again = () => {
+      load();
+      setPicked(new Set());
+    };
+    window.addEventListener(CHANGED, again);
+    return () => window.removeEventListener(CHANGED, again);
   }, []);
   useEffect(() => {
     setPicked(new Set());
