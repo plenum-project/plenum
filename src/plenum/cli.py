@@ -395,8 +395,8 @@ def cmd_too_general(args: argparse.Namespace) -> int:
 
 
 def cmd_setpoints(args: argparse.Namespace) -> int:
-    """Which sensor each setpoint is for (0.44.0): list what needs a link, make
-    one, or take one away."""
+    """Which sensor each setpoint is for (0.44.0): list what needs a link, list
+    the links made (0.45.3), make one, or take one away."""
     kw = {"by": args.by, "commit": args.commit} if args.action != "list" else {}
     with connect(args.database_url) as conn:
         if args.action == "list":
@@ -408,6 +408,14 @@ def cmd_setpoints(args: argparse.Namespace) -> int:
                 lines.append(f"  {f.owner}: {f.point} (one of: {names}){hint}")
             _emit(args, r, "\n".join(lines), r.problems)
             return 0 if r.ok else 1
+        if args.action == "links":
+            k = ops.setpoint_links(conn, args.building)
+            lines = [f"{len(k.links)} setpoint(s) linked"]
+            for x in k.links:
+                on = f"{x['sensor_owner']}: " if x["sensor_owner"] != x["owner"] else ""
+                lines.append(f"  {x['owner']}: {x['setpoint']} -> {on}{x['sensor']}")
+            _emit(args, k, "\n".join(lines), k.problems)
+            return 0 if k.ok else 1
         if args.action == "link":
             if not args.sensor:
                 print("link needs --sensor", file=sys.stderr)
@@ -3678,12 +3686,14 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser(
         "setpoints",
         help="which sensor each setpoint is for: list the setpoints that need a link, "
-        "link one, or unlink one",
+        "list the links made, link one, or unlink one",
     )
-    s.add_argument("action", choices=["list", "link", "unlink"])
+    s.add_argument("action", choices=["list", "links", "link", "unlink"])
     s.add_argument("setpoint", nargs="?", help="link/unlink: the setpoint (model point id or name)")
     s.add_argument("--sensor", help="link: the sensor it is the target for")
-    s.add_argument("--building", help="list: one building (id or name); default every building")
+    s.add_argument(
+        "--building", help="list, links: one building (id or name); default every building"
+    )
     s.add_argument("--by", default=None, help="who is making the change")
     s.add_argument("--commit", action="store_true", help="make the change; default a dry run")
     s.set_defaults(func=cmd_setpoints)

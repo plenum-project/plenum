@@ -48,6 +48,17 @@ export type SetpointsResult = {
   problems: string[];
 };
 export type SetpointPair = { setpoint: string; sensor: string };
+// the links made (0.45.3)
+export type SetpointLink = {
+  setpoint_id: string;
+  setpoint: string;
+  owner: string;
+  building: string;
+  sensor_id: string;
+  sensor: string;
+  sensor_owner: string;
+};
+export type SetpointLinksResult = { links: SetpointLink[]; problems: string[] };
 export type LinkManyResult = {
   committed: boolean;
   linked: { setpoint: string; sensor: string }[];
@@ -960,6 +971,10 @@ export const api = {
     call<SetpointsResult>(`/api/brick/setpoints${q({ building })}`),
   linkSetpoints: (pairs: SetpointPair[], commit: boolean) =>
     post<LinkManyResult>("/api/points/setpoints/link", { pairs, commit }),
+  setpointLinks: (building?: string) =>
+    call<SetpointLinksResult>(`/api/points/setpoints/links${q({ building })}`),
+  unlinkSetpoint: (setpoint: string, commit: boolean) =>
+    post<EditResult>("/api/points/setpoints/unlink", { setpoint, commit }),
   approveDeviations: (findings: BrickFinding[], reason: string) =>
     post<DeviationEdit>("/api/brick/deviations", {
       findings: findings.map((f) => ({

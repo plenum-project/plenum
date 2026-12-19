@@ -245,6 +245,8 @@ A setpoint says which sensor it is the target for only through a link:
 when more than one of an owner's sensors fits a setpoint equally well (a loop's
 remote differential pressure sensors 1A and 1B), setpoints_to_link lists
 it, and link_setpoints records the pair (published as setpoint_for_id).
+Both answer in short form; pass detail=true for every row. setpoint_links
+lists the links made.
 
 Meters belong to the Utilities page (read with utilities): equipment whose class is
 a Meter. A main meter and the meters under it are hasSubMeter; what a meter
@@ -4133,8 +4135,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "Hot Water Valve that is part of it; `suggest` is the class the words name, fix "
             "with move_points and new_part) and 'name and class disagree' (the device's name "
             "says flow, the class says valve). `building` narrows it. Reads only. Run it "
-            "after binding a building's points and before fault rules read them. On the "
-            "Ontology check page this is the 'Point class vs. name' section."
+            "after binding a building's points and before fault rules read them. In the web "
+            "app this is 'Point class vs. name' under Needs attention on Data integration's "
+            "Points tab (0.45.3; the Ontology check page shows its count)."
         ),
     )
     @guard
@@ -4166,18 +4169,40 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "says which sensor a setpoint is the target for, and its owner has more than one "
             "sensor that fits it equally well: same quantity and as many words of its class "
             "in common (a chilled water loop with remote differential pressure sensors 1A "
-            "and 1B and a setpoint for each). Each finding lists the "
-            "candidates and, when the names pair them (same qualifier), `suggest`. Fix with "
-            "link_setpoints. A setpoint that one sensor fits best (a zone temperature "
-            "setpoint and the zone temperature sensor, beside a discharge air one) is not "
-            "listed: that pair is clear. `building` narrows it. Reads only. On the Ontology "
-            "check page this is the 'Setpoints and their sensors' section."
+            "and 1B and a setpoint for each). A setpoint that one sensor fits best is not "
+            "listed: that pair is clear. A zone's temperature setpoint (occupied or "
+            "unoccupied, heating or cooling, by Brick class) is never offered a discharge or "
+            "supply air temperature sensor, and when its owner, or the spaces it feeds, has "
+            "exactly one Zone Air Temperature Sensor, that is the suggestion (0.45.3). "
+            "Otherwise `suggest` is set when the names pair them (same qualifier). Compact by "
+            "default: counts (checked, linked, to_link, suggested) and per finding "
+            "setpoint_id, setpoint, owner, suggest (the sensor's id, or null) and how many "
+            "candidates; detail=true gives each finding's building, class and candidate "
+            "sensors with ids and names (narrow it with `building`). Link the suggested ones "
+            "with link_setpoints [{setpoint: setpoint_id, sensor: suggest}]. Reads only. In "
+            "the web app this is 'Setpoints and their sensors' under Needs attention on Data "
+            "integration's Points tab (the Ontology check page shows its count)."
         ),
     )
     @guard
-    def setpoints_to_link(building: str | None = None) -> dict[str, Any]:
+    def setpoints_to_link(building: str | None = None, detail: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.setpoints_to_link(conn, building).to_dict()
+            r = ops.setpoints_to_link(conn, building)
+            return r.to_dict() if detail else r.compact()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "The setpoints that say which sensor they are for (0.45.3): one row per link, "
+            "with setpoint_id, setpoint, owner, building, sensor_id, sensor and the "
+            "sensor's owner. Take one away with unlink_setpoint. `building` narrows it. "
+            "Reads only."
+        ),
+    )
+    @guard
+    def setpoint_links(building: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ops.setpoint_links(conn, building).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -4187,13 +4212,17 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "published on the setpoint's row of the store's point table as setpoint_for_id, "
             "and exported to 223. A setpoint is for one sensor; a sensor can have several "
             "(heating, cooling). Both must measure the same kind of quantity. All or nothing. "
-            "Dry run unless commit=true."
+            "Compact by default: how many, the first 20 pairs as 'setpoint -> sensor', and "
+            "how many more; detail=true lists every pair. Dry run unless commit=true."
         ),
     )
     @guard
-    def link_setpoints(pairs: list[dict[str, str]], commit: bool = False) -> dict[str, Any]:
+    def link_setpoints(
+        pairs: list[dict[str, str]], commit: bool = False, detail: bool = False
+    ) -> dict[str, Any]:
         with db() as conn:
-            return ops.link_setpoints(conn, pairs, by="agent", commit=commit).to_dict()
+            r = ops.link_setpoints(conn, pairs, by="agent", commit=commit)
+            return r.to_dict() if detail else r.compact()
 
     @server.tool(
         annotations=WRITE,

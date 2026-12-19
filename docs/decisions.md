@@ -5069,3 +5069,36 @@ got there.
     send that sent nothing stops what follows.
   - A run that finds another at work still records nothing: it did nothing,
     and the run at work records itself.
+
+- **2026-12-19, 0.45.3: point checks live on Data integration; a zone's
+  setpoint is held at the zone.**
+  - The owner looked for "Point class vs. name" and "Setpoints and their
+    sensors" where points are worked on, not on the Ontology check. They
+    are now two sections under **Needs attention** above the Points table,
+    not a new page or tab: the Points tab is where a point's class is set
+    already. The Ontology check keeps a line each with the count and a link
+    (`?tab=points&attention=…&building=`).
+  - Setpoints are linked a row at a time (a picker of the candidates, the
+    suggestion chosen, **Link**), ticked rows together, or every suggested
+    one; the links made are listed with **Unlink**. Listing them needed a
+    read of its own: `setpoint_links`.
+  - Seen on a real install: zone setpoints were offered the box's discharge
+    air sensor. Words could not tell them apart: with "occupied" and
+    "heating" dropped as modifiers, an Occupied Heating Temperature
+    Setpoint shares only "temperature" with both sensors, so they tied.
+    The rule is now by Brick class: a setpoint under the occupied or
+    unoccupied heating or cooling temperature setpoints, the occupied or
+    unoccupied air temperature setpoints or the zone air temperature
+    setpoints (and not under a discharge or supply air one) is never
+    offered a sensor under Discharge or Supply Air Temperature Sensor. When
+    its owner has exactly one Zone Air Temperature Sensor, or has none and
+    the spaces it feeds (a zone and its rooms) have exactly one, that is
+    the suggestion. One on a space is listed even alone, because it is
+    another owner's point and a reader would not pair them; the owner's
+    own single zone sensor with nothing else left is clear and not listed,
+    as 0.44.0 decided for a pair that is plain.
+  - An assistant's answers were a whole row a pair: about 100 KB for 218
+    pairs. `setpoints_to_link` and `link_setpoints` now answer with counts
+    and what it takes to act (ids, names, the suggested sensor's id; the
+    first 20 pairs) unless `detail=true`. The web page and the command
+    line's `--json` keep the whole rows.

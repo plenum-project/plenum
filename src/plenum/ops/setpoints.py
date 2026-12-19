@@ -26,6 +26,21 @@ temperature has a heating and a cooling one).
 
 When one of the owner's sensors fits the setpoint best, the pair is clear
 and needs no link: the check does not ask for one.
+
+A zone's temperature setpoints (occupied or unoccupied, heating or
+cooling; 0.45.3) are held at the zone air temperature, never at the air a
+box or an air handler supplies. By Brick class, not by name:
+
+- a setpoint under one of `ZONE_SETPOINTS` (and not under a discharge or
+  supply air temperature setpoint) is never offered a sensor under
+  `SUPPLY_AIR_SENSORS`;
+- when its owner has exactly one Zone Air Temperature Sensor, or has none
+  and the spaces it feeds (a zone and the zone's rooms) have exactly one,
+  that sensor is the suggestion. One on a space is listed even when it is
+  the only candidate: it is another owner's point, so a reader would not
+  pair them.
+
+`setpoint_links` lists the links made.
 """
 
 from __future__ import annotations
@@ -42,6 +57,32 @@ from plenum.ops.too_general import families, words
 
 HAS_SETPOINT = "hasSetpoint"
 
+# A zone's temperature setpoints (0.45.3): what the room is held at, whether
+# it is occupied or not, heating or cooling. Brick has them under several
+# roots, and the deadbands are not among them.
+ZONE_SETPOINTS = (
+    "brick:Occupied_Heating_Temperature_Setpoint",
+    "brick:Unoccupied_Heating_Temperature_Setpoint",
+    "brick:Occupied_Cooling_Temperature_Setpoint",
+    "brick:Unoccupied_Cooling_Temperature_Setpoint",
+    "brick:Occupied_Air_Temperature_Setpoint",
+    "brick:Unoccupied_Air_Temperature_Setpoint",
+    "brick:Zone_Air_Temperature_Setpoint",
+    "brick:Cooling_Zone_Air_Temperature_Setpoint",
+    "brick:Heating_Zone_Air_Temperature_Setpoint",
+)
+# a setpoint under one of these is for the air supplied, never a zone's
+SUPPLY_AIR_SETPOINTS = (
+    "brick:Discharge_Air_Temperature_Setpoint",
+    "brick:Supply_Air_Temperature_Setpoint",
+)
+# what a zone's setpoint is never for: the air a box or an air handler supplies
+SUPPLY_AIR_SENSORS = (
+    "brick:Discharge_Air_Temperature_Sensor",
+    "brick:Supply_Air_Temperature_Sensor",
+)
+ZONE_SENSOR = "brick:Zone_Air_Temperature_Sensor"
+
 
 def _under(cur: psycopg.Cursor, curie: str) -> set[str]:
     """The iris of a class and every class under it, owner-added included."""
@@ -52,6 +93,13 @@ def _under(cur: psycopg.Cursor, curie: str) -> set[str]:
         (curie,),
     )
     return {r[0] for r in cur.fetchall()}
+
+
+def _under_any(cur: psycopg.Cursor, curies: tuple[str, ...]) -> set[str]:
+    out: set[str] = set()
+    for c in curies:
+        out |= _under(cur, c)
+    return out
 
 
 def _point(cur: psycopg.Cursor, ref: str) -> tuple[str, str, str, str, str | None]:
@@ -253,6 +301,30 @@ class SetpointsResult(Result):
     def ok(self) -> bool:
         return not self.problems
 
+    def compact(self) -> dict[str, Any]:
+        """The counts, and each finding by what it takes to act on it (0.45.3):
+        a whole row a pair made 218 pairs about 100 KB for an assistant to
+        read. `suggest` is the sensor's id, ready for link_setpoints;
+        `candidates` is how many sensors it could be for."""
+        return {
+            "ok": self.ok,
+            "checked": self.checked,
+            "linked": self.linked,
+            "to_link": len(self.findings),
+            "suggested": sum(1 for f in self.findings if f.suggest),
+            "findings": [
+                {
+                    "setpoint_id": f.point_id,
+                    "setpoint": f.point,
+                    "owner": f.owner,
+                    "suggest": f.suggest["id"] if f.suggest else None,
+                    "candidates": len(f.candidates),
+                }
+                for f in self.findings
+            ],
+            "problems": self.problems,
+        }
+
 
 def _qualifier(name: str, label: str) -> str:
     """What follows the class in a standard name: 'Chilled Water Differential
@@ -264,10 +336,36 @@ def _qualifier(name: str, label: str) -> str:
     return ""
 
 
+def _served(cur: psycopg.Cursor) -> dict[str, set[str]]:
+    """Each equipment -> the spaces it feeds, and the rooms of a zone it feeds."""
+    cur.execute(
+        "select r.subject_id::text, r.object_id::text from relationship r "
+        "join entity s on s.id = r.subject_id join entity o on o.id = r.object_id "
+        "where r.predicate = 'feeds' and s.kind <> 'location' and o.kind = 'location'"
+    )
+    fed: dict[str, set[str]] = {}
+    for eq, place in cur.fetchall():
+        fed.setdefault(eq, set()).add(place)
+    cur.execute(
+        "select r.subject_id::text, r.object_id::text from relationship r "
+        "join entity s on s.id = r.subject_id join entity o on o.id = r.object_id "
+        "where r.predicate = 'hasPart' and s.kind = 'location' and o.kind = 'location'"
+    )
+    parts: dict[str, set[str]] = {}
+    for whole, part in cur.fetchall():
+        parts.setdefault(whole, set()).add(part)
+    return {
+        eq: places | {r for p in places for r in parts.get(p, ())} for eq, places in fed.items()
+    }
+
+
 def setpoints_to_link(conn: psycopg.Connection, building: str | None = None) -> SetpointsResult:
     """The setpoints of `building` (or of every building) a reader cannot
     pair with their sensor on its own: no link says which sensor, and
-    more than one of the owner's sensors fits it equally well. Reads only."""
+    more than one of the owner's sensors fits it equally well. A zone's
+    temperature setpoint is never offered a supply air sensor, and is
+    paired with the one zone air temperature sensor of its owner or of the
+    spaces it feeds (0.45.3). Reads only."""
     from plenum.ops.point_list import model_points
 
     result = SetpointsResult()
@@ -283,6 +381,10 @@ def setpoints_to_link(conn: psycopg.Connection, building: str | None = None) -> 
         iri_of = dict(cur.fetchall())
         setpoint_iris = _under(cur, "brick:Setpoint")
         sensor_iris = _under(cur, "brick:Sensor")
+        zone_sp = _under_any(cur, ZONE_SETPOINTS) - _under_any(cur, SUPPLY_AIR_SETPOINTS)
+        supply_sn = _under_any(cur, SUPPLY_AIR_SENSORS)
+        zone_sn = _under(cur, ZONE_SENSOR)
+        served = _served(cur)
         linked = links(cur)
     conn.rollback()
     by_owner: dict[str, list[Any]] = {}
@@ -299,11 +401,32 @@ def setpoints_to_link(conn: psycopg.Connection, building: str | None = None) -> 
         q = quantity(p.class_label)
         if not q:
             continue
-        cands = best_sensors(p.class_label, by_owner.get(p.owner_id, []))
-        if len(cands) < 2:
-            continue  # one sensor fits best: the pair is clear; none: nothing to link
-        mine = _qualifier(p.name, p.class_label)
-        same = [s for s in cands if mine and _qualifier(s.name, s.class_label) == mine]
+        mine = by_owner.get(p.owner_id, [])
+        zone = iri_of.get(p.id) in zone_sp
+        if zone:
+            mine = [s for s in mine if iri_of.get(s.id) not in supply_sn]
+        cands = best_sensors(p.class_label, mine)
+        suggest = None
+        if zone:
+            zat = [s for s in mine if iri_of.get(s.id) in zone_sn]
+            if not zat:  # none of its own: the one in the spaces it feeds
+                zat = [
+                    s
+                    for place in sorted(served.get(p.owner_id, ()))
+                    for s in by_owner.get(place, [])
+                    if iri_of.get(s.id) in zone_sn
+                ]
+            if len(zat) == 1:
+                suggest = zat[0]
+                cands = [*cands, suggest] if suggest not in cands else cands
+                if len(cands) == 1 and suggest.owner_id == p.owner_id:
+                    continue  # its own one zone sensor and nothing else: clear
+        if suggest is None:
+            if len(cands) < 2:
+                continue  # one sensor fits best: the pair is clear; none: nothing to link
+            tag = _qualifier(p.name, p.class_label)
+            same = [s for s in cands if tag and _qualifier(s.name, s.class_label) == tag]
+            suggest = same[0] if len(same) == 1 else None
         result.findings.append(
             SetpointToLink(
                 p.id,
@@ -311,11 +434,69 @@ def setpoints_to_link(conn: psycopg.Connection, building: str | None = None) -> 
                 p.owner,
                 p.building,
                 p.curie,
-                [{"id": s.id, "name": s.name} for s in cands],
-                {"id": same[0].id, "name": same[0].name} if len(same) == 1 else None,
+                [{"id": s.id, "name": _where(s, p)} for s in cands],
+                {"id": suggest.id, "name": _where(suggest, p)} if suggest else None,
             )
         )
     result.findings.sort(key=lambda f: (f.building.lower(), f.owner.lower(), f.point))
+    return result
+
+
+def _where(sensor: Any, setpoint: Any) -> str:
+    """A sensor's name, with its owner when that is not the setpoint's."""
+    if sensor.owner_id == setpoint.owner_id:
+        return sensor.name
+    return f"{sensor.owner}: {sensor.name}"
+
+
+@dataclass
+class SetpointLinksResult(Result):
+    links: list[dict[str, str]] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.problems
+
+
+def setpoint_links(conn: psycopg.Connection, building: str | None = None) -> SetpointLinksResult:
+    """The links made (0.45.3): each setpoint of `building` (or of every
+    building) that says which sensor it is for, with both points' owners.
+    Reads only."""
+    from plenum.ops.point_list import model_points
+
+    result = SetpointLinksResult()
+    listed = model_points(conn, building, limit=10**9)
+    if listed.problems:
+        result.problems = list(listed.problems)
+        return result
+    rows = {p.id: p for p in listed.points}
+    with conn.cursor() as cur:
+        made = links(cur)
+        # a sensor in another building than its setpoint is still named
+        cur.execute(
+            "select e.id::text, e.name from entity e where e.id = any(%s::uuid[])",
+            ([sn for sp, (sn, _) in made.items() if sp in rows and sn not in rows],),
+        )
+        other = dict(cur.fetchall())
+    conn.rollback()
+    for sp, (sn, sn_name) in made.items():
+        p = rows.get(sp)
+        if p is None:
+            continue
+        s = rows.get(sn)
+        result.links.append(
+            {
+                "setpoint_id": sp,
+                "setpoint": p.name,
+                "owner": p.owner,
+                "building": p.building,
+                "sensor_id": sn,
+                "sensor": s.name if s else other.get(sn, sn_name),
+                "sensor_owner": s.owner if s else "",
+            }
+        )
+    result.links.sort(key=lambda r: (r["building"].lower(), r["owner"].lower(), r["setpoint"]))
     return result
 
 
@@ -328,6 +509,17 @@ class LinkManyResult(Result):
     @property
     def ok(self) -> bool:
         return not self.problems
+
+    def compact(self, shown: int = 20) -> dict[str, Any]:
+        """How many, and the first `shown` pairs as one line each (0.45.3)."""
+        return {
+            "ok": self.ok,
+            "committed": self.committed,
+            "linked": len(self.linked),
+            "pairs": [f"{x['setpoint']} -> {x['sensor']}" for x in self.linked[:shown]],
+            "more": max(0, len(self.linked) - shown),
+            "problems": self.problems,
+        }
 
 
 def link_setpoints(

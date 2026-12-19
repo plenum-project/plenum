@@ -173,3 +173,207 @@ def test_a_setpoint_with_one_closest_sensor_is_not_asked_about(db, tmp_path):
     found = {f.point for f in ops.setpoints_to_link(db, building).findings}
     # the loop's two pressure setpoints still tie; the box's setpoint does not
     assert found == {"Differential Pressure Setpoint 1A", "Differential Pressure Setpoint 1B"}
+
+
+# --- 0.45.3: a zone's temperature setpoints, by Brick class -------------------
+
+ZONE_BRICK = """
+brick:Temperature_Setpoint a owl:Class ; rdfs:label "Temperature Setpoint" ;
+    rdfs:subClassOf brick:Setpoint .
+brick:Heating_Temperature_Setpoint a owl:Class ; rdfs:label "Heating Temperature Setpoint" ;
+    rdfs:subClassOf brick:Temperature_Setpoint .
+brick:Cooling_Temperature_Setpoint a owl:Class ; rdfs:label "Cooling Temperature Setpoint" ;
+    rdfs:subClassOf brick:Temperature_Setpoint .
+brick:Occupied_Heating_Temperature_Setpoint a owl:Class ;
+    rdfs:label "Occupied Heating Temperature Setpoint" ;
+    rdfs:subClassOf brick:Heating_Temperature_Setpoint .
+brick:Unoccupied_Cooling_Temperature_Setpoint a owl:Class ;
+    rdfs:label "Unoccupied Cooling Temperature Setpoint" ;
+    rdfs:subClassOf brick:Cooling_Temperature_Setpoint .
+brick:Discharge_Air_Temperature_Setpoint a owl:Class ;
+    rdfs:label "Discharge Air Temperature Setpoint" ;
+    rdfs:subClassOf brick:Temperature_Setpoint .
+brick:Discharge_Air_Temperature_Heating_Setpoint a owl:Class ;
+    rdfs:label "Discharge Air Temperature Heating Setpoint" ;
+    rdfs:subClassOf brick:Discharge_Air_Temperature_Setpoint, brick:Heating_Temperature_Setpoint .
+brick:Supply_Air_Temperature_Sensor a owl:Class ; rdfs:label "Supply Air Temperature Sensor" ;
+    rdfs:subClassOf brick:Temperature_Sensor .
+brick:Return_Air_Temperature_Sensor a owl:Class ; rdfs:label "Return Air Temperature Sensor" ;
+    rdfs:subClassOf brick:Temperature_Sensor .
+"""
+
+
+def _zone_world(db, tmp_path):
+    """Sample Hall: VAV-1 with its own zone temperature, a discharge and a
+    supply air sensor; VAV-2 with only a discharge air sensor, feeding a room
+    whose own sensor is the zone temperature; AHU-1 with a return and a zone
+    temperature."""
+    ttl = tmp_path / "Brick.ttl"
+    ttl.write_text(BRICK + ZONE_BRICK)
+    ops.brick_load(db, ttl)
+    site = ops.create(db, "Campus", "rec:Site", commit=True).target.id
+    hall = ops.create(db, "Sample Hall", "rec:Building", site, commit=True).target.id
+    room = ops.create(db, "Room 101", "rec:Room", hall, commit=True).target.id
+    eq = {
+        n: ops.add_equipment(db, n, "brick:HVAC_Equipment", located_in=hall, commit=True).target.id
+        for n in ("VAV-1", "VAV-2", "AHU-1")
+    }
+    assert ops.relate(db, eq["VAV-2"], "feeds", room, commit=True).ok
+    _imported(db)
+    learned = [
+        ("VAV-1", "ZnT", "brick:Zone_Air_Temperature_Sensor"),
+        ("VAV-1", "DaT", "brick:Discharge_Air_Temperature_Sensor"),
+        ("VAV-1", "SaT", "brick:Supply_Air_Temperature_Sensor"),
+        ("VAV-1", "OccHtgSP", "brick:Occupied_Heating_Temperature_Setpoint"),
+        ("VAV-1", "DaHtgSP", "brick:Discharge_Air_Temperature_Heating_Setpoint"),
+        ("VAV-2", "DaT2", "brick:Discharge_Air_Temperature_Sensor"),
+        ("VAV-2", "UnoccClgSP", "brick:Unoccupied_Cooling_Temperature_Setpoint"),
+        ("Room 101", "RmT", "brick:Zone_Air_Temperature_Sensor"),
+        ("AHU-1", "RaT", "brick:Return_Air_Temperature_Sensor"),
+        ("AHU-1", "ZnT3", "brick:Zone_Air_Temperature_Sensor"),
+        ("AHU-1", "OccHtgSP3", "brick:Occupied_Heating_Temperature_Setpoint"),
+    ]
+    ops.learn(
+        db,
+        "VAV_202",
+        [
+            DiscoveredPoint(f"analogValue,{i}", "301", name, "number", "degreesFahrenheit")
+            for i, (_, name, _) in enumerate(learned, 1)
+        ],
+        commit=True,
+    )
+    cp = {p.name: p.id for p in ops.learned_points(db, "VAV_202").points}
+    owners = {**eq, "Room 101": room}
+    ids = {}
+    for owner in owners:
+        r = ops.bind_points(
+            db,
+            owners[owner],
+            [{"point": cp[n], "brick_class": c} for o, n, c in learned if o == owner],
+            commit=True,
+        )
+        assert r.ok, r.problems
+        ids.update({(owner, p.name): p.id for p in r.points})
+    return hall, ids
+
+
+def test_a_zone_setpoint_is_never_offered_a_supply_air_sensor(db, tmp_path):
+    hall, ids = _zone_world(db, tmp_path)
+    found = {(f.owner, f.point): f for f in ops.setpoints_to_link(db, hall).findings}
+    # VAV-1: with the discharge and supply air sensors out, its one zone sensor
+    # is the only fit: clear, not asked (0.44.0 asked: all three tied)
+    assert ("VAV-1", "Occupied Heating Temperature Setpoint") not in found
+    # a discharge air setpoint is not a zone's: judged by its words as before,
+    # its discharge air sensor fits best
+    assert ("VAV-1", "Discharge Air Temperature Heating Setpoint") not in found
+    # AHU-1: a return air sensor ties with the zone sensor; the one zone
+    # sensor is the suggestion
+    ahu = found[("AHU-1", "Occupied Heating Temperature Setpoint")]
+    assert {c["name"] for c in ahu.candidates} == {
+        "Return Air Temperature Sensor",
+        "Zone Air Temperature Sensor",
+    }
+    assert ahu.suggest == {
+        "id": ids[("AHU-1", "Zone Air Temperature Sensor")],
+        "name": "Zone Air Temperature Sensor",
+    }
+    for f in found.values():
+        assert not any("Discharge" in c["name"] for c in f.candidates if "Discharge" not in f.point)
+
+
+def test_a_zone_setpoint_is_paired_with_the_sensor_of_the_space_its_owner_feeds(db, tmp_path):
+    hall, ids = _zone_world(db, tmp_path)
+    found = {(f.owner, f.point): f for f in ops.setpoints_to_link(db, hall).findings}
+    # VAV-2 has only a discharge air sensor; the room it feeds has the zone's
+    f = found[("VAV-2", "Unoccupied Cooling Temperature Setpoint")]
+    room_sensor = ids[("Room 101", "Zone Air Temperature Sensor")]
+    assert f.candidates == [{"id": room_sensor, "name": "Room 101: Zone Air Temperature Sensor"}]
+    assert f.suggest["id"] == room_sensor
+
+    # the suggested pairs link in one go, and are listed as links
+    pairs = [
+        {"setpoint": x.point_id, "sensor": x.suggest["id"]} for x in found.values() if x.suggest
+    ]
+    done = ops.link_setpoints(db, pairs, by="sam", commit=True)
+    assert done.ok and done.committed, done.problems
+    made = {(x["owner"], x["setpoint"]): x for x in ops.setpoint_links(db, hall).links}
+    vav2 = made[("VAV-2", "Unoccupied Cooling Temperature Setpoint")]
+    assert vav2["sensor_id"] == room_sensor and vav2["sensor_owner"] == "Room 101"
+    assert ("VAV-2", "Unoccupied Cooling Temperature Setpoint") not in {
+        (x.owner, x.point) for x in ops.setpoints_to_link(db, hall).findings
+    }
+    # unlinking takes it off the list of links and puts it back to link
+    assert ops.unlink_setpoint(db, vav2["setpoint_id"], commit=True).committed
+    assert ("VAV-2", "Unoccupied Cooling Temperature Setpoint") not in {
+        (x["owner"], x["setpoint"]) for x in ops.setpoint_links(db, hall).links
+    }
+
+
+def test_the_short_answers_carry_what_it_takes_to_act(db, tmp_path):
+    """0.45.3: an assistant reads counts and ids by default, rows on request."""
+    import json
+
+    hall, _ = _zone_world(db, tmp_path)
+    r = ops.setpoints_to_link(db, hall)
+    short = r.compact()
+    assert short["to_link"] == len(r.findings) and short["suggested"] == 2
+    assert short["checked"] == r.checked and short["linked"] == r.linked
+    row = short["findings"][0]
+    assert set(row) == {"setpoint_id", "setpoint", "owner", "suggest", "candidates"}
+    assert len(json.dumps(short)) < len(json.dumps(r.to_dict()))
+    pairs = [{"setpoint": x["setpoint_id"], "sensor": x["suggest"]} for x in short["findings"]]
+    m = ops.link_setpoints(db, [p for p in pairs if p["sensor"]]).compact(shown=1)
+    assert m["ok"] and m["linked"] == 2 and len(m["pairs"]) == 1 and m["more"] == 1
+    assert " -> " in m["pairs"][0]
+
+
+def test_the_links_are_listed_over_mcp_and_the_command_line(db, tmp_path):
+    import contextlib
+    import io
+    import json
+    from types import SimpleNamespace
+
+    import anyio
+    from mcp import Client
+
+    from plenum import cli
+    from plenum.mcp_server import build_server
+    from tests.conftest import TEST_URL
+
+    hall, _ = _zone_world(db, tmp_path)
+    r = ops.setpoints_to_link(db, hall)
+    pairs = [
+        {"setpoint": f.point_id, "sensor": f.suggest["id"]}
+        for f in r.findings
+        if f.owner == "VAV-2"
+    ]
+    assert ops.link_setpoints(db, pairs, commit=True).committed  # AHU-1's is left to link
+
+    async def go():
+        async with Client(build_server(TEST_URL)) as c:
+            tools = {t.name: t for t in (await c.list_tools()).tools}
+            assert tools["setpoint_links"].annotations.read_only_hint is True
+            links = (await c.call_tool("setpoint_links", {"building": hall})).structured_content
+            short = (await c.call_tool("setpoints_to_link", {"building": hall})).structured_content
+            full = await c.call_tool("setpoints_to_link", {"building": hall, "detail": True})
+            return links, short, full.structured_content
+
+    links, short, full = anyio.run(go)
+    assert len(links["links"]) == 1
+    assert short["to_link"] == 1 and "candidates" in full["findings"][0]
+    assert isinstance(full["findings"][0]["candidates"], list)
+
+    out = io.StringIO()
+    args = SimpleNamespace(
+        database_url=TEST_URL, action="links", building=hall, json=False, by=None, commit=False
+    )
+    with contextlib.redirect_stdout(out):
+        assert cli.cmd_setpoints(args) == 0
+    text = out.getvalue()
+    assert text.startswith("1 setpoint(s) linked")
+    assert "VAV-2: Unoccupied Cooling Temperature Setpoint -> Room 101: " in text
+    args.json = True
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert cli.cmd_setpoints(args) == 0
+    assert len(json.loads(out.getvalue())["links"]) == 1

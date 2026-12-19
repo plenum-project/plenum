@@ -29,6 +29,7 @@ import NamePoints from "../NamePoints";
 import PointDetail from "../PointDetail";
 import VirtualPoints from "./VirtualPoints";
 import ClassPicker from "../ClassPicker";
+import NeedsAttention, { type Attention } from "../NeedsAttention";
 import UnitPicker from "../UnitPicker";
 import { ClassIcon } from "../icons";
 
@@ -44,7 +45,10 @@ import { ClassIcon } from "../icons";
 //           (0.45.3). Unbind there takes the bound point selected on the left
 //           off its owner.
 //   Points  every point of the building in one table, to find the ones with
-//           no unit and to give several the same class or unit.
+//           no unit and to give several the same class or unit. Above it,
+//           Needs attention (0.45.3): Point class vs. name, and Setpoints and
+//           their sensors, moved here from the Ontology check, which links
+//           to them as ?tab=points&attention=class|setpoints.
 //
 // A point's own panel (name, unit, how its value is adjusted or converted,
 // where it is read from) opens in either.
@@ -178,12 +182,18 @@ export default function DataIntegration() {
   const me = useMe();
   const canEdit = can(me, "operator");
   const [params, setParams] = useSearchParams();
-  const [scope, setScope] = useState<string>(() => localStorage.getItem(SCOPE_KEY) ?? "");
+  // a link may name the building (empty for every building) and the tab
+  const [scope, setScope] = useState<string>(() => params.get("building") ?? localStorage.getItem(SCOPE_KEY) ?? "");
   const [buildings, setBuildings] = useState<{ id: string; name: string; site: string }[]>([]);
   const [tab, setTab] = useState<Tab>(() => {
-    const was = localStorage.getItem(TAB_KEY);
+    const was = params.get("tab") ?? localStorage.getItem(TAB_KEY);
     return was === "points" || was === "virtual" ? was : "bind";
   });
+  // the Needs attention section a link opens (0.45.3)
+  const attention: Attention | null = (() => {
+    const a = params.get("attention");
+    return a === "class" || a === "setpoints" ? a : null;
+  })();
   const [data, setData] = useState<MechanicalResult | null>(null);
   const [spaces, setSpaces] = useState<Target[]>([]);
   const [meters, setMeters] = useState<Meter[]>([]);
@@ -702,6 +712,7 @@ export default function DataIntegration() {
     return (
       <SplitPanes id={"integration.points." + (pt ? "open" : "list")} className="tree-layout" sizes={pt ? [1.6, 1] : [1]}>
         <div className="panel pts-table">
+          <NeedsAttention building={scope} edit={canEdit} open={tab === "points" ? attention : null} />
           <div className="row q-filters">
             <input type="search" value={q} placeholder="Find by name, owner or device" aria-label="find points" onChange={(e) => setQ(e.target.value)} />
             <select className="small" value={device} aria-label="device" onChange={(e) => setDevice(e.target.value)}>

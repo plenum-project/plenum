@@ -2375,6 +2375,11 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     def brick_setpoints(building: str | None = None):
         return run(lambda c: ops.setpoints_to_link(c, building).to_dict())
 
+    # the links made (0.45.3), listed with Unlink on Data integration
+    @app.get("/api/points/setpoints/links")
+    def points_setpoint_links(building: str | None = None):
+        return run(lambda c: ops.setpoint_links(c, building).to_dict())
+
     @app.post("/api/points/setpoints/link")
     def points_link_setpoints(body: SetpointLinksIn, request: Request):
         return run(

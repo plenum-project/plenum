@@ -7,13 +7,10 @@ import {
   type BrickFinding,
   type BrickRelease,
   type BrickUpgradeSummary,
-  type LinkManyResult,
-  type MoveResult,
-  type PointMove,
-  type SetpointPair,
   type SetpointsResult,
   type TooGeneralResult,
 } from "./api";
+import { Link } from "react-router-dom";
 import { can, useMe } from "./auth";
 import Standard223 from "./S223Check";
 
@@ -395,227 +392,56 @@ function Release({ release, reload, onLoaded }: { release: BrickRelease | null; 
   );
 }
 
-// Points whose class says less than their names do (0.42.0). The SHACL
-// check above passes a valid but too general class: a reheat valve's
-// command left on the VAV box as a plain Valve Position Command. Brick
-// says what a valve controls on the valve, so the fix gives the point a
-// part of that class (Reheat Valve, Chilled Water Valve) and moves it on.
-const label = (curie: string) => curie.replace(/^[a-z]+:/, "").replace(/_/g, " ");
-
-function TooGeneral({ edit }: { edit: boolean }) {
-  const [r, setR] = useState<TooGeneralResult | null>(null);
-  const [busy, setBusy] = useState(false);
+// Point class vs. name and Setpoints and their sensors moved to Data
+// integration's Points tab, under Needs attention (0.45.3): they are work on
+// points. Here each keeps one line, its count over every building and a link.
+function MovedChecks() {
+  const [tg, setTg] = useState<TooGeneralResult | null>(null);
+  const [sp, setSp] = useState<SetpointsResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [preview, setPreview] = useState<MoveResult | null>(null);
-  const load = () => {
-    setBusy(true);
-    setErr(null);
-    setPreview(null);
+  useEffect(() => {
+    let live = true;
     api
       .tooGeneral()
-      .then(setR)
-      .catch((e) => setErr(e.message))
-      .finally(() => setBusy(false));
-  };
-  const fixable = r ? r.findings.filter((f) => f.suggest) : [];
-  const moves: PointMove[] = fixable.map((f) => ({
-    point: f.point_id,
-    new_part: { name: `${f.owner} ${label(f.suggest as string)}`, brick_class: f.suggest as string },
-  }));
-  const fix = (commit: boolean) => {
-    setBusy(true);
-    setErr(null);
-    api
-      .movePoints(moves, commit)
-      .then((m) => {
-        if (m.problems.length) setErr(m.problems.join("; "));
-        else if (commit) load();
-        else setPreview(m);
-      })
-      .catch((e) => setErr(e.message))
-      .finally(() => setBusy(false));
-  };
-  return (
-    <>
-      <h2 className="check-section">Point class vs. name</h2>
-      <p className="muted check-line">Points whose class says less than their name does.</p>
-      <div className="row" style={{ marginBottom: 10 }}>
-        <button className="primary" disabled={busy} onClick={load}>
-          {busy ? "Checking…" : r ? "Check again" : "Check"}
-        </button>
-        {r ? (
-          Object.keys(r.by_kind).length ? (
-            <span className="muted">
-              {r.checked.toLocaleString()} points checked:{" "}
-              {Object.entries(r.by_kind)
-                .map(([k, n]) => `${n} ${k}`)
-                .join(", ")}
-            </span>
-          ) : (
-            <>
-              <span className="pill ok">none</span>
-              <span className="muted">{r.checked.toLocaleString()} points checked</span>
-            </>
-          )
-        ) : null}
-      </div>
-      {err ? <div className="err">{err}</div> : null}
-      {r && fixable.length && edit ? (
-        <div className="row" style={{ marginBottom: 10 }}>
-          {preview ? (
-            <>
-              <span>
-                Makes {preview.parts_made.length} valve part{preview.parts_made.length === 1 ? "" : "s"} and moves{" "}
-                {preview.moved.length} point{preview.moved.length === 1 ? "" : "s"} onto them. Each keeps its id,
-                binding and history.
-              </span>
-              <button className="primary" disabled={busy} onClick={() => fix(true)}>
-                Commit
-              </button>
-              <button onClick={() => setPreview(null)}>Cancel</button>
-            </>
-          ) : (
-            <button disabled={busy} onClick={() => fix(false)}>
-              Give {fixable.length} point{fixable.length === 1 ? "" : "s"} the valve the words name
-            </button>
-          )}
-        </div>
-      ) : null}
-      {r && r.findings.length ? (
-        <div className="panel">
-        <table className="checks">
-          <thead>
-            <tr>
-              <th>Point</th>
-              <th>The device calls it</th>
-              <th>What is wrong</th>
-              <th>Fix</th>
-            </tr>
-          </thead>
-          <tbody>
-            {r.findings.map((f) => (
-              <tr key={f.point_id}>
-                <td>
-                  <b>{f.owner}</b> {f.point}
-                  <div className="muted">{f.building}</div>
-                </td>
-                <td className="mono">{f.device_name ?? "—"}</td>
-                <td>
-                  {f.kind}: {f.says}
-                </td>
-                <td>{f.suggest ? `a ${label(f.suggest)} part of ${f.owner}` : "a person decides"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        </div>
-      ) : null}
-    </>
-  );
-}
-
-// Which sensor a setpoint is for (0.44.0): asked only where the owner has
-// more than one sensor of the setpoint's quantity.
-function Setpoints({ edit }: { edit: boolean }) {
-  const [r, setR] = useState<SetpointsResult | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [preview, setPreview] = useState<LinkManyResult | null>(null);
-  const load = () => {
-    setBusy(true);
-    setErr(null);
-    setPreview(null);
+      .then((r) => live && setTg(r))
+      .catch((e) => live && setErr(e.message));
     api
       .setpointsToLink()
-      .then(setR)
-      .catch((e) => setErr(e.message))
-      .finally(() => setBusy(false));
-  };
-  const pairs: SetpointPair[] = r
-    ? r.findings.filter((f) => f.suggest).map((f) => ({ setpoint: f.point_id, sensor: f.suggest!.id }))
-    : [];
-  const link = (commit: boolean) => {
-    setBusy(true);
-    setErr(null);
-    api
-      .linkSetpoints(pairs, commit)
-      .then((m) => {
-        if (m.problems.length) setErr(m.problems.join("; "));
-        else if (commit) load();
-        else setPreview(m);
-      })
-      .catch((e) => setErr(e.message))
-      .finally(() => setBusy(false));
-  };
+      .then((r) => live && setSp(r))
+      .catch((e) => live && setErr(e.message));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const there = (attention: string) => `/integration?tab=points&attention=${attention}&building=`;
   return (
     <>
-      <h2 className="check-section">Setpoints and their sensors</h2>
-      <p className="muted check-line">Setpoints that could be for more than one sensor.</p>
-      <div className="row" style={{ marginBottom: 10 }}>
-        <button className="primary" disabled={busy} onClick={load}>
-          {busy ? "Checking…" : r ? "Check again" : "Check"}
-        </button>
-        {r ? (
-          r.findings.length ? (
-            <span className="muted">
-              {r.checked.toLocaleString()} setpoints checked: {r.findings.length} to link, {r.linked} linked
-            </span>
-          ) : (
-            <>
-              <span className="pill ok">none</span>
-              <span className="muted">
-                {r.checked.toLocaleString()} setpoints checked, {r.linked} linked
-              </span>
-            </>
-          )
-        ) : null}
-      </div>
+      <h2 className="check-section" id="point-class">
+        Point class vs. name
+      </h2>
+      <p className="check-line">
+        {tg ? (
+          <>{plural(tg.findings.length, "point")} whose class says less than their name does, of {tg.checked.toLocaleString()}. </>
+        ) : (
+          <span className="muted">Counting points whose class says less than their name does… </span>
+        )}
+        <Link to={there("class")}>Open on Data integration</Link>
+      </p>
+      <h2 className="check-section" id="setpoints">
+        Setpoints and their sensors
+      </h2>
+      <p className="check-line">
+        {sp ? (
+          <>
+            {plural(sp.findings.length, "setpoint")} with no sensor linked that could be for more than one; {sp.linked.toLocaleString()} of{" "}
+            {sp.checked.toLocaleString()} linked.{" "}
+          </>
+        ) : (
+          <span className="muted">Counting setpoints with no sensor linked… </span>
+        )}
+        <Link to={there("setpoints")}>Open on Data integration</Link>
+      </p>
       {err ? <div className="err">{err}</div> : null}
-      {r && pairs.length && edit ? (
-        <div className="row" style={{ marginBottom: 10 }}>
-          {preview ? (
-            <>
-              <span>
-                Links {preview.linked.length} setpoint{preview.linked.length === 1 ? "" : "s"} to the sensor
-                {preview.linked.length === 1 ? "" : "s"} their names pair them with.
-              </span>
-              <button className="primary" disabled={busy} onClick={() => link(true)}>
-                Commit
-              </button>
-              <button onClick={() => setPreview(null)}>Cancel</button>
-            </>
-          ) : (
-            <button disabled={busy} onClick={() => link(false)}>
-              Link {pairs.length} setpoint{pairs.length === 1 ? "" : "s"} the names pair
-            </button>
-          )}
-        </div>
-      ) : null}
-      {r && r.findings.length ? (
-        <div className="panel">
-          <table className="checks">
-            <thead>
-              <tr>
-                <th>Setpoint</th>
-                <th>Sensors it could be for</th>
-                <th>Fix</th>
-              </tr>
-            </thead>
-            <tbody>
-              {r.findings.map((f) => (
-                <tr key={f.point_id}>
-                  <td>
-                    <b>{f.owner}</b> {f.point}
-                    <div className="muted">{f.building}</div>
-                  </td>
-                  <td>{f.candidates.map((c) => c.name).join(", ")}</td>
-                  <td>{f.suggest ? `link to ${f.suggest.name}` : "a person decides"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
     </>
   );
 }
@@ -736,8 +562,7 @@ export default function BrickCheck() {
           </table>
         </div>
       ) : null}
-      <TooGeneral edit={edit} />
-      <Setpoints edit={edit} />
+      <MovedChecks />
       <Standard223 />
     </>
   );
