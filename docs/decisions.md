@@ -5031,3 +5031,15 @@ got there.
     each month it added to. A revised value for a time already sent is not
     sent by the stream at all; that is a gap in the stream, not in virtual
     points, and is left for its own change.
+
+- **2026-12-19, 0.45.2: Diagnostics judges synced points as Home does.**
+  - Seen on a real install: Diagnostics warned that the store was three days
+    behind for buildings whose points all come from a utility sync source,
+    while Postgres was fresh and the send worked. Their data arrives a day or
+    two late by nature.
+  - The store's freshness figures come from the points Plenum reads itself:
+    a device a node polls, or an MQTT source it listens to (live, with the
+    device's times). A sync source's or a Haystack source's points are judged
+    by when the source was last in touch, as Home has done since 0.44.2, in a
+    block of their own with no warning line: a source that stops already
+    fails on Home and Data integration.

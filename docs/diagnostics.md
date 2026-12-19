@@ -99,6 +99,19 @@ the streaming building furthest behind and for the middle one. And how old
 the newest sample in Postgres is, so that a node that stopped and a send
 that stopped can be told apart.
 
+Since 0.45.2 the store's figures are taken from the points Plenum reads
+itself: devices its nodes poll, and MQTT sources it listens to (its own
+broker is one). A point a sync source or a Haystack source sends carries
+the source's own times and can arrive a day or two late by nature, utility
+data above all; Home judges those by when the source was last in touch
+(0.44.2), and so does this page. A building whose points all come from
+such sources is left out of the furthest-behind and middle figures, and a
+**Sync sources** block says how many sources have streaming points and how
+long it has been since the one longest out of touch last asked what to
+send (a sync source's sender) or was read (a Haystack source). That is a
+figure to read, with no warning line of its own: a source that stops is
+already a failed device on Home and Data integration.
+
 **Jobs.** One block per piece of scheduled work, with when it last ran,
 how long it took, how much it handled and whether it failed:
 
@@ -154,7 +167,7 @@ or back to Plenum's own:
 | Processor | over the line for ten minutes | 90% |
 | A node | has not reported for | 10 minutes |
 | The analytics store | has not answered for ten minutes | — |
-| Freshness | the newest sample in the store for a streaming building is older than | 15 minutes |
+| Freshness | the newest sample in the store for a streaming building, from the points Plenum reads itself, is older than | 15 minutes |
 | A scheduled job | failed; took longer than the time between its runs; or has not run for three times that | its own |
 | Postgres connections | more in use than | 80% of the most allowed |
 
