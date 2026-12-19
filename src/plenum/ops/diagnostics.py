@@ -236,7 +236,7 @@ def _model_figures(cur: psycopg.Cursor, now: dt.datetime) -> list[Figure]:
           (select count(*) from point where connection_point_id is not null),
           (select count(*) from virtual_point),
           (select count(*) from connection),
-          (select count(*) from acquisition_node),
+          (select count(*) from acquisition_node where kind = 'volttron'),
           (select coalesce(sum(amount), 0) from job_run
             where job = 'send' and started_at > %s)
         """,  # noqa: S608
@@ -1068,7 +1068,10 @@ def report(
         migration = cur.fetchone()[0]
         cur.execute(
             "select n.code, n.label, n.host, r.reported_at, r.version, r.figures "
-            "from acquisition_node n left join node_report r on r.node_id = n.id order by n.code"
+            "from acquisition_node n left join node_report r on r.node_id = n.id "
+            # an acquisition node, as the nodes list has it: a sync, MQTT or Haystack
+            # source is a row of acquisition_node too, and has no machine to report (0.45.2)
+            "where n.kind = 'volttron' order by n.code"
         )
         nodes = cur.fetchall()
         here = machine.read()

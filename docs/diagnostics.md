@@ -72,7 +72,7 @@ node packages is the one upgrade step that is easy to miss.
 | Machine | What is shown | How it is read |
 |---|---|---|
 | The Plenum host | Processor in use, memory in use, each disk | `plenum-web` reads its own host (`plenum/machine.py`) |
-| Each node | The same, and when it last reported | `plenum-node-sync` sends it to Plenum once a minute, with the node's token |
+| Each node (a VOLTTRON node that reads devices; since 0.45.2 not a sync, MQTT or Haystack source, which has no machine of its own) | The same, and when it last reported | `plenum-node-sync` sends it to Plenum once a minute, with the node's token |
 | The analytics store's host | Processor, memory, each of the store's disks | From the store's own system tables, with Plenum's store account |
 | Postgres, when it is on another host | Not its machine: see below | — |
 

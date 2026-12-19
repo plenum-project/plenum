@@ -1,6 +1,7 @@
 """0.45.2: Diagnostics and the sources that are not nodes. A building whose
 points all come from a sync source is judged by when that source was last
-in touch, as on Home, not by its newest sample in the store."""
+in touch, as on Home, not by its newest sample in the store; and only the
+nodes that read devices are listed as nodes."""
 
 from __future__ import annotations
 
@@ -97,3 +98,23 @@ def test_an_mqtt_source_is_read_by_plenum_and_judged_by_its_samples(bound):  # n
     db.commit()
     got = _figures(db)
     assert got["fresh_store_worst_s"] > 0 and "sync_sources" not in got
+
+
+def test_only_nodes_that_read_devices_are_listed_and_counted_as_nodes(bound):  # noqa: F811
+    db = bound["db"]
+    with db.cursor() as cur:
+        cur.execute("select code from acquisition_node")
+        (code,) = (r[0] for r in cur.fetchall())
+        # a sync source, as add_sync_source keeps one: a row of acquisition_node
+        cur.execute(
+            "insert into acquisition_node (code, label, kind) values ('utility-feed', "
+            "'Utility feed', 'sync')"
+        )
+    db.commit()
+    assert _figures(db)["nodes"] == 1
+    page = diag.report(db, now=NOW)
+    system = next(x for x in page.sections if x.id == "system")
+    listed = [r.label for g in system.groups for b in g.blocks for r in b.rows]
+    assert f"Node {code}" in listed and "Node utility-feed" not in listed
+    machines = next(x for x in page.sections if x.id == "machines")
+    assert [g.title.split(" (")[0] for g in machines.groups] == ["The Plenum host", f"Node {code}"]

@@ -5043,3 +5043,11 @@ got there.
     by when the source was last in touch, as Home has done since 0.44.2, in a
     block of their own with no warning line: a source that stops already
     fails on Home and Data integration.
+
+- **2026-12-19, 0.45.2: Diagnostics lists only the nodes that read devices.**
+  - A sync, MQTT or Haystack source (and Plenum's own broker, which is an MQTT
+    source) is held as a row of `acquisition_node` of kind `sync`. Diagnostics
+    listed every row as a node, so each showed as one that had never reported
+    and told the person to upgrade packages it does not have. System,
+    Machines and the count of nodes now take kind `volttron` only, as the
+    nodes list (`ops.acquisition.nodes`, the `nodes` tool) does.
