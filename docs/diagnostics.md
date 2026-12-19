@@ -103,7 +103,9 @@ that stopped can be told apart.
 how long it took, how much it handled and whether it failed:
 
 - the send to the store, in samples;
-- the virtual points, in points worked out;
+- the virtual points, in points worked out; a point that could not be
+  worked out fails the run, named with why, while the others are still
+  worked out (0.45.1);
 - the data quality checks, in points checked;
 - the daily maintenance (`plenum conn maintain`);
 - a person's publish, with the building and the area.

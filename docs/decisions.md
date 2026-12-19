@@ -4992,3 +4992,20 @@ got there.
     new tool: the same filters, `total` and counts, each point cut to id,
     name, class (its curie, which `set_points` takes) and unit. The owner
     is left out on purpose; the agent asks the full list when it needs it.
+
+- **2026-12-19, 0.45.1: a virtual point's formula is limited by its points.**
+  - Seen on a real install: the virtual points job failed on every run, and
+    no virtual point was worked out. A formula is kept written out with its
+    points' full names (`[Owner: Point]`), and that text was not checked
+    again; the 500 characters were checked on what was typed. Sums of ten
+    submeters with long names were kept at 577 to 849 characters, and the
+    calculation refused them.
+  - What a virtual point may read is its 12 points. Long names are normal
+    for meters and equipment, so the characters are not a limit a person
+    should meet: a bound of 10,000 is kept only as a sanity check, and it
+    is checked on the text as kept, so save and calculation agree. A data
+    quality check's formula keeps 500: its points are named without their
+    owner, at most three.
+  - One point that cannot be worked out is that point's problem, said on
+    it, not the run's: the others go on. The checks after the stream do
+    not depend on the virtual points.

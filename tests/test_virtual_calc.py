@@ -218,6 +218,89 @@ def test_a_changed_formula_is_held_then_worked_out_again_from_the_start(real):  
 
 
 @needs_store
+def test_a_formula_that_cannot_be_read_stops_its_own_point_not_the_run(real):  # noqa: F811
+    """0.45.1: on a live install a few kept formulas were longer than the
+    calculation would read, and the first of them ended the whole run, every
+    run: no virtual point was worked out any more. Now that point stops, says
+    why, and the others are worked out."""
+    db, zat = real["db"], real["zat"]
+    values = _wiggle(600)
+    _series(db, zat, values)
+    _series(db, real["zsp"], [72.0] * 600)
+    broken = _make(real, name="A Broken Sum")  # worked out before the others
+    reads_it = _make(real, "[A Broken Sum] * 2", name="Twice The Broken Sum")
+    err = _make(real)
+    with db.cursor() as cur:  # as an older version kept it: past any bound
+        cur.execute(
+            "update virtual_point set formula = %s where point_id = %s",
+            (f"[{ZAT}]" + " + 0" * 2600, broken),
+        )
+    db.commit()
+    _go(real, 600)
+    r = virtual_calc.run(db, store=real["store"])
+    got = {p.name: p for p in r.points}
+    assert got["Zone Temperature Error"].samples == 600 and not got["Zone Temperature Error"].error
+    assert [v for _, v, _, _ in _rows(real, err)] == pytest.approx([v - 72.0 for v in values])
+    why = "its formula cannot be read: a formula is at most 10,000 characters"
+    assert got["A Broken Sum"].error == why
+    assert (_state(real, broken).state, _state(real, broken).words) == ("stopped", why)
+    # what reads it waits for it, and says so
+    assert got["Twice The Broken Sum"].error == f"it reads A Broken Sum, which is stopped: {why}"
+    assert _rows(real, reads_it) == []
+    # the run says it too, for Diagnostics
+    assert virtual_calc._run_said(r, {})["error"] == f"A Broken Sum: {why}"
+
+
+def test_the_checks_run_after_the_stream_even_when_the_virtual_points_fail(db, monkeypatch):
+    """0.45.1: `plenum publish stream` sends, works the virtual points out, then
+    runs the checks. An error out of the virtual points ended the command,
+    so the checks did not run while the send went on every five minutes."""
+    from plenum.cli import main
+    from tests.conftest import TEST_URL
+
+    ran = []
+
+    def fails(conn, **kw):
+        raise RuntimeError("no virtual point today")
+
+    def checks(conn, **kw):
+        ran.append(1)
+        return quality.RunResult()
+
+    monkeypatch.setattr(stream, "stream", lambda conn, budget_s=None: stream.StreamResult())
+    monkeypatch.setattr(virtual_calc, "run", fails)
+    monkeypatch.setattr(quality, "run", checks)
+    assert main(["--database-url", TEST_URL, "publish", "stream"]) == 1
+    assert ran == [1]
+
+
+@needs_store
+def test_a_long_sum_of_meters_with_long_names_is_saved_and_worked_out(real):  # noqa: F811
+    """0.45.1: twelve points of meters with long names, summed: well over the
+    500 characters a formula had, and an ordinary thing to write."""
+    db, zat = real["db"], real["zat"]
+    values = _wiggle(300)
+    _series(db, zat, values)
+    long = "Submeter {} for the east wing tenant floors, distribution panel"
+    for i in range(12):
+        m = ops.add_equipment(db, long.format(i + 1), located_in=real["building"], commit=True)
+        assert m.ok, m.problems
+        r = ops.set_virtual_point(
+            db, owner=m.target.id, brick_class=CLS, name=ZAT, formula=f"[VAV-201: {ZAT}]",
+            step_s=60, commit=True,
+        )  # fmt: skip
+        assert r.ok, r.problems
+    text = " + ".join(f"[{long.format(i + 1)}: {ZAT}]" for i in range(12))
+    assert len(text) > 1000
+    total = _make(real, text, name="Sum Of The Submeters")
+    assert _state(real, total).formula == text
+    _go(real, 300)
+    done = _calc(real)
+    assert done["Sum Of The Submeters"].samples == 300
+    assert [v for _, v, _, _ in _rows(real, total)] == pytest.approx([12 * v for v in values])
+
+
+@needs_store
 def test_a_formula_is_seen_on_the_graph_before_it_is_saved(real):  # noqa: F811
     db, store = real["db"], real["store"]
     values = _wiggle(600)

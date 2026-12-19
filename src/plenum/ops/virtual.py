@@ -59,20 +59,25 @@ from plenum.ops.results import Result, Sample
 from plenum.ops.units import resolve as _resolve_unit
 
 MAX_INPUTS = 12  # points one formula may read
+# A formula is kept written with its points' full names (`Owner: Point`),
+# which can be long: the limit is the points, this is only a bound (0.45.1)
+MAX_LENGTH = 10_000
 MAX_DEPTH = 5  # a virtual point reading a virtual point reading ...
 DEFAULT_STEP_S = 300
 STEPS = (60, 300, 900, 1800, 3600, 86400)  # what the page offers; any 1..86400 is taken
 SYNTAX = (
     "a formula can use: points in [square brackets], numbers, + - * /, ( ), "
     "abs(x), min(a, b), max(a, b), and true/false or on/off read as 1/0; "
-    f"at most {MAX_INPUTS} points, and virtual points reading virtual points "
-    f"at most {MAX_DEPTH} deep"
+    f"at most {MAX_INPUTS} points (long names are fine), and virtual points "
+    f"reading virtual points at most {MAX_DEPTH} deep"
 )
 
 
 def parse(text: str) -> fx.Formula:
     """A virtual point's formula: a number, naming points only."""
-    return fx.parse(text, want="number", max_refs=MAX_INPUTS, this_point=False)
+    return fx.parse(
+        text, want="number", max_refs=MAX_INPUTS, this_point=False, max_length=MAX_LENGTH
+    )
 
 
 # --- the points a formula names ---------------------------------------------------
@@ -483,6 +488,17 @@ def draft(
     if not 1 <= d.step_s <= 86400:
         d.problems.append("the step is between 1 second and 1 day")
     d.shown = fx.written(d.formula, _ref_names(d.inputs, owner_id, cur))
+    try:  # it is kept as written here and read again by each calculation (0.45.1)
+        again = parse(d.shown)
+    except fx.FormulaError as exc:
+        d.problems.append(f"written out with its points' full names, {exc}")
+        return d
+    if len(again.refs) != len({i.id for i in d.inputs}):
+        d.problems.append(
+            "written out with its points' full names, two of its points are written the same: "
+            "rename one"
+        )
+        return d
     if _mixed(d.formula.tree, [i.unit for i in d.inputs]):
         units = sorted({i.unit for i in d.inputs if i.unit})
         d.notes.append(

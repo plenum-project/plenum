@@ -117,7 +117,7 @@ Writing a formula:
 - A point of the same owner is written by its name: `[Supply Air Temperature Sensor]`. A point of another owner is written with the owner first: `[Chiller 1: Electric Power Sensor]`.
 - The owner may be written by its name, by its meter ID (`[CHW-12: Chilled Water Flow Sensor]`), by another name it goes by, or with its building in parentheses: `[Chilled Water Meter (Building B): Chilled Water Flow Sensor]`. When several owners share the name you wrote, Plenum does not guess: it lists them with their building and meter ID and asks you to write the one you mean. **Add a point** writes it that way for you. Plenum saves the formula by point, so renaming changes nothing.
 - Between them: `+ - * /`, parentheses, and `abs(x)`, `min(a, b)`, `max(a, b)`. Numbers are written plainly: `([A] + [B]) / 2`.
-- A formula reads at most 12 points. It may read another virtual point, but not itself, and not through a chain more than five deep.
+- A formula reads at most 12 points. It may read another virtual point, but not itself, and not through a chain more than five deep. Long owner and point names are fine: the limit is the number of points, not the length of the formula.
 - A true/false point counts as 1 or 0, and so do the words `true`/`false` and `on`/`off`.
 - Nothing else is understood: no comparisons, no `if`, no other functions. Anything else is refused with what is allowed.
 - Examples: `[Meter A: Energy] + [Meter B: Energy] - [Meter C: Energy]`, `max([Pump 1: Speed], [Pump 2: Speed]) / 100`.
@@ -130,6 +130,7 @@ How it is worked out:
 - If a point it reads has no recent sample, or its sample there was excluded on Data quality, the virtual point has no value at that step. It is a gap, not a guess. Fix the point it reads, and the gap closes.
 - If a point it reads was filled on Data quality, the virtual point's value there is marked estimated.
 - It is worked out again after every few minutes' new samples. When a point it reads is filled, excluded or corrected, that stretch is worked out again.
+- If one virtual point cannot be worked out, it shows **stopped** with the reason, and the others go on being worked out. A virtual point that reads a stopped one says so.
 
 Points from a sync source (another historian, MQTT, Haystack):
 

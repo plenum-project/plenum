@@ -682,7 +682,7 @@ export default function VirtualPoints({ building, buildingName, owners, canEdit 
                   <li>
                     <code>true</code>/<code>false</code> and <code>on</code>/<code>off</code> read as 1/0, and so does a true/false point.
                   </li>
-                  <li>At most 12 points; virtual points reading virtual points at most 5 deep. Nothing else: no comparisons, no if.</li>
+                  <li>At most 12 points, however long their names; virtual points reading virtual points at most 5 deep. Nothing else: no comparisons, no if.</li>
                   <li>
                     Examples: <code>[Meter A: Energy] + [Meter B: Energy] - [Meter C: Energy]</code>, <code>max([Pump 1: Speed], [Pump 2: Speed]) / 100</code>
                   </li>

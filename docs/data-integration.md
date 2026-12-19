@@ -389,8 +389,15 @@ this differs from the design above, this is what was built.
   first when the name is in several; a point id in the brackets is taken
   too. The ids are fixed when the formula is saved and the formula is
   written out again from the points' present names. At most 12 points.
+  How long the formula is does not matter: written out with its owners'
+  names, a sum of 12 meters' points is often over 1,000 characters. There
+  is only a bound of 10,000, checked on the formula as it is kept, so a
+  formula that is saved can always be worked out (0.45.1; until then the
+  500 characters of a check's formula were checked on what was typed, the
+  formula was kept longer, and the calculation refused it).
 - **The language** is 0.20.6's parser with two options added
-  (`formula.parse(..., max_refs=, this_point=False)`): nothing beside it.
+  (`formula.parse(..., max_refs=, this_point=False)`, and `max_length=`
+  since 0.45.1): nothing beside it.
 - **The step** defaults to the longest published interval among the
   inputs, else five minutes. **The limit** on an input's age is the
   largest of three steps, twice the input's own interval, and its
@@ -398,6 +405,12 @@ this differs from the design above, this is what was built.
 - **How far it is worked out**: to what the stream has sent of each
   input's building, not to each input's own newest sample, so one dead
   input makes gaps and does not stop the point.
+- **One point that cannot be worked out** stops itself, not the run
+  (0.45.1): why is kept on the point (its state is *stopped*, with the
+  reason), the run goes on to the next, and the run's line on Diagnostics
+  gives the first such reason. A virtual point reading one that stopped
+  before it had any value says so as its own reason. Until 0.45.1 one
+  formula the calculation could not read ended the whole run, every run.
 - **Late samples** of an input, arriving after the virtual point passed
   that time, were not picked up in 0.21.0; they are since 0.22.2 (Late
   samples, below). A fill, an exclusion, an adjustment correction, and

@@ -1975,9 +1975,18 @@ def cmd_publish(args: argparse.Namespace) -> int:
                 else "\n".join(lines) or "no building's point data is streaming"
             )
             _emit(args, t, text, t.problems)
+            v, v_failed = None, False
             if t.ok and not t.busy:
-                # the virtual points are worked out from what was just sent (0.21.0)
-                v = virtual_calc_ops.run(conn, budget_s=args.quality_seconds)
+                # the virtual points are worked out from what was just sent (0.21.0).
+                # Their failing does not keep the checks below from running (0.45.1):
+                # the run's error is recorded on Diagnostics by the job itself
+                try:
+                    v = virtual_calc_ops.run(conn, budget_s=args.quality_seconds)
+                except Exception as exc:  # noqa: BLE001
+                    conn.rollback()
+                    v_failed = True
+                    print(f"  virtual points NOT WORKED OUT: {exc}", file=sys.stderr)
+            if v is not None:
                 for p in v.points:
                     if args.json or not (p.samples or p.error):
                         continue
@@ -1993,8 +2002,8 @@ def cmd_publish(args: argparse.Namespace) -> int:
                     print(_quality_lines(q))
                 for line in q.problems:
                     print("  " + line, file=sys.stderr)
-                return 0 if q.ok else 1
-            return 0 if t.ok else 1
+                return 0 if q.ok and not v_failed else 1
+            return 0 if t.ok and not v_failed else 1
         if a == "stop":
             w = stream_ops.stop_streaming(conn, args.building, by=_cli_actor(), commit=args.commit)
             text = (

@@ -243,7 +243,7 @@ def _input_state(
     cur.execute(
         """
         select i.id::text, e.name, ps.row, b.newest_sent, v.point_id is not null,
-               v.calculated_through, v.step_s, ps.point_id is not null
+               v.calculated_through, v.step_s, ps.point_id is not null, v.error
         from unnest(%s::uuid[]) with ordinality as i(id, n)
         left join entity e on e.id = i.id and e.origin <> 'operator-removed'
         left join point_stream ps on ps.point_id = i.id
@@ -254,7 +254,7 @@ def _input_state(
         (p.inputs,),
     )
     inputs, through = [], None
-    for pid, name, row, newest, is_virtual, calculated, vstep, published in cur.fetchall():
+    for pid, name, row, newest, is_virtual, calculated, vstep, published, error in cur.fetchall():
         if name is None:
             return [], None, "a point its formula reads was removed: change the formula"
         if not published:
@@ -263,6 +263,8 @@ def _input_state(
         interval = vstep if is_virtual else row.get("sample_interval_s")
         inputs.append(_In(pid, limit_s(p.step, interval, row.get("heartbeat_s"))))
         at = calculated if is_virtual else newest
+        if at is None and is_virtual and error:
+            return inputs, None, f"it reads {name}, which is stopped: {error}"  # 0.45.1
         if at is None:
             return inputs, None, None  # nothing of it yet: wait
         through = at if through is None or at < through else through
@@ -414,6 +416,13 @@ def _advance(conn: psycopg.Connection, store: Store, p: _Point, deadline: float)
     return one
 
 
+def _stopped(conn: psycopg.Connection, p: _Point, why: str) -> Calculated:
+    """A point that could not be worked out this run: why, kept on it."""
+    conn.rollback()
+    _set(conn, p.id, error=why)
+    return Calculated(p.id, p.name, through=p.through, error=why)
+
+
 def _run_said(r: CalcResult, _: dict) -> dict | None:
     if not (r.points or r.problems):
         return None  # there are no virtual points
@@ -444,12 +453,17 @@ def run(conn: psycopg.Connection, store: Store | None = None, budget_s: float = 
     deadline = time.monotonic() + budget_s
     try:
         for p in points:
+            # one point that cannot be worked out stops that point, not the run (0.45.1)
             try:
                 one = _advance(conn, store, p, deadline)
             except StoreError as exc:
-                conn.rollback()
-                one = Calculated(p.id, p.name, through=p.through, error=f"the store refused: {exc}")
-                _set(conn, p.id, error=one.error)
+                one = _stopped(conn, p, f"the store refused: {exc}")
+            except fx.FormulaError as exc:
+                one = _stopped(conn, p, f"its formula cannot be read: {exc}")
+            except (psycopg.OperationalError, psycopg.InterfaceError):
+                raise  # the database itself: nothing more can be done this run
+            except Exception as exc:  # said on the point, and by the run
+                one = _stopped(conn, p, f"it could not be worked out: {exc}")
             result.points.append(one)
     finally:
         if opened is not None:

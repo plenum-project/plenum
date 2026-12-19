@@ -45,7 +45,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-MAX_LENGTH = 500
+MAX_LENGTH = 500  # a check's formula; a virtual point's has its own (0.45.1)
 MAX_REFS = 3
 NAMES = ("value", "previous", "change", "seconds", "hour", "weekday")
 CLOCK = ("hour", "weekday")  # read in a time zone, which the check gives
@@ -63,7 +63,7 @@ _FUNCTIONS = {"abs": 1, "min": 2, "max": 2}
 _COMPARE = ("=", "!=", "<", "<=", ">", ">=")
 _TOKEN = re.compile(
     r"\s*(?:(?P<num>\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+)"
-    r"|(?P<ref>\[[^\[\]]{1,120}\])"
+    r"|(?P<ref>\[[^\[\]]+\])"
     r"|(?P<word>[A-Za-z_][A-Za-z_0-9]*)"
     r"|(?P<op><=|>=|!=|<>|==|[-+*/()<>=,]))"
 )
@@ -294,7 +294,11 @@ def _text(node: tuple, refs: list[str], outer: int = 0) -> str:
 
 
 def parse(
-    text: str, want: str = "bool", max_refs: int = MAX_REFS, this_point: bool = True
+    text: str,
+    want: str = "bool",
+    max_refs: int = MAX_REFS,
+    this_point: bool = True,
+    max_length: int = MAX_LENGTH,
 ) -> Formula:
     """A formula a person typed, checked. `want` is `bool` for a condition
     or `number` for a value. Raises FormulaError saying what is wrong.
@@ -302,12 +306,15 @@ def parse(
     A check's formula is about one point's samples (`value`, `previous`,
     `change`, `seconds`). A virtual point's (0.21.0, `ops.virtual`) has no
     such point: `this_point=False` refuses those names, and `max_refs` lets
-    it name more points than a check may."""
+    it name more points than a check may. `max_length` is checked on the
+    text given and on the text written back, so what this returns can be
+    parsed again (0.45.1)."""
     text = (text or "").strip()
     if not text:
         raise FormulaError("the formula is empty")
-    if len(text) > MAX_LENGTH:
-        raise FormulaError(f"a formula is at most {MAX_LENGTH} characters")
+    too_long = f"a formula is at most {max_length:,} characters"
+    if len(text) > max_length:
+        raise FormulaError(too_long)
     p = _Parser(text, max_refs, this_point)
     tree = p.either()
     if p.peek()[0] != "end":
@@ -319,7 +326,10 @@ def parse(
             if want == "bool"
             else "a value is needed, not a condition"
         )
-    return Formula(_text(tree, p.refs), tree, p.refs, got)
+    out = _text(tree, p.refs)
+    if len(out) > max_length:
+        raise FormulaError(too_long)
+    return Formula(out, tree, p.refs, got)
 
 
 def written(f: Formula, refs: list[str]) -> str:

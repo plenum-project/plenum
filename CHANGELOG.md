@@ -5,6 +5,41 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.45.1
+
+### Fixed: one virtual point's formula stopped every virtual point
+
+A virtual point's formula is kept written out with its points' full names
+(`[Owner: Point]`, the owner by its name, meter ID or `Name (Building)`).
+That text was never checked again after it was written, and the
+calculation reads it on every run. A formula typed short (points chosen by
+**Add a point**, or written by id or meter ID) could be kept longer than
+the 500 characters a formula was allowed, and a sum of ten meters' points
+with long names is. The calculation then refused it, and the first such
+formula ended the whole run, every run: no virtual point was worked out
+any more. Because the same timer runs the data quality checks after the
+virtual points, the checks stopped too, while the send went on.
+
+- **The limit for a virtual point is its points (12), not its length.**
+  Long equipment and meter names are fine. There is only a bound of
+  10,000 characters, and it is checked on the formula as it is kept, so a
+  formula that can be saved can always be worked out. A data quality
+  check's formula keeps its 500 characters, now also checked on the text
+  Plenum writes back.
+- **One point that cannot be worked out stops only itself.** It shows
+  *stopped* with the reason (Data integration, `virtual_points`), the run
+  goes on to the next point, and the run's line on Diagnostics gives the
+  point and the reason. A virtual point that reads a stopped one, and has
+  nothing of it yet, says so.
+- **The checks run after the stream even when the virtual points fail.**
+  `plenum publish stream` says the virtual points' error and goes on to
+  the checks.
+
+Formulas already kept that were too long are worked out after the upgrade
+with nothing to do: they were saved correctly, only read wrongly.
+
+No migration. The node packages are unchanged but for the version number.
+
 ## 0.45.0
 
 From feedback from a second campus modelling: seven changes to how the
