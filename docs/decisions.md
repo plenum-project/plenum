@@ -5135,3 +5135,17 @@ got there.
     would read the store 26 times over. The first 30-day look-back takes
     about two and a half times the reading it took a day at a time; it is
     done once a building.
+
+- **2026-12-19, 0.45.3: Bind and Unbind are buttons as well as a drag.**
+  - The owner found no way to unbind a point: the small **Remove** on a
+    bound point's line was not read as that. Binding was only by dragging,
+    which is hard on a long list and impossible without a mouse.
+  - Two buttons above the middle of the Bind tab, the owner's design:
+    **Unbind** when a bound point is selected on the left (Bind is off
+    then); **Bind** when an owner is selected on the left and unbound points
+    are picked on the right (Unbind is off then). A button that is off says
+    on hover what to select. Bind opens the same naming dialog as a drop:
+    no new way to bind, only a new way to start one.
+  - **Remove** is **Unbind** wherever it took a point off, and the Points
+    table gained it on each row. The tab keeps the name Bind, as asked.
+    Dragging stays.
