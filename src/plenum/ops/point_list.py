@@ -46,6 +46,10 @@ class PointRow:
     device_unit: str | None
     adjustment: str | None  # in words; None when its number is as the device sends it
     store: str  # flowing, held (changed since it was published), not published
+    # 0.45.4: why a number point with no unit is not missing one: "point" (a
+    # person said it has none), "class" (its class has none by nature: a
+    # count), or None
+    unitless: str | None = None
 
 
 @dataclass
@@ -74,6 +78,24 @@ class PointsResult(Result):
         return out
 
 
+def unitless_classes(cur: psycopg.Cursor) -> set[str]:
+    """The iris of the classes that have no unit by nature (0.45.4): each
+    class the ontology says is a count, or an owner added saying so
+    (`brick_class.no_unit`), and every class under one of them."""
+    cur.execute(
+        "with recursive t as (select iri from brick_class where no_unit "
+        "union select s.class_iri from brick_subclass s join t on s.parent_iri = t.iri) "
+        "select iri from t"
+    )
+    return {r[0] for r in cur.fetchall()}
+
+
+def wants_unit(p: PointRow) -> bool:
+    """A number point with no unit, that nobody said has none and whose class
+    is not a count: the points `no_unit` counts."""
+    return not p.unit and p.kind == "number" and p.unitless is None
+
+
 def model_points(
     conn: psycopg.Connection,
     building: str | None = None,
@@ -87,7 +109,9 @@ def model_points(
     - `query`: only points whose name, owner, device or device name holds it.
     - `missing`: "unit" for the number points with no unit, the ones `no_unit`
       counts. An on/off or a state never has a unit, so it is not missing one
-      (0.45.0: it was listed, and the list hardly narrowed).
+      (0.45.0: it was listed, and the list hardly narrowed). Nor is a point a
+      person said has none, or one whose class has none by nature (0.45.4,
+      `unitless`).
     - `compact`: `to_dict` gives each point its id, name, class and unit only."""
     result = PointsResult(compact=compact)
     if missing not in (None, "", "unit"):
@@ -118,8 +142,10 @@ def model_points(
             """
             select p.id::text, p.unit_origin, c.label, cp.name, cp.unit,
                    p.adjust_mul, p.adjust_div, p.adjust_add, p.convert_from,
-                   ps.setup_hash, ps.removed_at is null and ps.point_id is not null
+                   ps.setup_hash, ps.removed_at is null and ps.point_id is not null,
+                   p.no_unit, e.brick_class
             from point p
+            join entity e on e.id = p.id
             left join connection_point cp on cp.id = p.connection_point_id
             left join connection c on c.id = cp.connection_id
             left join point_stream ps on ps.point_id = p.id
@@ -128,12 +154,26 @@ def model_points(
             (ids,),
         )
         more = {r[0]: r[1:] for r in cur.fetchall()}
+        no_unit_classes = unitless_classes(cur)
     conn.rollback()
     needle = (query or "").strip().lower()
     out: list[PointRow] = []
     for r in rows:
         pid = r["point_id"]
-        origin, device, device_name, device_unit, mul, div, add, conv, was, published = more[pid]
+        (
+            origin,
+            device,
+            device_name,
+            device_unit,
+            mul,
+            div,
+            add,
+            conv,
+            was,
+            published,
+            said_none,
+            iri,
+        ) = more[pid]
         live = model.setups[r["building_id"]][pid]
         row = PointRow(
             id=pid,
@@ -153,18 +193,19 @@ def model_points(
             device_unit=device_unit,
             adjustment=adjust.Adjustment(mul, div, add, conv).words(r["unit"]) or None,
             store="not published" if not published else "flowing" if was == live else "held",
+            unitless="point" if said_none else "class" if iri in no_unit_classes else None,
         )
         if needle and not any(
             needle in (v or "").lower()
             for v in (row.name, row.owner, row.device, row.device_name, row.curie)
         ):
             continue
-        if missing == "unit" and (row.unit or row.kind != "number"):
+        if missing == "unit" and not wants_unit(row):
             continue
         out.append(row)
     out.sort(key=lambda p: (p.building.lower(), p.owner.lower(), p.name.lower(), p.id))
     result.total = len(out)
-    result.no_unit = sum(1 for p in out if not p.unit and p.kind == "number")
+    result.no_unit = sum(1 for p in out if wants_unit(p))
     result.held = sum(1 for p in out if p.store == "held")
     result.points = out[: max(limit, 0)]
     return result
@@ -189,13 +230,15 @@ def set_points(
     unit: str | None = None,
     by: str | None = None,
     commit: bool = False,
+    no_unit: bool | None = None,
 ) -> SetPointsResult:
     """Give several points the same class, or the same unit (a label, as in
-    `set_point`: it converts nothing). Every point is checked first; if one
-    is refused, none is changed."""
+    `set_point`: it converts nothing). `no_unit` (0.45.4): True says each
+    rightly has no unit, False asks again. Every point is checked first; if
+    one is refused, none is changed."""
     result = SetPointsResult()
-    if brick_class is None and unit is None:
-        result.problems.append("say what to set: a class or a unit")
+    if brick_class is None and unit is None and no_unit is None:
+        result.problems.append("say what to set: a class, a unit, or that they have no unit")
         return result
     if not points:
         result.problems.append("no points were given")
@@ -203,7 +246,9 @@ def set_points(
 
     def each(write: bool) -> list[EditResult]:
         return [
-            set_point(conn, p, brick_class=brick_class, unit=unit, by=by, commit=write)
+            set_point(
+                conn, p, brick_class=brick_class, unit=unit, no_unit=no_unit, by=by, commit=write
+            )
             for p in dict.fromkeys(points)
         ]
 

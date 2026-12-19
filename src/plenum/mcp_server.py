@@ -2715,14 +2715,19 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         description=(
             "Add a point name Brick does not have, under the Brick point class it is a kind of. "
             "Only when brick_classes(kind='Point') truly has none that fits, and only on the "
-            "operator's say-so. Refused if Brick already has that name. Dry run unless "
-            "commit=true."
+            "operator's say-so. Refused if Brick already has that name. no_unit=true says the "
+            "class has no unit by nature (a request count): its points are never asked for "
+            "one (0.45.4). Dry run unless commit=true."
         ),
     )
     @guard
-    def add_point_class(label: str, parent: str, commit: bool = False) -> dict[str, Any]:
+    def add_point_class(
+        label: str, parent: str, no_unit: bool = False, commit: bool = False
+    ) -> dict[str, Any]:
         with db() as conn:
-            return ops.add_point_class(conn, label, parent, by="agent", commit=commit).to_dict()
+            return ops.add_point_class(
+                conn, label, parent, by="agent", commit=commit, no_unit=no_unit
+            ).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -2880,8 +2885,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "qualifier). `qualifier`: the word that tells two of the same apart; '' removes it. "
             "`unit`: one from the units list (see `units`); '' gives the unit back to the device. "
             "The unit is a label only: it does not convert the value, so never use it to turn "
-            "°C into °F. `point` is the model point's id (names repeat). Dry run unless "
-            "commit=true."
+            "°C into °F. `no_unit`: true says the point rightly has no unit (a request count), "
+            "so it is not listed as missing one; false asks again (0.45.4). It is not "
+            "published and does not hold the point. `point` is the model point's id (names "
+            "repeat). Dry run unless commit=true."
         ),
     )
     @guard
@@ -2890,6 +2897,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         brick_class: str | None = None,
         qualifier: str | None = None,
         unit: str | None = None,
+        no_unit: bool | None = None,
         commit: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
@@ -2899,6 +2907,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 brick_class=brick_class,
                 qualifier=qualifier,
                 unit=unit,
+                no_unit=no_unit,
                 by="agent",
                 commit=commit,
             ).to_dict()
@@ -2912,7 +2921,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "flowing to the analytics store, held (changed since it was published) or not "
             "published. `building` is a building's id or name; none is every building. "
             "`query` narrows by name, owner or device; missing='unit' lists the number "
-            "points with no unit (an on/off or a state never has one). compact=true gives "
+            "points with no unit (an on/off or a state never has one; nor does a point "
+            "someone said has none, or one whose class is a count by the Brick ontology or "
+            "was added saying it has none: `unitless` says which, 0.45.4). compact=true gives "
             "each point only its id, name, class and unit: use it to give units in bulk "
             "(then set_points with the ids). Use it to find what still needs a unit or a "
             "class."
@@ -2936,8 +2947,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         description=(
             "Give several model points the same Brick class or the same unit at once. The "
             "unit is a label, as in set_point: it converts nothing (adjust_point converts). "
-            "`points` are model point ids. Every point is checked first; if one is refused "
-            "none is changed. Dry run unless commit=true."
+            "no_unit=true says each rightly has no unit (request counts), so none is listed "
+            "as missing one; false asks again (0.45.4). `points` are model point ids. Every "
+            "point is checked first; if one is refused none is changed. Dry run unless "
+            "commit=true."
         ),
     )
     @guard
@@ -2945,11 +2958,18 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         points: list[str],
         brick_class: str | None = None,
         unit: str | None = None,
+        no_unit: bool | None = None,
         commit: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.set_points(
-                conn, points, brick_class=brick_class, unit=unit, by="agent", commit=commit
+                conn,
+                points,
+                brick_class=brick_class,
+                unit=unit,
+                no_unit=no_unit,
+                by="agent",
+                commit=commit,
             ).to_dict()
 
     @server.tool(

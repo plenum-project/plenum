@@ -553,6 +553,7 @@ class PointsSetIn(BaseModel):
     points: list[str]
     brick_class: str | None = None
     unit: str | None = None
+    no_unit: bool | None = None  # 0.45.4: True, it rightly has none; False, ask again
     commit: bool = False
 
 
@@ -562,6 +563,7 @@ class PointIn(BaseModel):
     brick_class: str | None = None
     qualifier: str | None = None  # "" removes it
     unit: str | None = None  # "" gives the unit back to the device
+    no_unit: bool | None = None  # 0.45.4: True, it rightly has none; False, ask again
     commit: bool = False
 
 
@@ -570,6 +572,7 @@ class PointClassIn(BaseModel):
 
     label: str
     parent: str
+    no_unit: bool = False  # 0.45.4: the class has no unit by nature (a count)
     commit: bool = True
 
 
@@ -1822,6 +1825,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 brick_class=body.brick_class,
                 qualifier=body.qualifier,
                 unit=body.unit,
+                no_unit=body.no_unit,
                 by=_who(request),
                 commit=body.commit,
             ).to_dict()
@@ -1849,6 +1853,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 body.points,
                 brick_class=body.brick_class,
                 unit=body.unit,
+                no_unit=body.no_unit,
                 by=_who(request),
                 commit=body.commit,
             ).to_dict()
@@ -2053,7 +2058,12 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
     def point_class_add(body: PointClassIn, request: Request):
         return run(
             lambda c: ops.add_point_class(
-                c, body.label, body.parent, by=_who(request), commit=body.commit
+                c,
+                body.label,
+                body.parent,
+                by=_who(request),
+                commit=body.commit,
+                no_unit=body.no_unit,
             ).to_dict()
         )
 

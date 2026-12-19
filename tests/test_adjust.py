@@ -252,7 +252,9 @@ def test_points_with_no_unit_are_found_and_given_one_together(bound):  # noqa: F
     # one that already is what was asked is counted, not refused
     again = ops.set_points(db, [dmpr], unit="°F", commit=True)
     assert again.ok and again.unchanged == 1 and not again.changed
-    assert ops.set_points(db, [dmpr]).problems == ["say what to set: a class or a unit"]
+    assert ops.set_points(db, [dmpr]).problems == [
+        "say what to set: a class, a unit, or that they have no unit"
+    ]
 
 
 def test_no_unit_lists_only_number_points_and_compact_is_short(bound):  # noqa: F811
