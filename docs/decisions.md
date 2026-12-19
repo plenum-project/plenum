@@ -5069,3 +5069,83 @@ got there.
     send that sent nothing stops what follows.
   - A run that finds another at work still records nothing: it did nothing,
     and the run at work records itself.
+
+- **2026-12-19, 0.45.3: point checks live on Data integration; a zone's
+  setpoint is held at the zone.**
+  - The owner looked for "Point class vs. name" and "Setpoints and their
+    sensors" where points are worked on, not on the Ontology check. They
+    are now two sections under **Needs attention** above the Points table,
+    not a new page or tab: the Points tab is where a point's class is set
+    already. The Ontology check keeps a line each with the count and a link
+    (`?tab=points&attention=…&building=`).
+  - Setpoints are linked a row at a time (a picker of the candidates, the
+    suggestion chosen, **Link**), ticked rows together, or every suggested
+    one; the links made are listed with **Unlink**. Listing them needed a
+    read of its own: `setpoint_links`.
+  - Seen on a real install: zone setpoints were offered the box's discharge
+    air sensor. Words could not tell them apart: with "occupied" and
+    "heating" dropped as modifiers, an Occupied Heating Temperature
+    Setpoint shares only "temperature" with both sensors, so they tied.
+    The rule is now by Brick class: a setpoint under the occupied or
+    unoccupied heating or cooling temperature setpoints, the occupied or
+    unoccupied air temperature setpoints or the zone air temperature
+    setpoints (and not under a discharge or supply air one) is never
+    offered a sensor under Discharge or Supply Air Temperature Sensor. When
+    its owner has exactly one Zone Air Temperature Sensor, or has none and
+    the spaces it feeds (a zone and its rooms) have exactly one, that is
+    the suggestion. One on a space is listed even alone, because it is
+    another owner's point and a reader would not pair them; the owner's
+    own single zone sensor with nothing else left is clear and not listed,
+    as 0.44.0 decided for a pair that is plain.
+  - An assistant's answers were a whole row a pair: about 100 KB for 218
+    pairs. `setpoints_to_link` and `link_setpoints` now answer with counts
+    and what it takes to act (ids, names, the suggested sensor's id; the
+    first 20 pairs) unless `detail=true`. The web page and the command
+    line's `--json` keep the whole rows.
+
+- **2026-12-19, 0.45.3: the checks stay in the send's timer job, inside a
+  time the send leaves them.**
+  - Seen on a real install after the checks had been stopped for 22 hours:
+    the first run took one building's 22 hours as one window and held one
+    transaction for over 30 minutes, writing its findings one insert at a
+    time. The send, the virtual points and the checks are one oneshot
+    process on a five-minute timer, so no send could start, and the store
+    fell 35 minutes behind.
+  - Kept: one timer job. A second timer for the checks would let the send
+    run while they work, but it is a second unit to install on every host,
+    and two jobs reading what the other just wrote. Bounding the checks
+    does the same with nothing to install.
+  - Each run of the checks is bounded: a window's findings are written in
+    one statement for the new and one for the changed; a building behind
+    is checked in pieces of six hours, each committed with its
+    `checked_through`; the run's time is looked at between pieces, and no
+    building is started once it is spent (those checked longest ago go
+    first). One piece is the most a run can overrun by.
+  - `plenum publish stream` gives the virtual points and the checks what is
+    left of `--total-seconds` (270) after the send, each at most
+    `--quality-seconds` and at least ten seconds, so a slow check costs the
+    next send nothing. If that is ever not enough (a piece of six hours
+    that itself takes minutes), the next step is a separate timer for the
+    checks; not built.
+  - A run that ended on its time worked: it is recorded, with "more to do"
+    and how many buildings are left, and Diagnostics reads it as *worked,
+    more to do*, not as checks that stopped.
+  - Pieces of six hours, not smaller: each piece reads the 25 hours before
+    it again for the longest check (a day's flatline), so an hour a piece
+    would read the store 26 times over. The first 30-day look-back takes
+    about two and a half times the reading it took a day at a time; it is
+    done once a building.
+
+- **2026-12-19, 0.45.3: Bind and Unbind are buttons as well as a drag.**
+  - The owner found no way to unbind a point: the small **Remove** on a
+    bound point's line was not read as that. Binding was only by dragging,
+    which is hard on a long list and impossible without a mouse.
+  - Two buttons above the middle of the Bind tab, the owner's design:
+    **Unbind** when a bound point is selected on the left (Bind is off
+    then); **Bind** when an owner is selected on the left and unbound points
+    are picked on the right (Unbind is off then). A button that is off says
+    on hover what to select. Bind opens the same naming dialog as a drop:
+    no new way to bind, only a new way to start one.
+  - **Remove** is **Unbind** wherever it took a point off, and the Points
+    table gained it on each row. The tab keeps the name Bind, as asked.
+    Dragging stays.

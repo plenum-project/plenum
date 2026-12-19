@@ -197,9 +197,11 @@ from plenum.ops.s223 import (
 from plenum.ops.service import ServiceResult, set_service
 from plenum.ops.setpoints import (
     LinkManyResult,
+    SetpointLinksResult,
     SetpointsResult,
     link_setpoint,
     link_setpoints,
+    setpoint_links,
     setpoints_to_link,
     unlink_setpoint,
 )
@@ -356,9 +358,11 @@ __all__ = [
     "TooGeneralResult",
     "LinkManyResult",
     "SetpointsResult",
+    "SetpointLinksResult",
     "link_setpoint",
     "link_setpoints",
     "setpoints_to_link",
+    "setpoint_links",
     "unlink_setpoint",
     "too_general",
     "suggest_point_names",

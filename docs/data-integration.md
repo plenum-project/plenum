@@ -101,6 +101,25 @@ middle is the selected thing's details from what the page already reads
 (`utilities`, `mechanical`, the space tree): no new operation. The details
 are read only; a meter's link opens it on Utilities (`?meter=&building=`).
 
+**Bind and Unbind buttons (0.45.3).** The owner found no way to unbind
+a point: the small **Remove** on a bound point's line was not seen for
+what it does, and binding was only by dragging. Above the middle there are
+now two buttons, **Bind** and **Unbind**, each usable only when its
+selection is made:
+
+- **Unbind**: a bound point is selected on the left (opened under its
+  owner's row). Bind cannot be pressed then.
+- **Bind**: an equipment, a meter, a loop or a space is selected on the
+  left, and one or more unbound points are picked on the right. It opens
+  the same naming dialog as a drop. Unbind cannot be pressed then.
+
+A button that cannot be pressed says, on hover, what to select. Dragging
+still works. **Remove** is called **Unbind** everywhere it took a point
+off (its line under the row, the foot of its panel), and the Points table
+has **Unbind** on each row. The tab keeps the name Bind. No operation
+changed: both buttons call what the drop and Remove called
+(`bind_points`, and `bind_edit` with `unbind`).
+
 On Mechanical, a point under an equipment stays listed. Choosing it shows
 what it has, to read, with a link that opens the same point on Data
 integration, where it is changed. The Devices view on Mechanical's right
@@ -117,6 +136,33 @@ unit together.
 
 This is new. Today a point can only be reached through its equipment, and
 there is nowhere to see that forty points have no unit.
+
+**Needs attention (0.45.3).** Two checks of what points are moved here
+from the Ontology check page, at the owner's asking: everything on a point
+should be in one place, and these are work on points, not on the ontology.
+No new page and no new tab: they sit above the Points table as two sections
+that open in place, each read when opened, for the building chosen at the
+top (or every building).
+
+- **Point class vs. name** (0.42.0, `too_general`) is as it was.
+- **Setpoints and their sensors** (0.44.0) gains what it lacked: each row
+  has a picker of the sensors it could be for, the suggested one chosen,
+  and **Link**; rows can be ticked and linked together (a dry run, then
+  Commit); the bulk button for the suggested ones stays; and the links made
+  are listed with **Unlink**. Reading the links made is a new operation,
+  `setpoint_links` (route `/api/points/setpoints/links`, MCP
+  `setpoint_links`, `plenum setpoints links`).
+- The rule for a zone's temperature setpoints changed with the move (see
+  `decisions.md`, 0.45.3): they are never offered a discharge or supply air
+  temperature sensor, and the one zone air temperature sensor of the owner,
+  or of the spaces it feeds, is the suggestion. By Brick class, not by name.
+- The Ontology check keeps one line for each with its count over every
+  building and a link, `/integration?tab=points&attention=class` or
+  `attention=setpoints`, with `building=` empty so the counts match.
+- An assistant's answers are short by default (`setpoints_to_link`: counts
+  and, per finding, ids, names and the suggested sensor's id;
+  `link_setpoints`: how many and the first 20 pairs); `detail=true` gives
+  the whole rows. The web page reads the whole rows, as before.
 
 ### Virtual points
 

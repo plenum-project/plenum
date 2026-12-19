@@ -19,6 +19,7 @@ import getpass
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import psycopg
@@ -395,8 +396,8 @@ def cmd_too_general(args: argparse.Namespace) -> int:
 
 
 def cmd_setpoints(args: argparse.Namespace) -> int:
-    """Which sensor each setpoint is for (0.44.0): list what needs a link, make
-    one, or take one away."""
+    """Which sensor each setpoint is for (0.44.0): list what needs a link, list
+    the links made (0.45.3), make one, or take one away."""
     kw = {"by": args.by, "commit": args.commit} if args.action != "list" else {}
     with connect(args.database_url) as conn:
         if args.action == "list":
@@ -408,6 +409,14 @@ def cmd_setpoints(args: argparse.Namespace) -> int:
                 lines.append(f"  {f.owner}: {f.point} (one of: {names}){hint}")
             _emit(args, r, "\n".join(lines), r.problems)
             return 0 if r.ok else 1
+        if args.action == "links":
+            k = ops.setpoint_links(conn, args.building)
+            lines = [f"{len(k.links)} setpoint(s) linked"]
+            for x in k.links:
+                on = f"{x['sensor_owner']}: " if x["sensor_owner"] != x["owner"] else ""
+                lines.append(f"  {x['owner']}: {x['setpoint']} -> {on}{x['sensor']}")
+            _emit(args, k, "\n".join(lines), k.problems)
+            return 0 if k.ok else 1
         if args.action == "link":
             if not args.sensor:
                 print("link needs --sensor", file=sys.stderr)
@@ -626,6 +635,20 @@ def _when(t) -> str:
     return t.strftime("%Y-%m-%d %H:%M") + " UTC" if t else "never"
 
 
+# The least the virtual points and the checks each get after a send that
+# took the run's whole time: enough for the few minutes of samples a run
+# brings, so that they are never left out for good (0.45.3).
+_AFTER_FLOOR = 10.0
+
+
+def _left(args: argparse.Namespace, began: float, most: float, keep: float = 0.0) -> float:
+    """The seconds a step after the send may work: `most`, or what is left of
+    the run's whole time (`--total-seconds`, under the timer's five minutes),
+    less `keep` for a step after it, and never under `_AFTER_FLOOR`."""
+    left = args.total_seconds - (time.monotonic() - began) - keep
+    return max(_AFTER_FLOOR, min(most, left))
+
+
 def _quality_lines(q) -> str:
     if q.busy:
         return "data quality: another run is at work"
@@ -640,6 +663,8 @@ def _quality_lines(q) -> str:
             + (f", {b.cleaned} cleaned by rule" if b.cleaned else "")
             + ("" if b.caught_up else "; more to check, the next run goes on")
         )
+        if b.reached
+        else f"data quality, {b.name}: not reached in this run's time; the next run takes it first"
         for b in q.buildings
     ]
     return "\n".join(lines) or "data quality: no building's point data is streaming"
@@ -1951,6 +1976,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
             )
             return 0 if c.ok else 1
         if a == "stream":
+            began = time.monotonic()
             t = stream_ops.stream(conn, budget_s=args.seconds)
             lines = [
                 f"{b.name}: "
@@ -1986,7 +2012,9 @@ def cmd_publish(args: argparse.Namespace) -> int:
                 # Their failing does not keep the checks below from running (0.45.1):
                 # the run's error is recorded on Diagnostics by the job itself
                 try:
-                    v = virtual_calc_ops.run(conn, budget_s=args.quality_seconds)
+                    v = virtual_calc_ops.run(
+                        conn, budget_s=_left(args, began, args.quality_seconds, keep=_AFTER_FLOOR)
+                    )
                 except Exception as exc:  # noqa: BLE001
                     conn.rollback()
                     v_failed = True
@@ -2002,7 +2030,9 @@ def cmd_publish(args: argparse.Namespace) -> int:
                     print("  " + line, file=sys.stderr)
             if sent and not args.no_quality:
                 # the samples just sent go through the checks (0.20.0)
-                q = quality_ops.run(conn, budget_s=args.quality_seconds)
+                # within what is left of the run's time, so that a slow check
+                # never holds back the next send (0.45.3)
+                q = quality_ops.run(conn, budget_s=_left(args, began, args.quality_seconds))
                 if not args.json:
                     print(_quality_lines(q))
                 for line in q.problems:
@@ -3678,12 +3708,14 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser(
         "setpoints",
         help="which sensor each setpoint is for: list the setpoints that need a link, "
-        "link one, or unlink one",
+        "list the links made, link one, or unlink one",
     )
-    s.add_argument("action", choices=["list", "link", "unlink"])
+    s.add_argument("action", choices=["list", "links", "link", "unlink"])
     s.add_argument("setpoint", nargs="?", help="link/unlink: the setpoint (model point id or name)")
     s.add_argument("--sensor", help="link: the sensor it is the target for")
-    s.add_argument("--building", help="list: one building (id or name); default every building")
+    s.add_argument(
+        "--building", help="list, links: one building (id or name); default every building"
+    )
     s.add_argument("--by", default=None, help="who is making the change")
     s.add_argument("--commit", action="store_true", help="make the change; default a dry run")
     s.set_defaults(func=cmd_setpoints)
@@ -3815,7 +3847,16 @@ def main(argv: list[str] | None = None) -> int:
         "--quality-seconds",
         type=float,
         default=60.0,
-        help="about how long the data quality checks work afterwards (default 60)",
+        help="at most about how long the virtual points, and then the data quality checks, "
+        "work afterwards (default 60)",
+    )
+    x.add_argument(
+        "--total-seconds",
+        type=float,
+        default=270.0,
+        help="the whole run, send, virtual points and checks, ends by about then, so the "
+        "next run of a five-minute timer starts on time; what the send leaves is shared by "
+        "the virtual points and the checks (default 270)",
     )
     x.add_argument(
         "--no-quality", action="store_true", help="send only; do not run the checks afterwards"

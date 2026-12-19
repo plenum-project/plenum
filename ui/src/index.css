@@ -3039,6 +3039,34 @@ a.button:hover {
   min-height: 0;
   flex: 1;
 }
+/* 0.45.3: Needs attention above the Points table: two sections that open in
+   place; an open one scrolls inside itself so the table keeps its room */
+.needs-attention {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-shrink: 0;
+  padding: 10px 12px 0;
+}
+.needs-attention .na-title {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.needs-attention details {
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 4px 8px;
+}
+.needs-attention summary {
+  cursor: pointer;
+}
+.needs-attention .na-body {
+  max-height: 40vh;
+  overflow: auto;
+  padding: 8px 0 4px;
+}
 .pts-table .bulk-bar {
   gap: 8px;
   padding: 6px 8px;

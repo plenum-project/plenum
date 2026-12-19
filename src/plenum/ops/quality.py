@@ -103,7 +103,12 @@ MISSED = 3  # a gap of this many intervals is a finding (as a device's "sampling
 _LOCK = 0x706C6E71  # one quality run at a time (pg advisory lock; "plnq")
 _HOUR = dt.timedelta(hours=1)
 _DAY = dt.timedelta(days=1)
-_CHUNK = _DAY  # how much new time one window takes
+_CHUNK = _DAY  # how much new time one window of an older range takes
+# how much new time one piece of the run takes (0.45.3). Each piece commits
+# and moves checked_through, so a run that stops loses one piece at most, and
+# the run's time is looked at between pieces. A day was one piece, and the
+# checks stopped for 22 hours were then one transaction of 30 minutes.
+_PIECE = dt.timedelta(hours=6)
 _SERIES_ROWS = 2000  # a graph gets at most about this many values
 
 
@@ -807,6 +812,12 @@ def _merge(
     kept: dict[tuple[str, str, str | None], list[list]] = {}
     for fid, pid, kind, s, e, check in cur.fetchall():
         kept.setdefault((pid, kind, check), []).append([fid, s, e, False])
+    # Written together at the end (0.45.3): one statement a finding was most
+    # of a long catch-up's time. A row added and then joined to another, or
+    # taken away, is only ever written as it ends up.
+    adds: dict[str, list] = {}  # id -> the row to insert
+    changes: dict[str, list] = {}  # id of a kept row -> [start, end, samples, detail]
+    drops: list[str] = []  # kept rows that are now part of another
     new = 0
     for f in found:
         key = (f.point, f.kind, f.check)
@@ -817,31 +828,27 @@ def _merge(
             extra = same[1:]
             match[1] = min(k[1] for k in same)
             match[2] = None if any(k[2] is None for k in same) else max(k[2] for k in same)
-            cur.execute(
-                "delete from quality_finding where id = any(%s::uuid[])", ([k[0] for k in extra],)
-            )
+            for k in extra:
+                if adds.pop(k[0], None) is None:
+                    drops.append(k[0])
+                changes.pop(k[0], None)
             kept[key] = [k for k in kept[key] if k not in extra]
         if match is None:
             if f.edge and not f.detail.get("never"):
                 continue  # the rest of something Plenum never saw begin
             fid = str(uuid.uuid4())
-            cur.execute(
-                "insert into quality_finding (id, building_id, point_id, connection_id, kind, "
-                "started_at, ended_at, samples, detail, check_id) "
-                "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                (
-                    fid,
-                    building,
-                    f.point,
-                    by_id[f.point].device,
-                    f.kind,
-                    f.start,
-                    f.end,
-                    f.samples,
-                    Jsonb(f.detail),
-                    f.check,
-                ),
-            )
+            adds[fid] = [
+                fid,
+                building,
+                f.point,
+                by_id[f.point].device,
+                f.kind,
+                f.start,
+                f.end,
+                f.samples,
+                dict(f.detail),
+                f.check,
+            ]
             kept.setdefault(key, []).append([fid, f.start, f.end, True])
             new += 1
             continue
@@ -858,11 +865,32 @@ def _merge(
             upto = end or (f.start + dt.timedelta(seconds=f.samples * by_id[f.point].expect_s))
             samples = max(int((upto - start).total_seconds() // by_id[f.point].expect_s) - 1, 1)
         match[1:] = [start, end, True]
-        cur.execute(
+        # as one update a finding did: the range as it is now, the most
+        # samples, the details laid over what was there
+        row = adds.get(fid)
+        if row is not None:
+            row[5], row[6], row[7] = start, end, max(row[7], samples)
+            row[8] = {**row[8], **f.detail}
+        elif fid in changes:
+            was = changes[fid]
+            changes[fid] = [start, end, max(was[2], samples), {**was[3], **f.detail}]
+        else:
+            changes[fid] = [start, end, samples, dict(f.detail)]
+    if drops:
+        cur.execute("delete from quality_finding where id = any(%s::uuid[])", (drops,))
+    if changes:
+        cur.executemany(
             "update quality_finding set started_at = %s, ended_at = %s, "
             "samples = greatest(samples, %s), detail = detail || %s, updated_at = now() "
             "where id = %s",
-            (start, end, samples, Jsonb(f.detail), fid),
+            [(a, b, n, Jsonb(d), fid) for fid, (a, b, n, d) in changes.items()],
+        )
+    if adds:
+        cur.executemany(
+            "insert into quality_finding (id, building_id, point_id, connection_id, kind, "
+            "started_at, ended_at, samples, detail, check_id) "
+            "values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            [(*r[:8], Jsonb(r[8]), r[9]) for r in adds.values()],
         )
     gone = [
         k[0]
@@ -970,6 +998,8 @@ class Checked:
     cleared: int = 0  # missing findings whose samples arrived late
     cleaned: int = 0  # findings Plenum cleaned itself, by the owner's rule (0.33.0)
     error: str | None = None
+    pieces: int = 0  # pieces of time checked and committed this run (0.45.3)
+    reached: bool = True  # False: the run's time was up before it; the next run takes it first
 
 
 @dataclass
@@ -1024,7 +1054,9 @@ def _check_building(
     at = through or floor
     overlap = _overlap(points, custom=shared.custom)
     while at < newest:
-        to = min(newest, at + _CHUNK)
+        if one.pieces and time.monotonic() > deadline:
+            break  # what is done is committed: the next run goes on from here
+        to = min(newest, at + _PIECE)
         live = to == newest
         scan_from = max(floor, at - overlap)
         with conn.cursor() as cur:
@@ -1039,18 +1071,24 @@ def _check_building(
         conn.commit()
         one.found += new
         one.cleared += gone
+        one.pieces += 1
         one.checked_through = at = to
-        if time.monotonic() > deadline:
-            break
     one.caught_up = at >= newest
 
 
 def _run_said(r: RunResult, _: dict) -> dict | None:
     if r.busy or not (r.buildings or r.problems):
         return None
+    # a run that ended on its time worked: it is recorded, with what is left
+    # (0.45.3), so Diagnostics does not say the checks have stopped while
+    # they catch up
+    behind = sum(1 for b in r.buildings if not b.caught_up and not b.error)
     return {
         "amount": sum(b.points for b in r.buildings),
         "unit": "points",
+        "scope": f"{jobs.MORE_TO_DO}: {behind} of {len(r.buildings)} buildings not caught up"
+        if behind
+        else None,
         "error": jobs.first_error(r.problems, r.buildings),
     }
 
@@ -1063,9 +1101,13 @@ def run(
 ) -> RunResult:
     """Put the new samples of every streaming building through the checks.
     Run after the sender, by the same timer. A building met for the first
-    time is looked at 30 days back (the setting), a day at a time, for about
-    `budget_s` seconds a run: the next run goes on. Safe to run twice at
-    once: the second does nothing."""
+    time is looked at 30 days back (the setting), and one far behind catches
+    up, in pieces of `_PIECE` that each commit, for about `budget_s` seconds
+    a run: the next run goes on. Each building's share of the time is looked
+    at between its pieces, and once the whole budget is spent no other
+    building is started (0.45.3); the buildings checked longest ago go
+    first, so none waits for ever. Safe to run twice at once: the second
+    does nothing."""
     from plenum.ops import quality_auto, quality_fix
 
     result = RunResult()
@@ -1082,7 +1124,9 @@ def run(
             cur.execute(
                 "select b.building_id::text, e.name, b.newest_sent from point_stream_building b "
                 "join entity e on e.id = b.building_id "
-                "where b.streaming and b.newest_sent is not null order by e.name"
+                "left join quality_building q on q.building_id = b.building_id "
+                "where b.streaming and b.newest_sent is not null "
+                "order by q.last_run_at nulls first, e.name"
             )
             buildings = cur.fetchall()
         conn.rollback()
@@ -1094,11 +1138,17 @@ def run(
             except StoreError as exc:
                 result.problems.append(f"nothing was checked: {exc}")
                 return result
-        deadline = time.monotonic() + budget_s / len(buildings)
+        began = time.monotonic()
+        deadline = began + budget_s / len(buildings)
         shared = _shared(conn)
         for bid, name, newest in buildings:
             one = Checked(id=bid, name=name)
             result.buildings.append(one)
+            if len(result.buildings) > 1 and time.monotonic() > began + budget_s:
+                # the run's time is up: this one is first next run (its
+                # last_run_at is left as it was). The first always goes.
+                one.reached = False
+                continue
             try:
                 _check_building(conn, store, one, newest, deadline, shared)
                 # ranges excluded before exclusions were written to the store (0.20.3)

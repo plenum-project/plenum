@@ -33,6 +33,11 @@ JOBS = {
 MAX_ERROR = 500
 
 
+# How a run that ended on its time, with work left for the next, says so in
+# its scope (0.45.3): Diagnostics reads it as "worked, more to do".
+MORE_TO_DO = "more to do"
+
+
 def record(
     conn: psycopg.Connection,
     job: str,

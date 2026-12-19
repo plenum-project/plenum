@@ -5,6 +5,86 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.45.3
+
+From the owner's use of Data integration and what an install showed after
+its checks had been stopped for a day: binding is done with buttons as
+well as by dragging, the checks of what points are moved to where points
+are worked on, and the data quality checks no longer hold up the send.
+
+### New: Bind and Unbind buttons on Data integration
+
+Binding was only by dragging, and the small **Remove** on a bound point
+was not seen for what it does. Above the middle of the Bind tab there are
+now two buttons:
+
+- **Unbind** takes the bound point selected on the left off what it is on.
+  It stays on its device.
+- **Bind** binds the points picked on the right (not yet in the model) to
+  the equipment, meter, loop or space selected on the left, through the
+  same naming dialog as a drop.
+
+Each can be pressed only when its selection is made; hovering one that
+cannot says what to select. Dragging still works. **Remove** is now
+**Unbind** on a point's line and at the foot of its panel, and the Points
+table has **Unbind** on each row.
+
+### Moved: Point class vs. name, and Setpoints and their sensors
+
+Both are on Data integration's **Points** tab now, under **Needs
+attention** above the table, for the building chosen there. The Ontology
+check keeps one line for each, with its count over every building and a
+link.
+
+Setpoints and their sensors does more than before:
+
+- each row has the sensors it could be for, the suggested one chosen, and
+  **Link**;
+- rows can be ticked and linked together (shown first, then **Commit**),
+  and the button for every suggested one stays;
+- **Linked** lists the links made, each with **Unlink**.
+
+### Changed: a zone's temperature setpoint is never offered a supply air sensor
+
+An occupied or unoccupied heating or cooling temperature setpoint was
+offered a box's discharge air temperature sensor as often as its zone
+temperature sensor: by the words of their classes they tied. It now goes
+by Brick class: a zone's temperature setpoint is never offered a discharge
+or supply air temperature sensor, and when its owner, or the spaces it
+feeds (a zone and its rooms), has exactly one zone air temperature sensor,
+that is the suggestion. A box whose only zone sensor is its own is no
+longer asked about at all: that pair is clear. Links already made are not
+changed.
+
+MCP: new `setpoint_links`; `setpoints_to_link` and `link_setpoints`
+answer in short form (counts, ids and names to act on, the first 20 pairs)
+unless `detail=true`: their answers were about 100 KB for 218 pairs. CLI:
+new `plenum setpoints links`. Route: `GET /api/points/setpoints/links`.
+
+### Fixed: the data quality checks could hold up the send for half an hour
+
+`plenum publish stream` sends, works out the virtual points, then runs the
+checks, in one job every five minutes. After the checks had been stopped
+for 22 hours, the first run took one building's 22 hours as one window and
+held one transaction for over half an hour, writing its findings one at a
+time; no send could start, and the store fell 35 minutes behind.
+
+- A window's findings are written together, not one statement each.
+- A building that is behind is checked six hours at a time, each piece
+  kept as it is done, so a run that stops loses one piece at most, and the
+  page shows how far it has got.
+- The run's time is kept inside a building, not only between buildings.
+  Once it is spent no other building is started; the buildings checked
+  longest ago go first, so the one left out goes first next run.
+- The virtual points and the checks get only what the send left of the
+  run's whole time, `--total-seconds` (270 by default, under the timer's
+  five minutes), at least ten seconds each.
+- A run that ended on its time is recorded as one that worked, and
+  Diagnostics shows *worked, more to do* instead of warning that the
+  checks have not run.
+
+What the checks find is unchanged.
+
 ## 0.45.2
 
 From what a utility-meter install showed: totals of hourly meters counted

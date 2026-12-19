@@ -11,6 +11,8 @@ import SyncTree from "../SyncTree";
 // carries the points of more than one equipment. A controller itself is not
 // dragged. Nothing here writes; the drop does, after the points are named. The
 // "Data source" dropdown narrows the list to one kind (BACnet, Distech REST…).
+// The points picked are told to the page (onPicked), so its Bind button can
+// do what a drop does (0.45.3).
 // A sync source is one entry, not one per site: it opens as its own tree
 // (SyncTree; decision 2026-12-10).
 
@@ -45,9 +47,11 @@ function startDrag(e: React.DragEvent, payload: DragPayload) {
 export default function ConnectionsPane({
   onClose,
   title,
+  onPicked,
 }: {
   onClose?: () => void;
   title?: React.ReactNode; // in place of the "Devices" heading
+  onPicked?: (ids: string[]) => void; // the points picked, none bound yet
 }) {
   const [conns, setConns] = useState<Connection[]>([]);
   const [sources, setSources] = useState<SyncSource[]>([]);
@@ -65,13 +69,22 @@ export default function ConnectionsPane({
   };
   useEffect(() => {
     load();
-    window.addEventListener(CHANGED, load);
-    return () => window.removeEventListener(CHANGED, load);
+    // after a bind (or any change) nothing stays picked: a sync source's
+    // points are not read again here, so what was bound would stay picked
+    const again = () => {
+      load();
+      setPicked(new Set());
+    };
+    window.addEventListener(CHANGED, again);
+    return () => window.removeEventListener(CHANGED, again);
   }, []);
   useEffect(() => {
     setPicked(new Set());
     setPoints(null);
   }, [openId]);
+  useEffect(() => onPicked?.([...picked]), [picked, onPicked]);
+  // nothing is picked once the pane is gone
+  useEffect(() => () => onPicked?.([]), [onPicked]);
   useEffect(() => {
     if (!openId || openId.startsWith("sync:")) return;
     api.learnedPoints(openId).then((r) => {
