@@ -55,6 +55,7 @@ NOT_WATCHED = {
     "history_request": "a person's ask for a source's past data: nothing published",
     "history_request_month": "written by Plenum and the sender, as a request for past data goes",
     "history_sent": "written by Plenum, with every month of past data a sender sends",
+    "history_copy": "written by Plenum, with every month of past data it copies (0089)",
     "sync_setting": "which project a sync source is for and a learn asked of it: nothing published",
     "quality_building": "written by the data quality job, every five minutes",
     "quality_point": "written by the data quality job, every five minutes",

@@ -83,11 +83,20 @@ upgrade packages it does not have; **Nodes** under Size of the model
 counted them. Only the nodes that read devices are listed and counted now,
 as on Data sources and in the `nodes` tool.
 
+### Fixed: Home and Publish were slow while past data was being copied
+
+Each month of past data copied into point data counted as a change to the
+model, so Home and Publish worked the whole model out again on every load
+for as long as a copy ran: 12 seconds for Home on one install of 83
+buildings. Copying past data no longer counts as a change to the model
+(migration 0089).
+
 ### Upgrading
 
 1. Install the Plenum wheel (with the release's `constraints.txt`).
 2. `plenum migrate` (migration 0088: the new setting, `carry` on every
-   existing virtual point and template).
+   existing virtual point and template; 0089: past data copies no longer
+   count as model changes).
 3. Restart `plenum-web`; reconnect AI clients so they see the new tool and
    parameters.
 4. Nothing needs publishing again for the upgrade itself.
