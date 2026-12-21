@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  type AttentionResult,
   api,
   type BrickCheckResult,
   type BrickClassChange,
@@ -9,12 +8,12 @@ import {
   type BrickRelease,
   type BrickUpgradeSummary,
 } from "./api";
-import { Link } from "react-router-dom";
 import { can, useMe } from "./auth";
 import Standard223 from "./S223Check";
 
-// The ontology check (named so in 0.17.7, on its own page: it covers the
-// whole model, and the ontology may not always be Brick alone), and the
+// The Model check (the ontology check from 0.17.7, on its own page: it
+// covers the whole model; named Model check in 0.46.1, after its section of
+// the menu), and the
 // deviations from Brick a person approved (0.12.1).
 // Plenum follows Brick; where Brick's rule does not fit the building, the
 // finding is approved here, one at a time, with a reason.
@@ -391,48 +390,6 @@ function Release({ release, reload, onLoaded }: { release: BrickRelease | null; 
   );
 }
 
-// The checks of what points are moved to Data integration's Points tab,
-// under Needs attention (0.45.3), and are one list of sentences there since
-// 0.45.4. Here each keeps one line, its count over every building and a link.
-function MovedChecks() {
-  const [a, setA] = useState<AttentionResult | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    api
-      .needsAttention()
-      .then((r) => live && setA(r))
-      .catch((e) => live && setErr(e.message));
-    return () => {
-      live = false;
-    };
-  }, []);
-  const there = (attention: string) => `/integration?tab=points&attention=${attention}&building=`;
-  const count = (k: number, one: string, many: string) => `${k.toLocaleString()} ${k === 1 ? one : many}`;
-  return (
-    <>
-      <h2 className="check-section" id="point-checks">
-        Points that need attention
-      </h2>
-      <p className="check-line" id="point-class">
-        {a ? <>{count(a.counts.type, "point may be the wrong type.", "points may be the wrong type.")} </> : <span className="muted">Counting points that may be the wrong type… </span>}
-        <Link to={there("type")}>Open on Data integration</Link>
-      </p>
-      <p className="check-line" id="setpoints">
-        {a ? (
-          <>
-            {count(a.counts.setpoint, "setpoint is not matched to a sensor.", "setpoints are not matched to a sensor.")} {count(a.matched.length, "setpoint is matched.", "setpoints are matched.")}{" "}
-          </>
-        ) : (
-          <span className="muted">Counting setpoints not matched to a sensor… </span>
-        )}
-        <Link to={there("setpoint")}>Open on Data integration</Link>
-      </p>
-      {err ? <div className="err">{err}</div> : null}
-    </>
-  );
-}
-
 export default function BrickCheck() {
   const me = useMe();
   const edit = can(me, "operator");
@@ -455,7 +412,7 @@ export default function BrickCheck() {
   const loose = r ? r.violations.length + r.warnings.length - r.findings.length : 0;
   return (
     <>
-      <h1>Ontology check</h1>
+      <h1>Model check</h1>
       <h2 className="check-section">Brick</h2>
       <p className="muted check-line">Is every class one Brick has, and is every link one Brick allows?</p>
       <Release release={release} reload={loadRelease} onLoaded={run} />
@@ -549,7 +506,6 @@ export default function BrickCheck() {
           </table>
         </div>
       ) : null}
-      <MovedChecks />
       <Standard223 />
     </>
   );

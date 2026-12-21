@@ -14,6 +14,7 @@ import Publish from "./pages/Publish";
 import DataQuality from "./pages/DataQuality";
 import DataIntegration from "./pages/DataIntegration";
 import Trends from "./pages/Trends";
+import PointCheck from "./pages/PointCheck";
 import Activity from "./pages/Activity";
 import Ask from "./pages/Ask";
 import Diagnostics, { DIAGNOSTICS_CHANGED } from "./pages/Diagnostics";
@@ -32,13 +33,17 @@ const WORKFLOWS = [
   { key: "mechanical", label: "Mechanical", home: "/mechanical", match: ["/mechanical"], group: "Model" },
   { key: "utilities", label: "Utilities", home: "/utilities", match: ["/utilities"], group: "Model" },
   { key: "wiki", label: "Wiki", home: "/wiki", match: ["/wiki"], group: "Model" },
-  { key: "ontology", label: "Ontology check", home: "/ontology-check", match: ["/ontology-check"], group: "Model" },
+  // was "Ontology check" (0.17.7 to 0.46.0); the old address still opens it
+  { key: "ontology", label: "Model check", home: "/model-check", match: ["/model-check", "/ontology-check"], group: "Model" },
   // the data's path: where it comes from, how it is joined to the model, how
   // good it is, then what is published
   { key: "datasources", label: "Data sources", home: "/datasources", match: ["/datasources"], group: "Point data" },
   { key: "integration", label: "Data integration", home: "/integration", match: ["/integration"], group: "Point data" },
   { key: "quality", label: "Data quality", home: "/quality", match: ["/quality"], group: "Point data" },
   { key: "trends", label: "Trends", home: "/trends", match: ["/trends"], group: "Point data" },
+  // what wants a person on the points once they are integrated (0.46.1; was
+  // Needs attention on Data integration's Points tab, 0.45.3 to 0.46.0)
+  { key: "pointcheck", label: "Point check", home: "/point-check", match: ["/point-check"], group: "Point data" },
   { key: "publish", label: "Publish", home: "/publish", match: ["/publish"], group: " " },
   // questions answered from what is published (0.46.0): every signed-in user's
   { key: "ask", label: "Ask", home: "/ask", match: ["/ask"], group: " " },
@@ -316,9 +321,10 @@ function Shell({ me, banner, onSignedOut }: { me: Me; banner: ReactNode; onSigne
           <Route path="/" element={<Navigate to="/home" replace />} />
           <Route path="/home" element={<Home />} />
           <Route path="/tree" element={<Tree />} />
-          <Route path="/ontology-check" element={<BrickCheck />} />
-          <Route path="/brick-check" element={<Navigate to="/ontology-check" replace />} />
-          <Route path="/completeness" element={<Navigate to="/ontology-check" replace />} />
+          <Route path="/model-check" element={<BrickCheck />} />
+          <Route path="/ontology-check" element={<Navigate to="/model-check" replace />} />
+          <Route path="/brick-check" element={<Navigate to="/model-check" replace />} />
+          <Route path="/completeness" element={<Navigate to="/model-check" replace />} />
           <Route path="/mechanical" element={<Mechanical />} />
           <Route path="/utilities" element={<Utilities />} />
           <Route path="/wiki" element={<Wiki />} />
@@ -327,6 +333,7 @@ function Shell({ me, banner, onSignedOut }: { me: Me; banner: ReactNode; onSigne
           <Route path="/integration" element={<DataIntegration />} />
           <Route path="/quality" element={<DataQuality />} />
           <Route path="/trends" element={<Trends />} />
+          <Route path="/point-check" element={<PointCheck />} />
           <Route path="/datasources" element={<DataSources />} />
           <Route path="/connections" element={<Navigate to="/datasources" replace />} />
           <Route path="/settings" element={<Settings />} />

@@ -5,6 +5,31 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.46.1
+
+The pages are sorted the way the work goes: checks of the model under
+Model, checks of the integrated points under Point data.
+
+- **New page: Point check**, under Point data, below Trends. It is the list
+  that was **Needs attention** above the Points table on Data integration:
+  a point that may be the wrong type, a setpoint not matched to its sensor,
+  a number point with no unit, each with its fix, **Undo**, **Matched** and
+  **Left as it is**. Pick a building at the top, or all buildings. Nothing
+  about how it works changed. The Points tab is the table alone again.
+- **Ontology check is now Model check**, after its section of the menu. It
+  no longer shows the two point counts; those are on Point check.
+- **Old links still work:** `/ontology-check` opens Model check, and a link
+  to Needs attention on Data integration opens Point check.
+- The help, the docs and the descriptions an AI assistant reads say the
+  same. No new tools; the help topic for Point check is `pointcheck`.
+
+### Upgrading
+
+No migration. `plenum upgrade 0.46.1` shows what it will do; `plenum
+upgrade 0.46.1 --commit` does it (install with the release's
+`constraints.txt`, restart `plenum-web`). The node packages are unchanged
+but for the version number.
+
 ## 0.46.0
 
 Two things for someone trying Plenum, and for anyone who wants to see what

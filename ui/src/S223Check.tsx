@@ -10,7 +10,7 @@ import {
 } from "./api";
 import { can, useMe } from "./auth";
 
-// ASHRAE 223 beside Brick (0.36.0), on the Ontology check page. Brick stays
+// ASHRAE 223 beside Brick (0.36.0), on the Model check page. Brick stays
 // the model's ontology; this is the same model said in a second standard and
 // checked against that standard's own rules, one building at a time.
 // A finding is one of two kinds, and they are never added together: what the

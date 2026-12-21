@@ -24,7 +24,7 @@ export default function Connections({ id, stamp, onSelect }: { id: string; stamp
   if (points.length === 0) return null;
   return (
     <>
-      <h3 data-tip="from the 223 model read into this building (Ontology check). The feeds links below follow from these.">
+      <h3 data-tip="from the 223 model read into this building (Model check). The feeds links below follow from these.">
         Inlets and outlets
       </h3>
       <ul className="links">

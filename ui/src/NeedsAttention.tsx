@@ -3,7 +3,8 @@ import { api, notifyChanged, type AttentionGroup, type AttentionKind, type Atten
 import ClassPicker from "./ClassPicker";
 import UnitPicker from "./UnitPicker";
 
-// Needs attention, on Data integration's Points tab (0.45.4). One list of
+// Needs attention: the list on the Point check page (0.46.1; above Data
+// integration's Points table from 0.45.3 to 0.46.0). One list of
 // plain sentences for the building chosen at the top of the page, the way
 // Data quality's Clean tab lists what it found: each line says what is wrong
 // and asks the fix, with the suggestion already chosen, and the fix is one
@@ -56,7 +57,9 @@ async function classBack(lines: AttentionLine[]): Promise<Problems> {
   return { problems: [] };
 }
 
-export default function NeedsAttention({ building, edit, open }: { building: string; edit: boolean; open: Attention | null }) {
+// `page`: the list is the whole page (Point check), so it fills it and the
+// page's own heading names it
+export default function NeedsAttention({ building, edit, open, page = false }: { building: string; edit: boolean; open: Attention | null; page?: boolean }) {
   const [r, setR] = useState<AttentionResult | null>(null);
   const [view, setView] = useState<Attention>(open ?? "all");
   const [busy, setBusy] = useState(false);
@@ -403,9 +406,9 @@ export default function NeedsAttention({ building, edit, open }: { building: str
   const where = building ? "in this building" : "in any building";
 
   return (
-    <div className="needs-attention" id="needs-attention">
+    <div className={"needs-attention" + (page ? " whole" : "")} id="needs-attention">
       <div className="row na-head">
-        <span className="na-title">Needs attention</span>
+        {page ? null : <span className="na-title">Needs attention</span>}
         <div className="row" role="group" aria-label="what to show">
           {VIEWS.map(([k, w, tip]) => (
             <button key={k} className={"q-chip" + (view === k ? " on" : "")} aria-pressed={view === k} data-tip={tip} onClick={() => setView(k)}>

@@ -350,7 +350,6 @@ def test_the_help_names_only_controls_the_page_has():
                 "SyncTree.tsx",  # a sync source's tree on Bind (0.30.1)
                 "BuildingScope.tsx",
                 "App.tsx",
-                "NeedsAttention.tsx",  # on the Points tab (0.45.3)
             )
         ),
     )
@@ -368,9 +367,8 @@ def test_the_help_names_only_controls_the_page_has():
         assert name in page, f"the help names {name!r}, which the page does not have"
     assert {"Bind", "Points", "Devices", "Adjust value…", "Divide by", "Convert from"} <= named
     assert {"Set class", "Set unit", "No unit", "Store", "Remove", "Unbind"} <= named
-    assert {"Needs attention", "Match", "Unmatch", "Matched", "Check again"} <= named
-    assert {"Wrong type", "Setpoint not matched", "Change", "Leave it", "It has none"} <= named
-    assert {"Pick another", "Match every suggested one", "Left as it is", "Ask again"} <= named
+    # Needs attention is the Point check page since 0.46.1, with its own help
+    assert "Point check" in named and "Needs attention" not in named
     assert {"Correct them…", "Correct samples", "Starting from", "Undo"} <= named
     assert {"New virtual point", "Draw it", "Make virtual point", "Review…"} <= named
     assert {"Belongs to", "What it is", "One value every", "Suggested totals"} <= named

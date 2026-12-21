@@ -1,17 +1,16 @@
-# Ontology check
+# Model check
 
-The ontology check reads the whole model, spatial, mechanical and utilities, and lists what the ontology does not accept. The ontology Plenum follows is Brick; the box under **Brick** names the release it checks against.
+The Model check (called the Ontology check until 0.46.1) reads the whole model, spatial, mechanical and utilities, and lists what the ontology does not accept. The ontology Plenum follows is Brick; the box under **Brick** names the release it checks against.
 
-The page has four sections, each with a heading, one line on what it checks, then its release box (Brick and ASHRAE 223 only), its button and its results:
+The page has three sections, each with a heading, one line on what it checks, then its release box (Brick and ASHRAE 223 only), its button and its results:
 
 - **Brick**: is every class one Brick has, and is every link one Brick allows?
-- **Points that need attention**: how many points may be the wrong type, and how many setpoints are not matched to a sensor, each with a link to where they are fixed.
 - **ASHRAE 223**: the same model, checked against Standard 223's rules, one building at a time.
 - **Read in a 223 file**: bring in a building handed over as a 223 model.
 
 ## Run it
 
-1. Choose **Ontology check** in the list of pages on the left.
+1. Choose **Model check** in the list of pages on the left.
 2. Under **Brick**, click **Check**. On a large model it takes a while.
 3. **conforms** means nothing was found. Otherwise each finding is a row: what is wrong, and on what.
 
@@ -34,12 +33,7 @@ Only an operator or an admin runs the check and approves deviations.
 
 ## Points that need attention
 
-Checking what each point is, against its name, and which sensor each setpoint is for, is work on points, so it is done on **Data integration**, on the **Points** tab, under **Needs attention** (0.45.3; one list of sentences since 0.45.4). This page keeps two lines with their counts over every building. **Open on Data integration** opens the list there, for every building.
-
-- *N points may be the wrong type*: points whose type says less than their names do, such as a valve's command left on its box, or a device name that says flow on a point set as a temperature sensor. A point someone left as it is is not counted.
-- *N setpoints are not matched to a sensor*: setpoints a reader could not pair with their sensor on its own, and how many setpoints are matched.
-
-What each finds and how to fix it is in Data integration's help.
+A point whose type may be wrong, a setpoint not matched to its sensor and a number point with no unit are listed on **Point check**, under Point data, with their fixes. They come up once points are integrated.
 
 ## The Brick in use, and a newer release
 

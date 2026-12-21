@@ -34,9 +34,9 @@ One app; its workflows are listed down the left side:
 - **Wiki** — one page per building for what the model cannot hold: the
   building's naming conventions, its history, its quirks. Markdown, every
   save kept. Never structure. Published as its own area on the Publish page.
-- **Ontology check** — reads the whole model and lists what Brick does
-  not accept; a finding is fixed in the model or approved as a deviation
-  with a reason. Checking and loading a newer Brick release is here too.
+- **Model check** (the Ontology check until 0.46.1) — reads the whole
+  model and lists what Brick does not accept; a finding is fixed in the
+  model or approved as a deviation with a reason. Checking and loading a newer Brick release is here too.
   Below it, ASHRAE 223: a building checked against that standard's rules,
   and its release.
 - **Publish** — what readers of the analytics store see. One row per
@@ -68,6 +68,10 @@ One app; its workflows are listed down the left side:
   stacked charts on one time axis or as a table with a CSV download. A
   viewer and nothing more: no saved views, nothing written
   ([`docs/trends.md`](trends.md)).
+- **Point check** — what wants a person on the points once they are
+  integrated, one sentence a line with its fix: a type that may be wrong,
+  a setpoint not matched to its sensor, a number point with no unit
+  ([`docs/data-integration.md`](data-integration.md), Point check).
 - **Ask** — questions in plain words, answered from the analytics store by
   an agent that can only list the store's tables and run read-only
   queries. Under each answer: the query, the rows (with a CSV download)

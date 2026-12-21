@@ -1,6 +1,6 @@
 import FactValue from "../FactValue";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { SplitPanes } from "../Split";
 import { BuildingScope } from "../BuildingScope";
 import { Empty, Loading } from "../States";
@@ -29,7 +29,6 @@ import NamePoints from "../NamePoints";
 import PointDetail from "../PointDetail";
 import VirtualPoints from "./VirtualPoints";
 import ClassPicker from "../ClassPicker";
-import NeedsAttention, { attentionFrom, type Attention } from "../NeedsAttention";
 import UnitPicker from "../UnitPicker";
 import { ClassIcon } from "../icons";
 
@@ -45,11 +44,10 @@ import { ClassIcon } from "../icons";
 //           (0.45.3). Unbind there takes the bound point selected on the left
 //           off its owner.
 //   Points  every point of the building in one table, to find the ones with
-//           no unit and to give several the same class or unit. Above it,
-//           Needs attention (0.45.4): one list of sentences, each with its
-//           fix (wrong type, setpoint not matched, no unit). The Ontology
-//           check links to it as ?tab=points&attention=type|setpoint (the
-//           0.45.3 class|setpoints still work).
+//           no unit and to give several the same class or unit. Needs
+//           attention, which sat above it from 0.45.3 to 0.46.0, is the
+//           Point check page now (0.46.1); a link of then
+//           (?tab=points&attention=…) opens Point check.
 //
 // A point's own panel (name, unit, how its value is adjusted or converted,
 // where it is read from) opens in either.
@@ -190,8 +188,8 @@ export default function DataIntegration() {
     const was = params.get("tab") ?? localStorage.getItem(TAB_KEY);
     return was === "points" || was === "virtual" ? was : "bind";
   });
-  // the part of Needs attention a link opens (0.45.3; 0.45.4: one list)
-  const attention: Attention | null = attentionFrom(params.get("attention"));
+  // a link to Needs attention (0.45.3 to 0.46.0) goes to Point check (0.46.1)
+  const attention = params.get("attention");
   const [data, setData] = useState<MechanicalResult | null>(null);
   const [spaces, setSpaces] = useState<Target[]>([]);
   const [meters, setMeters] = useState<Meter[]>([]);
@@ -710,7 +708,6 @@ export default function DataIntegration() {
     return (
       <SplitPanes id={"integration.points." + (pt ? "open" : "list")} className="tree-layout" sizes={pt ? [1.6, 1] : [1]}>
         <div className="panel pts-table">
-          <NeedsAttention building={scope} edit={canEdit} open={tab === "points" ? attention : null} />
           <div className="row q-filters">
             <input type="search" value={q} placeholder="Find by name, owner or device" aria-label="find points" onChange={(e) => setQ(e.target.value)} />
             <select className="small" value={device} aria-label="device" onChange={(e) => setDevice(e.target.value)}>
@@ -818,7 +815,7 @@ export default function DataIntegration() {
                           (p.kind !== "number" ? (
                             <span className="muted">{p.kind}</span>
                           ) : p.unitless ? (
-                            <span className="muted" data-tip={p.unitless === "class" ? "a count: its type has no unit" : "someone said it has no unit (Needs attention, Left as it is)"}>
+                            <span className="muted" data-tip={p.unitless === "class" ? "a count: its type has no unit" : "someone said it has no unit (Point check, Left as it is)"}>
                               none
                             </span>
                           ) : (
@@ -850,6 +847,11 @@ export default function DataIntegration() {
         ) : null}
       </SplitPanes>
     );
+  }
+
+  if (attention !== null) {
+    const to = new URLSearchParams({ attention, building: params.get("building") ?? scope });
+    return <Navigate to={`/point-check?${to}`} replace />;
   }
 
   return (

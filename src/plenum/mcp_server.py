@@ -248,7 +248,7 @@ and move_points with new_part fixes them, keeping each point's id and
 history. Run too_general after binding a building and before anyone writes
 fault rules on it. needs_attention gives a building's points that want a
 person as one list (wrong type, setpoint not matched, no unit), as the web
-app shows them under Needs attention; a point that rightly has no unit (a
+app shows them on its Point check page; a point that rightly has no unit (a
 request count) is answered with set_points(no_unit=true), and a class that
 has none by nature is never asked.
 A setpoint says which sensor it is the target for only through a link:
@@ -969,7 +969,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "standard'. `groups` has each kind of finding with a count and a few of the things "
             "it is about. `typed` and `untyped` count things with and without a 223 class "
             "(s223_crosswalk). The check runs either way and takes seconds; commit=true keeps "
-            "the result as the building's last check, shown on the Ontology check page. With "
+            "the result as the building's last check, shown on the Model check page. With "
             "no `building`: the release in use and every building's last kept check."
         ),
     )
@@ -4185,8 +4185,8 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "says flow, the class says valve). `building` narrows it. Reads only. Run it "
             "after binding a building's points and before fault rules read them. A point a "
             "person left as it is is not listed (`left` counts them). In the web app these "
-            "are the 'Wrong type' lines under Needs attention on Data integration's Points "
-            "tab (0.45.4; the Ontology check page shows the count)."
+            "are the 'Wrong type' lines on the Point check page (0.46.1; under Needs "
+            "attention on Data integration's Points tab before)."
         ),
     )
     @guard
@@ -4229,9 +4229,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "candidates; detail=true gives each finding's building, class and candidate "
             "sensors with ids and names (narrow it with `building`). Link the suggested ones "
             "with link_setpoints [{setpoint: setpoint_id, sensor: suggest}]. Reads only. In "
-            "the web app these are the 'Setpoint not matched' lines under Needs attention on "
-            "Data integration's Points tab, where linking is called matching (0.45.4; the "
-            "Ontology check page shows the count)."
+            "the web app these are the 'Setpoint not matched' lines on the Point check page, "
+            "where linking is called matching (0.46.1; under Needs attention on Data "
+            "integration's Points tab before)."
         ),
     )
     @guard
@@ -4289,8 +4289,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=READ,
         description=(
-            "What wants a person on a building's points, as one list (Needs attention on "
-            "Data integration's Points tab, 0.45.4): 'type' (may be the wrong type: "
+            "What wants a person on a building's points, as one list (the Point check page, "
+            "0.46.1; Needs attention on Data integration's Points tab before): 'type' (may be "
+            "the wrong type: "
             "too_general's findings), 'setpoint' (a setpoint not matched to a sensor: "
             "setpoints_to_link's) and 'unit' (a number point with no unit that nobody said "
             "has none and whose class is not a count). Alike lines are grouped: each group "

@@ -5308,3 +5308,23 @@ got there.
     warms every morning is no longer flagged for it; a reading normal for
     the day and not for the hour now is (as `pattern` already did by the
     week).
+- **2026-12-21, 0.46.1: Point check is a page of its own; the Ontology
+  check is the Model check.** The owner's call, reversing 0.45.3's "no new
+  page". Needs attention (wrong type, setpoint not matched, no unit) leaves
+  Data integration's Points tab for **Point check**, in the Point data
+  section of the menu, below Trends.
+  - Where: Point data, not Model. Claude suggested Model (the findings are
+    about how a point is described) and that next to Data quality it would
+    be mixed up with it. The owner kept Point data: modelling alone never
+    meets these; they come up once points are integrated, and Data quality
+    is about bad samples coming in, a different thing.
+  - No description line on either page, at his word: build it, look, and
+    add clarity only if people need it.
+  - "Model check" matches its section of the menu. The help topic stays
+    `ontology` so an assistant that asks for it still gets it; the new
+    topic is `pointcheck`. Old addresses redirect (`/ontology-check`,
+    `/integration?tab=points&attention=…`).
+  - The Model check no longer keeps the two count lines with links (0.45.3
+    to 0.46.0): nothing about points is on it now.
+  - No migration, no new operation; the list, its request, the MCP tools
+    and CLI are unchanged.
