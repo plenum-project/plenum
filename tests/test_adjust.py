@@ -252,7 +252,9 @@ def test_points_with_no_unit_are_found_and_given_one_together(bound):  # noqa: F
     # one that already is what was asked is counted, not refused
     again = ops.set_points(db, [dmpr], unit="°F", commit=True)
     assert again.ok and again.unchanged == 1 and not again.changed
-    assert ops.set_points(db, [dmpr]).problems == ["say what to set: a class or a unit"]
+    assert ops.set_points(db, [dmpr]).problems == [
+        "say what to set: a class, a unit, or that they have no unit"
+    ]
 
 
 def test_no_unit_lists_only_number_points_and_compact_is_short(bound):  # noqa: F811
@@ -354,18 +356,21 @@ def test_the_help_names_only_controls_the_page_has():
     )
     named = set(re.findall(r"\*\*([^*]+)\*\*", ops.help("integration").text))
     not_controls = {"Remembered names.", "Qualifier.", "to", "Add point"}  # "Add {n} points"
-    # Needs attention (0.45.3): labels of what is found, and buttons with a count in them
-    not_controls |= {"Valve on its equipment.", "Name and class disagree."}
+    # Needs attention (0.45.4): buttons with a count in them
     not_controls |= {
-        "Give N points the valve the words name",
-        "Link N ticked",
-        "Link the N suggested setpoints",
+        "Match N ticked",
+        "Change all N like this",
+        "Match all N like this",
+        "Set all N like this",
+        "Leave all N like this",
     }
     for name in sorted(named - not_controls):
         assert name in page, f"the help names {name!r}, which the page does not have"
     assert {"Bind", "Points", "Devices", "Adjust value…", "Divide by", "Convert from"} <= named
     assert {"Set class", "Set unit", "No unit", "Store", "Remove", "Unbind"} <= named
-    assert {"Needs attention", "Link", "Unlink", "Linked", "Check again"} <= named
+    assert {"Needs attention", "Match", "Unmatch", "Matched", "Check again"} <= named
+    assert {"Wrong type", "Setpoint not matched", "Change", "Leave it", "It has none"} <= named
+    assert {"Pick another", "Match every suggested one", "Left as it is", "Ask again"} <= named
     assert {"Correct them…", "Correct samples", "Starting from", "Undo"} <= named
     assert {"New virtual point", "Draw it", "Make virtual point", "Review…"} <= named
     assert {"Belongs to", "What it is", "One value every", "Suggested totals"} <= named

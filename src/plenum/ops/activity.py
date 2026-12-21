@@ -136,6 +136,8 @@ NOT_KEPT = {
     "s223_port": "written by reading a 223 file in; `s223_import` is kept",
     "s223_point": "written by reading a 223 file in; `s223_import` is kept",
     "virtual_point_formula": "a formula's history; `virtual_point` is kept",
+    "point_check_left": "a check a person left as it is; each answer is in the point's "
+    "edit log (leave_check, ask_again)",
     "wiki_revision": "a page's history; `wiki_page` is kept",
     "modbus_template_point": "a template's rows; `modbus_template` is kept",
     "operator_edit": "an earlier trail of the same edits, kept as it was",

@@ -43,6 +43,7 @@ from plenum.ops.acquisition import (
 from plenum.ops.adjust import adjust_point
 from plenum.ops.adjust_history import correct_history, undo_history
 from plenum.ops.adjust_history import history as point_history
+from plenum.ops.attention import AttentionResult, leave_as_is, needs_attention
 from plenum.ops.attributes import (
     AttributeDef,
     AttributeDefsResult,
@@ -204,6 +205,7 @@ from plenum.ops.setpoints import (
     setpoint_links,
     setpoints_to_link,
     unlink_setpoint,
+    unlink_setpoints,
 )
 from plenum.ops.settings import (
     get_setting,
@@ -362,6 +364,10 @@ __all__ = [
     "link_setpoint",
     "link_setpoints",
     "setpoints_to_link",
+    "unlink_setpoints",
+    "needs_attention",
+    "leave_as_is",
+    "AttentionResult",
     "setpoint_links",
     "unlink_setpoint",
     "too_general",

@@ -297,10 +297,15 @@ def add_point_class(
     parent: str,
     by: str | None = None,
     commit: bool = False,
+    no_unit: bool = False,
 ) -> EditResult:
     """A point name Brick does not have, added by the owner under the Brick
     class it is a kind of ("Isolation Room Pressure Sensor" under Pressure
     Sensor). Kept with Brick's, marked as the owner's, usable at once.
+
+    `no_unit` (0.45.4): the class has no unit by nature (a "Heating Request"
+    count), so its points are never asked for one. A class under one Brick
+    says is a count has none either way.
 
     Refused when Brick already has that name: the standard one is used."""
     result = EditResult(action="add_point_class")
@@ -328,9 +333,9 @@ def add_point_class(
             return _finish(conn, result, commit)
         iri, curie = OWN_IRI + local, OWN_PREFIX + local
         cur.execute(
-            "insert into brick_class (iri, curie, local_name, label, kind, brick_version) "
-            "values (%s, %s, %s, %s, 'Point', 'owner')",
-            (iri, curie, local, label),
+            "insert into brick_class (iri, curie, local_name, label, kind, brick_version, "
+            "no_unit) values (%s, %s, %s, %s, 'Point', 'owner', %s)",
+            (iri, curie, local, label, True if no_unit else None),
         )
         cur.execute(
             "insert into brick_subclass (class_iri, parent_iri) values (%s, %s)",
@@ -338,6 +343,8 @@ def add_point_class(
         )
         result.target = Sample(iri, label, curie)
         result.after = {"class": curie, "name": label, "under": parent_curie, "by": by}
+        if no_unit:
+            result.after["no_unit"] = True
         result.before = {"under_label": parent_label}
     return _finish(conn, result, commit)
 
@@ -574,6 +581,7 @@ def set_point(
     by: str | None = None,
     note: str | None = None,
     commit: bool = False,
+    no_unit: bool | None = None,
 ) -> EditResult:
     """Change what a model point already has: what it is, its qualifier, its
     unit. Only what is given changes.
@@ -586,6 +594,11 @@ def set_point(
       knows. It is then the operator's and a later learn leaves it alone;
       "" gives it back to the device (the unit the device reports).
 
+    - `no_unit` (0.45.4): True says the point rightly has no unit (a request
+      count), so it is not listed as missing one; False asks again. Refused
+      while the point has a unit. Giving it a unit clears it. It changes
+      nothing that is published, so the point is not held.
+
     The unit is a label. Nothing here changes a value: relabelling °C as °F
     does not convert the number."""
     result = EditResult(action="set_point")
@@ -596,7 +609,7 @@ def set_point(
             """
             select coalesce(b.label, replace(b.local_name, '_', ' ')), p.equipment_id::text,
                    p.location_id::text, p.collection_id::text, p.unit, p.unit_origin, cp.name,
-                   cp.unit, o.name
+                   cp.unit, o.name, p.no_unit
             from point p
             join entity e on e.id = p.id
             join brick_class b on b.iri = e.brick_class
@@ -616,6 +629,7 @@ def set_point(
             device_name,
             device_unit,
             owner,
+            old_no_unit,
         ) = cur.fetchone()
         before: dict[str, Any] = {}
         after: dict[str, Any] = {}
@@ -659,6 +673,19 @@ def set_point(
                 if new_origin != unit_origin:
                     after["unit_from"] = "the device" if new_origin == "source" else "the operator"
 
+        new_no_unit = old_no_unit
+        if no_unit is not None:
+            if no_unit and new_unit:
+                result.problems.append(
+                    f"{name} has a unit ({new_unit}): a point with a unit is not asked for one"
+                )
+                return _finish(conn, result, commit)
+            new_no_unit = bool(no_unit)
+        elif new_unit:
+            new_no_unit = False  # a unit answers the question
+        if new_no_unit != old_no_unit:
+            before["no_unit"], after["no_unit"] = old_no_unit, new_no_unit
+
         if not after:
             result.problems.append("nothing to change")
             return _finish(conn, result, commit)
@@ -673,17 +700,17 @@ def set_point(
             _log(cur, pid, "set_class" if "class" in after else "rename", was, what, by, note)
             if "class" in after and device_name:
                 _remember(cur, device_name, new_curie)
-        if "unit" in after:
+        if "unit" in after or "no_unit" in after:
             cur.execute(
-                "update point set unit = %s, unit_origin = %s where id = %s",
-                (new_unit, new_origin, pid),
+                "update point set unit = %s, unit_origin = %s, no_unit = %s where id = %s",
+                (new_unit, new_origin, new_no_unit, pid),
             )
             _log(
                 cur,
                 pid,
                 "set_unit",
-                {"unit": before["unit"]},
-                {k: v for k, v in after.items() if k.startswith("unit")},
+                {k: v for k, v in before.items() if k in ("unit", "no_unit")},
+                {k: v for k, v in after.items() if k.startswith("unit") or k == "no_unit"},
                 by,
                 note,
             )

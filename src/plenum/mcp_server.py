@@ -240,7 +240,11 @@ When binding one, put it on that part; too_general lists points left too
 general (a valve point on its box, a device name and class that disagree),
 and move_points with new_part fixes them, keeping each point's id and
 history. Run too_general after binding a building and before anyone writes
-fault rules on it.
+fault rules on it. needs_attention gives a building's points that want a
+person as one list (wrong type, setpoint not matched, no unit), as the web
+app shows them under Needs attention; a point that rightly has no unit (a
+request count) is answered with set_points(no_unit=true), and a class that
+has none by nature is never asked.
 A setpoint says which sensor it is the target for only through a link:
 when more than one of an owner's sensors fits a setpoint equally well (a loop's
 remote differential pressure sensors 1A and 1B), setpoints_to_link lists
@@ -2715,14 +2719,19 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         description=(
             "Add a point name Brick does not have, under the Brick point class it is a kind of. "
             "Only when brick_classes(kind='Point') truly has none that fits, and only on the "
-            "operator's say-so. Refused if Brick already has that name. Dry run unless "
-            "commit=true."
+            "operator's say-so. Refused if Brick already has that name. no_unit=true says the "
+            "class has no unit by nature (a request count): its points are never asked for "
+            "one (0.45.4). Dry run unless commit=true."
         ),
     )
     @guard
-    def add_point_class(label: str, parent: str, commit: bool = False) -> dict[str, Any]:
+    def add_point_class(
+        label: str, parent: str, no_unit: bool = False, commit: bool = False
+    ) -> dict[str, Any]:
         with db() as conn:
-            return ops.add_point_class(conn, label, parent, by="agent", commit=commit).to_dict()
+            return ops.add_point_class(
+                conn, label, parent, by="agent", commit=commit, no_unit=no_unit
+            ).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -2880,8 +2889,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "qualifier). `qualifier`: the word that tells two of the same apart; '' removes it. "
             "`unit`: one from the units list (see `units`); '' gives the unit back to the device. "
             "The unit is a label only: it does not convert the value, so never use it to turn "
-            "°C into °F. `point` is the model point's id (names repeat). Dry run unless "
-            "commit=true."
+            "°C into °F. `no_unit`: true says the point rightly has no unit (a request count), "
+            "so it is not listed as missing one; false asks again (0.45.4). It is not "
+            "published and does not hold the point. `point` is the model point's id (names "
+            "repeat). Dry run unless commit=true."
         ),
     )
     @guard
@@ -2890,6 +2901,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         brick_class: str | None = None,
         qualifier: str | None = None,
         unit: str | None = None,
+        no_unit: bool | None = None,
         commit: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
@@ -2899,6 +2911,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 brick_class=brick_class,
                 qualifier=qualifier,
                 unit=unit,
+                no_unit=no_unit,
                 by="agent",
                 commit=commit,
             ).to_dict()
@@ -2912,7 +2925,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "flowing to the analytics store, held (changed since it was published) or not "
             "published. `building` is a building's id or name; none is every building. "
             "`query` narrows by name, owner or device; missing='unit' lists the number "
-            "points with no unit (an on/off or a state never has one). compact=true gives "
+            "points with no unit (an on/off or a state never has one; nor does a point "
+            "someone said has none, or one whose class is a count by the Brick ontology or "
+            "was added saying it has none: `unitless` says which, 0.45.4). compact=true gives "
             "each point only its id, name, class and unit: use it to give units in bulk "
             "(then set_points with the ids). Use it to find what still needs a unit or a "
             "class."
@@ -2936,8 +2951,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         description=(
             "Give several model points the same Brick class or the same unit at once. The "
             "unit is a label, as in set_point: it converts nothing (adjust_point converts). "
-            "`points` are model point ids. Every point is checked first; if one is refused "
-            "none is changed. Dry run unless commit=true."
+            "no_unit=true says each rightly has no unit (request counts), so none is listed "
+            "as missing one; false asks again (0.45.4). `points` are model point ids. Every "
+            "point is checked first; if one is refused none is changed. Dry run unless "
+            "commit=true."
         ),
     )
     @guard
@@ -2945,11 +2962,18 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         points: list[str],
         brick_class: str | None = None,
         unit: str | None = None,
+        no_unit: bool | None = None,
         commit: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.set_points(
-                conn, points, brick_class=brick_class, unit=unit, by="agent", commit=commit
+                conn,
+                points,
+                brick_class=brick_class,
+                unit=unit,
+                no_unit=no_unit,
+                by="agent",
+                commit=commit,
             ).to_dict()
 
     @server.tool(
@@ -4135,9 +4159,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "Hot Water Valve that is part of it; `suggest` is the class the words name, fix "
             "with move_points and new_part) and 'name and class disagree' (the device's name "
             "says flow, the class says valve). `building` narrows it. Reads only. Run it "
-            "after binding a building's points and before fault rules read them. In the web "
-            "app this is 'Point class vs. name' under Needs attention on Data integration's "
-            "Points tab (0.45.3; the Ontology check page shows its count)."
+            "after binding a building's points and before fault rules read them. A point a "
+            "person left as it is is not listed (`left` counts them). In the web app these "
+            "are the 'Wrong type' lines under Needs attention on Data integration's Points "
+            "tab (0.45.4; the Ontology check page shows the count)."
         ),
     )
     @guard
@@ -4180,8 +4205,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "candidates; detail=true gives each finding's building, class and candidate "
             "sensors with ids and names (narrow it with `building`). Link the suggested ones "
             "with link_setpoints [{setpoint: setpoint_id, sensor: suggest}]. Reads only. In "
-            "the web app this is 'Setpoints and their sensors' under Needs attention on Data "
-            "integration's Points tab (the Ontology check page shows its count)."
+            "the web app these are the 'Setpoint not matched' lines under Needs attention on "
+            "Data integration's Points tab, where linking is called matching (0.45.4; the "
+            "Ontology check page shows the count)."
         ),
     )
     @guard
@@ -4196,7 +4222,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "The setpoints that say which sensor they are for (0.45.3): one row per link, "
             "with setpoint_id, setpoint, owner, building, sensor_id, sensor and the "
             "sensor's owner. Take one away with unlink_setpoint. `building` narrows it. "
-            "Reads only."
+            "The web app lists these as Matched, with Unmatch. Reads only."
         ),
     )
     @guard
@@ -4228,13 +4254,62 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         annotations=WRITE,
         description=(
             "Take away the link that says which sensor a setpoint is for (link_setpoints made "
-            "it). Dry run unless commit=true."
+            "it; the web app calls this Unmatch). Dry run unless commit=true."
         ),
     )
     @guard
     def unlink_setpoint(setpoint: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
             return ops.unlink_setpoint(conn, setpoint, by="agent", commit=commit).to_dict()
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "What wants a person on a building's points, as one list (Needs attention on "
+            "Data integration's Points tab, 0.45.4): 'type' (may be the wrong type: "
+            "too_general's findings), 'setpoint' (a setpoint not matched to a sensor: "
+            "setpoints_to_link's) and 'unit' (a number point with no unit that nobody said "
+            "has none and whose class is not a count). Alike lines are grouped: each group "
+            "has its kind, how many, the first line's sentence (`text`) and fix (`ask`), "
+            "the suggestion (type: a class or a valve part; unit: the unit and why), every "
+            "point id, and for setpoints each one's suggested sensor id (`sensors`). A "
+            "unit is suggested only when nearly all "
+            "points of the same class on the same kind of owner, or else of the same Brick "
+            "quantity, already carry it. Fix with move_points / set_points(brick_class), "
+            "link_setpoints, set_points(unit) or set_points(no_unit=true). `counts`, "
+            "`not_asked` (counts by nature, never asked) and `left` (answered as they are). "
+            "Reads only."
+        ),
+    )
+    @guard
+    def needs_attention(building: str | None = None) -> dict[str, Any]:
+        with db() as conn:
+            r = ops.needs_attention(conn, building)
+            return {
+                "ok": r.ok,
+                "counts": r.counts,
+                "not_asked": r.not_asked,
+                "left": len(r.left),
+                "matched": len(r.matched),
+                "groups": [
+                    {
+                        "kind": g.kind,
+                        "count": len(g.lines),
+                        "text": g.lines[0].text,
+                        "ask": g.lines[0].ask,
+                        "suggest": None if g.kind == "setpoint" else g.lines[0].suggest,
+                        "points": [x.point_id for x in g.lines],
+                        # setpoint: each point's suggested sensor id, in the same order
+                        **(
+                            {"sensors": [x.suggest["id"] if x.suggest else None for x in g.lines]}
+                            if g.kind == "setpoint"
+                            else {}
+                        ),
+                    }
+                    for g in r.groups
+                ],
+                "problems": r.problems,
+            }
 
     @server.tool(
         annotations=WRITE,

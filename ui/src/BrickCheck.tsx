@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  type AttentionResult,
   api,
   type BrickCheckResult,
   type BrickClassChange,
@@ -7,8 +8,6 @@ import {
   type BrickFinding,
   type BrickRelease,
   type BrickUpgradeSummary,
-  type SetpointsResult,
-  type TooGeneralResult,
 } from "./api";
 import { Link } from "react-router-dom";
 import { can, useMe } from "./auth";
@@ -392,56 +391,42 @@ function Release({ release, reload, onLoaded }: { release: BrickRelease | null; 
   );
 }
 
-// Point class vs. name and Setpoints and their sensors moved to Data
-// integration's Points tab, under Needs attention (0.45.3): they are work on
-// points. Here each keeps one line, its count over every building and a link.
+// The checks of what points are moved to Data integration's Points tab,
+// under Needs attention (0.45.3), and are one list of sentences there since
+// 0.45.4. Here each keeps one line, its count over every building and a link.
 function MovedChecks() {
-  const [tg, setTg] = useState<TooGeneralResult | null>(null);
-  const [sp, setSp] = useState<SetpointsResult | null>(null);
+  const [a, setA] = useState<AttentionResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     api
-      .tooGeneral()
-      .then((r) => live && setTg(r))
-      .catch((e) => live && setErr(e.message));
-    api
-      .setpointsToLink()
-      .then((r) => live && setSp(r))
+      .needsAttention()
+      .then((r) => live && setA(r))
       .catch((e) => live && setErr(e.message));
     return () => {
       live = false;
     };
   }, []);
   const there = (attention: string) => `/integration?tab=points&attention=${attention}&building=`;
+  const count = (k: number, one: string, many: string) => `${k.toLocaleString()} ${k === 1 ? one : many}`;
   return (
     <>
-      <h2 className="check-section" id="point-class">
-        Point class vs. name
+      <h2 className="check-section" id="point-checks">
+        Points that need attention
       </h2>
-      <p className="check-line">
-        {tg ? (
-          <>
-            Points whose class says less than their name does: {tg.findings.length.toLocaleString()} of {tg.checked.toLocaleString()}.{" "}
-          </>
-        ) : (
-          <span className="muted">Counting points whose class says less than their name does… </span>
-        )}
-        <Link to={there("class")}>Open on Data integration</Link>
+      <p className="check-line" id="point-class">
+        {a ? <>{count(a.counts.type, "point may be the wrong type.", "points may be the wrong type.")} </> : <span className="muted">Counting points that may be the wrong type… </span>}
+        <Link to={there("type")}>Open on Data integration</Link>
       </p>
-      <h2 className="check-section" id="setpoints">
-        Setpoints and their sensors
-      </h2>
-      <p className="check-line">
-        {sp ? (
+      <p className="check-line" id="setpoints">
+        {a ? (
           <>
-            Setpoints with no sensor linked that could be for more than one: {sp.findings.length.toLocaleString()}. Linked: {sp.linked.toLocaleString()} of{" "}
-            {sp.checked.toLocaleString()} setpoints.{" "}
+            {count(a.counts.setpoint, "setpoint is not matched to a sensor.", "setpoints are not matched to a sensor.")} {count(a.matched.length, "setpoint is matched.", "setpoints are matched.")}{" "}
           </>
         ) : (
-          <span className="muted">Counting setpoints with no sensor linked… </span>
+          <span className="muted">Counting setpoints not matched to a sensor… </span>
         )}
-        <Link to={there("setpoints")}>Open on Data integration</Link>
+        <Link to={there("setpoint")}>Open on Data integration</Link>
       </p>
       {err ? <div className="err">{err}</div> : null}
     </>

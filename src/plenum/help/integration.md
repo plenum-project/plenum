@@ -96,46 +96,56 @@ After you save an adjustment and publish the building's points, the point shows 
 
 One row a point: what it is, what it belongs to, its unit, how its value is made, its device and its name there, and whether it is going to the analytics store.
 
-- The find box, the device list and **No unit** narrow the table. **No unit** lists the number points with no unit, with how many there are. An on/off or a state point never has a unit, so it is not listed (0.45.0: it was).
+- The find box, the device list and **No unit** narrow the table. **No unit** lists the number points with no unit, with how many there are. An on/off or a state point never has a unit, so it is not listed (0.45.0: it was). Nor is a point someone said has no unit, or a count whose type has none by nature (0.45.4): its Unit cell says *none*.
 - An assistant asks for the same list with `points` (`missing: "unit"`), and with `compact: true` gets each point's id, name, class and unit only, which is short enough to give units to hundreds of points with `set_points`. The command line is `plenum points list BUILDING --no-unit --compact`.
 - **Store** is *flowing* when the point's samples are going to the analytics store, *held* when the point changed since it was published and waits to be published again, and *not published* when its building's point data has not been started.
 - Click a point's name to open it beside the table. **Unbind** at the end of a row takes the point off what it is on; it stays on its device.
 - To change several at once, tick them (the box in the heading ticks every point shown). Then choose a class and click **Set class**, or choose a unit and click **Set unit**. Every ticked point is checked first: if one is refused, none is changed. **Set unit** sets a label and converts nothing. **Clear** unticks them.
 
-## Needs attention: points whose class or setpoint needs a person
+## Needs attention: what wants a person, one line each
 
-Above the table, **Needs attention** has two sections (0.45.3; they were on the Ontology check page, which now shows only their counts). Click a section's name to open it; it is checked then, for the building chosen at the top of the page, or every building. **Check again** checks it once more.
+Above the table, **Needs attention** lists what wants a person on the points of the building chosen at the top of the page (or every building). Each line says what is wrong in a sentence and asks the fix, with Plenum's suggestion already chosen. One click fixes it, and **Undo** in the bar above the list takes back the last thing done. **Check again** reads the list once more.
 
-### Point class vs. name
+The buttons at the top show one kind at a time, with how many there are: **All**, **Wrong type**, **Setpoint not matched** and **No unit**.
 
-The Ontology check asks whether each class is one Brick has and each link one Brick allows. It does not ask whether the class says as much as the point's own names do, and Brick never requires that. So a reheat valve's command bound to the VAV box as a plain Valve Position Command passes: valid, and silent about which valve it opens. A fault rule that must tell a heating valve from a cooling valve cannot use it.
+### Wrong type
 
-**Point class vs. name** looks for two things:
+A point whose type says less than its names do, or says something else. The Ontology check asks whether each type is one Brick has; it does not ask whether it says as much as the point's own names, so a reheat valve's command bound to the VAV box as a plain Valve Position Command passes, and a fault rule that must tell a heating valve from a cooling valve cannot use it. Two cases:
 
-- **Valve on its equipment.** A valve point whose owner is the box or the air handler, not a valve. Brick says what a valve controls on the valve itself: a Reheat Valve, Chilled Water Valve or Hot Water Valve that is part of the equipment owns the command. When the point's names say which (hot water, reheat, chilled water, steam, heating, cooling), the fix is named.
-- **Name and class disagree.** The device's name says one kind of quantity (flow, temperature, pressure, humidity, valve, damper, speed, power) and the class says another: an airflow command classed as a valve command.
+- *Valve Position Command on VAV-3 is a valve's point, but VAV-3 is not a valve. Put it on a Reheat Valve that is part of VAV-3?* Brick says what a valve controls on the valve itself. **Change** makes the part when VAV-3 has none of that name and puts the point on it; the point keeps its id, its binding and its history. When the names do not say which valve, the line says so and **Pick one** chooses the kind of valve.
+- *Zone Air Temperature Sensor on VAV-3 is set as a Zone Air Temperature Sensor, but its name on the device (ZN-FLOW) reads like flow.* The device's name says one kind of quantity and the type another. **Pick one** chooses the type it really is, and **Change** sets it.
 
-To fix every valve the words name at once, click **Give N points the valve the words name**: it shows how many valve parts it makes and how many points it moves, then **Commit**. Each point keeps its id, its binding and its history; only whose point it is changes. Publish the building afterwards. A finding with no fix named is a question for a person: set the class on the point, or move it with `move_points`.
+**Pick another** chooses a different fix than the one suggested. **Leave it** says the point is right as it is: it is not listed again.
 
-### Setpoints and their sensors
+### Setpoint not matched
 
-A loop's pumps often hold a differential pressure at two or three remote sensors, each with its own setpoint, and all of them are points of the loop. Brick puts them there and stops: nothing says setpoint 1A is the target for sensor 1A. A fault rule that compares what is measured with what was asked for has to guess from the names.
+A loop's pumps often hold a differential pressure at two or three remote sensors, each with its own setpoint, and Brick puts them all on the loop and stops: nothing says setpoint 1A is for sensor 1A. ASHRAE 223 says it with *has setpoint*, and Plenum keeps the same match between two points: this sensor, held to that setpoint. A setpoint is for one sensor; a sensor can have several (a zone temperature has a heating and a cooling setpoint).
 
-ASHRAE 223 says it with *has setpoint*, and Plenum keeps the same link between two points: this sensor, held to that setpoint. A setpoint is for one sensor; a sensor can have several (a zone temperature has a heating and a cooling setpoint).
+A setpoint is listed when no match says which sensor it is for and more than one of its owner's sensors fits it equally well. A setpoint that one sensor fits best is not listed: that pair is clear.
 
-The section lists each setpoint with no link where a reader could not pair it on its own: more than one of its owner's sensors fits it equally well (the same quantity, and as many words of its class in common). A setpoint that one sensor fits best is not listed: that pair is clear.
+- *Differential Pressure Setpoint 1A on AHU-1 is not matched to a sensor. Match it to Differential Pressure Sensor 1A?* **Match** matches it to the suggested sensor. **Pick another** chooses another of the sensors it could be for.
+- A sensor is suggested when the names pair them (the same qualifier after the type, 1A and 1A). A zone's temperature setpoint is never offered a discharge or supply air temperature sensor; when its owner, or the spaces it feeds, has exactly one zone air temperature sensor, that one is suggested. This goes by the points' Brick types, not their names.
+- Tick several setpoints and click **Match N ticked**, or **Match every suggested one** for every line that has a suggestion. **Undo** takes them all back.
 
-- A zone's temperature setpoint (occupied or unoccupied, heating or cooling) is never offered a discharge or supply air temperature sensor. When its owner has exactly one zone air temperature sensor among others, that one is suggested. When its owner has none and the spaces it feeds (a zone and its rooms) have exactly one, that one is suggested and the row is listed, since it is another owner's point. This goes by the points' Brick classes, not their names.
-- Otherwise a sensor is suggested when the names pair them: the same qualifier after the class, 1A and 1A.
+**Matched**, at the top right, lists the matches made. **Unmatch** takes one away; both points stay. A match reaches the analytics store at the building's next publish of point data: the setpoint's row in `point` carries `setpoint_for_id` and `setpoint_for_name`, and the ASHRAE 223 export writes it as `s223:hasSetpoint`.
 
-Each row has the sensors it could be for, with the suggested one chosen.
+### No unit
 
-- **Link** on a row links it to the sensor chosen.
-- Tick several rows (a row can be ticked once it has a sensor chosen) and click **Link N ticked**: it shows what it would do, then **Commit**.
-- **Link the N suggested setpoints** links every row that has a suggestion, the same way.
-- **Linked**, below, lists the links made. **Unlink** takes one away; both points stay.
+*Fan Speed on AHU-1 has no unit. Set it to %?* A number point with no unit. The unit box beside the line has Plenum's suggestion in it when there is one, and **Set** sets it. A unit is a label: nothing is converted. A unit is suggested only from what the model already says: the unit the other points of the same type on the same kind of equipment carry, or else the unit the other points of the same quantity carry (a temperature, a flow), and only when nearly all of them agree. Otherwise the box is empty: choose one.
 
-The link reaches the analytics store at the building's next publish of point data: the setpoint's row in `point` carries `setpoint_for_id` and `setpoint_for_name`. The ASHRAE 223 export writes it as `s223:hasSetpoint`. An assistant uses `setpoints_to_link` (short by default; `detail: true` for every candidate), `link_setpoints`, `setpoint_links` and `unlink_setpoint`; the command line `plenum setpoints list`, `plenum setpoints links`, `plenum setpoints link "<setpoint>" --sensor "<sensor>" --commit` and `plenum setpoints unlink "<setpoint>" --commit`.
+A point whose data is already going to the store is held when its unit is set, until the building's points are published again (Publish); the line says so.
+
+Some points rightly have no unit: a heating or cooling request, a count. **It has none** says so: the point is not listed again and is not counted under **No unit**. Nothing is sent to the store for this, and the point is not held. Plenum does not ask at all for a type that is a count by the Brick ontology (an occupancy count, a cycle count) or that was added saying it has none; the list says how many such points it left out.
+
+### Many alike
+
+Lines that are the same case, the same point on boxes of the same kind with the same suggestion, are one line: *and 107 more like it*. **Show them** lists each with its own buttons; the buttons on the line fix them all at once: **Change all N like this**, **Match all N like this**, **Set all N like this**, **They have none**, **Leave all N like this**.
+
+### Left as it is
+
+**Left as it is**, at the top right, lists the points someone left as they are and those someone said have no unit. **Ask again** puts one back on the list.
+
+An assistant reads the same list with `needs_attention`, answers "it has none" with `set_points` (`no_unit: true`), and uses `too_general`, `move_points`, `setpoints_to_link`, `link_setpoints`, `setpoint_links` and `unlink_setpoint` for the rest. The command line is `plenum points attention`, `plenum points set ID… --has-no-unit --commit`, `plenum setpoints list`, `plenum setpoints link "<setpoint>" --sensor "<sensor>" --commit` and `plenum setpoints unlink "<setpoint>" --commit`.
 
 ## Virtual points: a value worked out from other points
 

@@ -164,6 +164,51 @@ top (or every building).
   `link_setpoints`: how many and the first 20 pairs); `detail=true` gives
   the whole rows. The web page reads the whole rows, as before.
 
+**Needs attention, one list (0.45.4).** The owner's word on 0.45.3 with
+real data: better placed, but "Point class vs. name" and "Setpoints and
+their sensors" are new terms that will confuse people; make it easier. The
+two titled sections are replaced by one list of plain sentences for the
+building chosen, after Data quality's Clean tab: each line says what is
+wrong and asks the fix, the suggestion already chosen; one click fixes it;
+**Undo** takes back the last thing done.
+
+- Three kinds, with chips and counts: **Wrong type** (`too_general`),
+  **Setpoint not matched** (`setpoints_to_link`; the page says match and
+  unmatch, the ops, routes, CLI and MCP keep link) and **No unit**
+  (`model_points`' `no_unit` rule, new on this list). **Matched** and
+  **Left as it is** list what was answered, with **Unmatch** and **Ask
+  again**.
+- One request a building: `needs_attention` (route
+  `/api/points/attention`, MCP `needs_attention`, `plenum points
+  attention`) reads the points once and gives them to `too_general`,
+  `setpoints_to_link` and `setpoint_links`.
+- Alike lines are one line: the same point name and type on owners of the
+  same class with the same suggestion ("108 setpoints like this one", with
+  **Match all 108 like this** and **Show them**).
+- **Leave it** on a Wrong type line keeps the answer (`point_check_left`,
+  migration 0090; `leave_as_is`); `too_general` leaves such points out and
+  counts them as `left`.
+- A unit is suggested only from what the model already carries: the
+  commonest unit of the other points of the same class on owners of the
+  same class (at least two, three quarters agreeing), else of the same
+  Brick quantity (`brick_class.quantity`, read by `brick-load`; at least
+  three, three quarters agreeing; Brick's plain Dimensionless quantities
+  are no evidence). No suggestion otherwise.
+- Points that rightly have no unit: `point.no_unit` (a person's answer,
+  **It has none**, `set_point(s)(no_unit=True)`, `plenum points set
+  --has-no-unit`), and `brick_class.no_unit` (a count by the ontology, or an
+  owner's class added with `no_unit`). Neither is published nor changes the
+  setup hash, so neither holds the point. `model_points` gives each point
+  `unitless` ("point", "class" or null) and leaves both out of `no_unit` and
+  `missing="unit"`.
+- Every fix is undone with an existing operation: a class set back (and
+  the name), a point moved back and the part it made removed, a match
+  unmade (`unlink_setpoints`, several at once), the device's unit given
+  back, "has none" or "leave it" taken back.
+- The Ontology check's two lines read "N points may be the wrong type" and
+  "N setpoints are not matched to a sensor" and link to
+  `attention=type|setpoint` (`class` and `setpoints` still work).
+
 ### Virtual points
 
 - A list of the building's virtual points: name, formula, what it belongs

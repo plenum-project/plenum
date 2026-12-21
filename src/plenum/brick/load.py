@@ -17,6 +17,9 @@ from rdflib import OWL, RDF, RDFS, SKOS, Namespace, URIRef
 
 BRICK = Namespace("https://brickschema.org/schema/Brick#")
 REC = Namespace("https://w3id.org/rec#")
+TAG = Namespace("https://brickschema.org/schema/BrickTag#")
+QUDT = Namespace("http://qudt.org/schema/qudt/")
+DIMENSIONLESS = URIRef("http://qudt.org/vocab/quantitykind/Dimensionless")
 PREFIXES = {str(BRICK): "brick", str(REC): "rec"}
 
 KIND_ROOTS = [
@@ -245,7 +248,31 @@ def release_classes(g) -> tuple[str, dict[URIRef, dict], dict[URIRef, set[URIRef
     for c, row in classes.items():
         lineage = ancestors(c) | {c}
         row["kind"] = next((k for k, roots in KIND_ROOTS if lineage & roots), "Other")
+        quantity = g.value(c, BRICK.hasQuantity)
+        row["quantity"] = _last(quantity) if quantity is not None else None
+        row["no_unit"] = True if _is_count(g, c, quantity) else None
     return version, classes, parents
+
+
+def _last(iri: URIRef) -> str:
+    """`http://qudt.org/vocab/quantitykind/Temperature` -> `Temperature`."""
+    return str(iri).rstrip("/#").replace("#", "/").rsplit("/", 1)[-1]
+
+
+def _is_count(g, c: URIRef, quantity) -> bool:
+    """Whether the ontology says a class is a count, a number with no unit
+    (0.45.4): Brick gives it its Count tag (Occupancy Count Sensor, On Off
+    Cycle Count Sensor), or its quantity is one Brick defines as a kind of
+    Dimensionless with no unit it may be given (Occupancy Count). Brick's
+    Dimensionless quantity alone says nothing: Brick puts energy usage
+    sensors and deadband setpoints under it, and those have units."""
+    if (c, BRICK.hasAssociatedTag, TAG.Count) in g:
+        return True
+    if quantity is None or not str(quantity).startswith(str(BRICK)):
+        return False
+    return (quantity, SKOS.broader, DIMENSIONLESS) in g and not any(
+        g.objects(quantity, QUDT.applicableUnit)
+    )
 
 
 def _store_classes(
@@ -261,15 +288,16 @@ def _store_classes(
             """
             insert into brick_class
                 (iri, curie, local_name, label, kind, brick_version, deprecated, replaced_by,
-                 definition)
+                 definition, quantity, no_unit)
             values (%(iri)s, %(curie)s, %(local_name)s, %(label)s, %(kind)s, %(v)s,
-                    %(deprecated)s, %(replaced_by)s, %(definition)s)
+                    %(deprecated)s, %(replaced_by)s, %(definition)s, %(quantity)s, %(no_unit)s)
             on conflict (iri) do update set
                 curie = excluded.curie, local_name = excluded.local_name,
                 label = excluded.label, kind = excluded.kind,
                 brick_version = excluded.brick_version,
                 deprecated = excluded.deprecated, replaced_by = excluded.replaced_by,
-                definition = excluded.definition
+                definition = excluded.definition, quantity = excluded.quantity,
+                no_unit = excluded.no_unit
             """,
             [dict(row, v=version) for row in classes.values()],
         )

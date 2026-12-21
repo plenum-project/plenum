@@ -2,11 +2,10 @@
 
 The ontology check reads the whole model, spatial, mechanical and utilities, and lists what the ontology does not accept. The ontology Plenum follows is Brick; the box under **Brick** names the release it checks against.
 
-The page has five sections, each with a heading, one line on what it checks, then its release box (Brick and ASHRAE 223 only), its button and its results:
+The page has four sections, each with a heading, one line on what it checks, then its release box (Brick and ASHRAE 223 only), its button and its results:
 
 - **Brick**: is every class one Brick has, and is every link one Brick allows?
-- **Point class vs. name**: how many points have a class that says less than their name does, with a link to where they are fixed.
-- **Setpoints and their sensors**: how many setpoints have no sensor linked and could be for more than one, with a link to where they are linked.
+- **Points that need attention**: how many points may be the wrong type, and how many setpoints are not matched to a sensor, each with a link to where they are fixed.
 - **ASHRAE 223**: the same model, checked against Standard 223's rules, one building at a time.
 - **Read in a 223 file**: bring in a building handed over as a 223 model.
 
@@ -33,12 +32,12 @@ An approved deviation no longer counts as a violation. It is listed under the fi
 
 Only an operator or an admin runs the check and approves deviations.
 
-## Point class vs. name, and setpoints and their sensors
+## Points that need attention
 
-These two are work on points, so since 0.45.3 they are done on **Data integration**, on the **Points** tab, under **Needs attention**. This page keeps a line for each with its count over every building. **Open on Data integration** opens the section there, for every building.
+Checking what each point is, against its name, and which sensor each setpoint is for, is work on points, so it is done on **Data integration**, on the **Points** tab, under **Needs attention** (0.45.3; one list of sentences since 0.45.4). This page keeps two lines with their counts over every building. **Open on Data integration** opens the list there, for every building.
 
-- **Point class vs. name** counts the points whose class says less than their names do: a valve's command left on its box, or a device name that says flow on a point classed as a valve.
-- **Setpoints and their sensors** counts the setpoints with no link to the sensor they are for, where a reader could not pair them on its own, and how many setpoints are linked.
+- *N points may be the wrong type*: points whose type says less than their names do, such as a valve's command left on its box, or a device name that says flow on a point set as a temperature sensor. A point someone left as it is is not counted.
+- *N setpoints are not matched to a sensor*: setpoints a reader could not pair with their sensor on its own, and how many setpoints are matched.
 
 What each finds and how to fix it is in Data integration's help.
 

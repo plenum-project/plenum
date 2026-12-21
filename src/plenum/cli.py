@@ -2603,6 +2603,7 @@ def cmd_points(args: argparse.Namespace) -> int:
                 args.points,
                 brick_class=args.brick_class,
                 unit=args.unit,
+                no_unit=args.no_unit,
                 by=args.by or "cli",
                 commit=args.commit,
             )
@@ -2614,6 +2615,28 @@ def cmd_points(args: argparse.Namespace) -> int:
                 r.problems,
             )
             return 0 if r.ok else 1
+        if args.action == "attention":
+            a = ops.needs_attention(conn, args.building)
+            lines = []
+            for g in a.groups:
+                first = g.lines[0]
+                more = f" (and {len(g.lines) - 1} more like it)" if len(g.lines) > 1 else ""
+                why = f" [{first.suggest['why']}]" if g.kind == "unit" and first.suggest else ""
+                lines.append(f"{first.text} {first.ask}{why}{more}")
+            if a.ok:
+                c = a.counts
+                lines.append(
+                    f"{c.get('type', 0)} may be the wrong type, {c.get('setpoint', 0)} "
+                    f"setpoint(s) not matched to a sensor, {c.get('unit', 0)} with no unit"
+                    + (
+                        f"; {a.not_asked} counted that have no unit by nature"
+                        if a.not_asked
+                        else ""
+                    )
+                    + (f"; {len(a.left)} left as they are" if a.left else "")
+                )
+            _emit(args, a, "\n".join(lines), a.problems)
+            return 0 if a.ok else 1
         if args.action == "history":
             h = ops.point_history(conn, args.point)
             lines = []
@@ -4554,7 +4577,12 @@ def main(argv: list[str] | None = None) -> int:
     e = ps.add_parser("list", help="the model points of a building (or of every building)")
     e.add_argument("building", nargs="?", help="a building's id or name")
     e.add_argument("--query", help="only points whose name, owner or device holds this")
-    e.add_argument("--no-unit", action="store_true", help="only number points with no unit")
+    e.add_argument(
+        "--no-unit",
+        action="store_true",
+        help="only number points with no unit (not those that have none by nature or were "
+        "said to have none)",
+    )
     e.add_argument(
         "--compact", action="store_true", help="each point's id, name, class and unit only"
     )
@@ -4563,8 +4591,26 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("points", nargs="+", help="model point ids")
     e.add_argument("--class", dest="brick_class")
     e.add_argument("--unit", help="a label: it converts nothing (see: points adjust)")
+    e.add_argument(
+        "--has-no-unit",
+        dest="no_unit",
+        action="store_const",
+        const=True,
+        help="they rightly have no unit (a request count): not listed as missing one",
+    )
+    e.add_argument(
+        "--ask-unit-again",
+        dest="no_unit",
+        action="store_const",
+        const=False,
+        help="take back --has-no-unit",
+    )
     e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
     e.add_argument("--by")
+    e = ps.add_parser(
+        "attention", help="what wants a person on a building's points, as Data integration lists it"
+    )
+    e.add_argument("building", nargs="?", help="a building's id or name; none is every building")
     e = ps.add_parser(
         "adjust", help="multiply, divide, add to or convert the number a point's device sends"
     )

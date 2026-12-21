@@ -29,7 +29,7 @@ import NamePoints from "../NamePoints";
 import PointDetail from "../PointDetail";
 import VirtualPoints from "./VirtualPoints";
 import ClassPicker from "../ClassPicker";
-import NeedsAttention, { type Attention } from "../NeedsAttention";
+import NeedsAttention, { attentionFrom, type Attention } from "../NeedsAttention";
 import UnitPicker from "../UnitPicker";
 import { ClassIcon } from "../icons";
 
@@ -46,9 +46,10 @@ import { ClassIcon } from "../icons";
 //           off its owner.
 //   Points  every point of the building in one table, to find the ones with
 //           no unit and to give several the same class or unit. Above it,
-//           Needs attention (0.45.3): Point class vs. name, and Setpoints and
-//           their sensors, moved here from the Ontology check, which links
-//           to them as ?tab=points&attention=class|setpoints.
+//           Needs attention (0.45.4): one list of sentences, each with its
+//           fix (wrong type, setpoint not matched, no unit). The Ontology
+//           check links to it as ?tab=points&attention=type|setpoint (the
+//           0.45.3 class|setpoints still work).
 //
 // A point's own panel (name, unit, how its value is adjusted or converted,
 // where it is read from) opens in either.
@@ -189,11 +190,8 @@ export default function DataIntegration() {
     const was = params.get("tab") ?? localStorage.getItem(TAB_KEY);
     return was === "points" || was === "virtual" ? was : "bind";
   });
-  // the Needs attention section a link opens (0.45.3)
-  const attention: Attention | null = (() => {
-    const a = params.get("attention");
-    return a === "class" || a === "setpoints" ? a : null;
-  })();
+  // the part of Needs attention a link opens (0.45.3; 0.45.4: one list)
+  const attention: Attention | null = attentionFrom(params.get("attention"));
   const [data, setData] = useState<MechanicalResult | null>(null);
   const [spaces, setSpaces] = useState<Target[]>([]);
   const [meters, setMeters] = useState<Meter[]>([]);
@@ -676,7 +674,7 @@ export default function DataIntegration() {
     const f = q.trim().toLowerCase();
     return (list?.points ?? []).filter(
       (p) =>
-        (!noUnit || (!p.unit && p.kind === "number")) &&
+        (!noUnit || (!p.unit && p.kind === "number" && !p.unitless)) &&
         (!device || p.device === device) &&
         (!f || [p.name, p.owner, p.device, p.device_name, p.class_label].some((v) => (v ?? "").toLowerCase().includes(f))),
     );
@@ -723,7 +721,7 @@ export default function DataIntegration() {
                 </option>
               ))}
             </select>
-            <label className="row" style={{ gap: 6 }} data-tip="only the points with no unit">
+            <label className="row" style={{ gap: 6 }} data-tip="only the number points with no unit, leaving out counts and those said to have none">
               <input type="checkbox" checked={noUnit} onChange={(e) => setNoUnit(e.target.checked)} />
               No unit{list?.no_unit ? ` (${list.no_unit})` : ""}
             </label>
@@ -815,7 +813,18 @@ export default function DataIntegration() {
                         {p.owner} <span className="cls">{p.owner_kind}</span>
                       </td>
                       {scope ? null : <td>{p.building}</td>}
-                      <td>{p.unit ?? (p.kind === "number" ? <span className="pill advisory">no unit</span> : <span className="muted">{p.kind}</span>)}</td>
+                      <td>
+                        {p.unit ??
+                          (p.kind !== "number" ? (
+                            <span className="muted">{p.kind}</span>
+                          ) : p.unitless ? (
+                            <span className="muted" data-tip={p.unitless === "class" ? "a count: its type has no unit" : "someone said it has no unit (Needs attention, Left as it is)"}>
+                              none
+                            </span>
+                          ) : (
+                            <span className="pill advisory">no unit</span>
+                          ))}
+                      </td>
                       <td>{p.adjustment ?? <span className="muted">as sent</span>}</td>
                       <td>{p.device ?? ""}</td>
                       <td>{p.device_name ?? ""}</td>
