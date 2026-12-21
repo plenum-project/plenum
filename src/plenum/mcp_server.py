@@ -647,15 +647,21 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=WRITE,
         description=(
-            "Load Brick's classes into the class table: the copy packaged with the 'brick' "
-            "extra, or `file` — a Brick.ttl from Brick's releases page, for a release newer "
-            "than the packaged copy. Adds and updates classes; never removes one."
+            "Load Brick's classes into the class table: `file`, a Brick.ttl from Brick's "
+            "releases page; or `packaged=true`, the copy packaged with the 'brick' extra. "
+            "With neither, works out again what Plenum takes from the Brick already loaded, "
+            "from the copy it kept (no file needed). Adds and updates classes; never removes one."
         ),
     )
     @guard_direct
-    def brick_load(file: str | None = None) -> dict[str, Any]:
+    def brick_load(file: str | None = None, packaged: bool = False) -> dict[str, Any]:
+        from plenum.brick.load import RefreshError
+
         with db() as conn:
-            return ops.brick_load(conn, file).to_dict()
+            try:
+                return ops.brick_load(conn, file, packaged=packaged).to_dict()
+            except RefreshError as exc:
+                raise ToolError(str(exc)) from exc
 
     @server.tool(
         annotations=WRITE,
@@ -1601,13 +1607,13 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "a check is for a reading that is not a faithful record."
             " A check that LEARNS what is usual for each point takes no condition: give "
             "`method` and `level` instead. `method`: `unusual` (an hour far from what the "
-            "point read in the two weeks before), `pattern` (an hour far from what it reads "
-            "at that time of the week: a fan running at night) or `shift` (two days running "
-            "at a new level: a sensor that drifted, a setpoint changed). `level`: `low`, "
-            "`normal` or `high`, how readily it flags. `least` (optional) is the smallest "
-            "difference from what is usual worth a finding, in the point's own unit (2: two "
-            "degrees); use it when a look lists moves nobody would care about. Its group is "
-            "a Brick point class or "
+            "point read at that time of day in the two weeks before), `pattern` (an hour far "
+            "from what it reads at that time of the week: a fan running at night) or `shift` "
+            "(two days running at a new level: a sensor that drifted, a setpoint changed). "
+            "`level`: `low`, `normal` or `high`, how readily it flags. `least` (optional) is "
+            "how far outside the usual range a reading must be to be a finding, from the "
+            "range's nearest edge, in the point's own unit (2: two degrees); use it when a "
+            "look lists moves nobody would care about. Its group is a Brick point class or "
             "one point, never a kind of value; `minutes` are whole hours (120 when not said; "
             "`shift` takes none). It reads only numbers that are not counters, looks once an "
             "hour is over (a day, for `shift`), and leaves a point alone until it has days of"

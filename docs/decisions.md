@@ -5234,3 +5234,77 @@ got there.
     starts only the services named and what they depend on, and Plenum
     does not depend on the store). `--profile analytics` names no service
     now and is accepted silently, so older instructions still work.
+
+- **2026-12-21, 0.46.0 (same release): `plenum upgrade`; Brick worked out
+  again with no file; names with two spaces in a formula; learned checks
+  by time of day.**
+  - `plenum upgrade` (the owner asked for one command). It does the
+    runbook's steps, in its order, from `ops/upgrade.py`, which imports
+    nothing else of Plenum so that an older install's interpreter can run
+    it. A dry run unless `--commit`, as `restore`, `brick-upgrade` and
+    `publish changed` are: an upgrade is a step on the host, not a load a
+    person types to write. The release is read from GitHub's releases API
+    of the repository in the package's metadata, with the standard
+    library (it honours HTTPS_PROXY); no dependency was added. GitHub
+    publishes each asset's sha256 (`digest`), so that is checked;
+    `--from FOLDER` checks names and the version inside each wheel, and
+    passes the folder to pip as `--find-links`. The extras whose libraries
+    are all installed are named again, so they move to the tested
+    versions; `dev` never.
+  - `plenum migrate` runs as a new process of the new code (the running
+    interpreter, `-c "from plenum.cli import main"`), never in the
+    process that imported the old modules.
+  - Restarts use `sudo -n` (or none as root): the command must never wait
+    for a password. What it may not do is "by hand", with the command,
+    and the exit code is 2. A node venv that another user owns is the
+    same. The node's driver is not restarted by it: that stops sampling
+    and has the BACnet proxy step (8.3), and the node packages change
+    rarely; a note says when to. Service names are the runbook's and can
+    be changed (`--service`, `--node-service`, environment variables).
+  - Going back is refused unless `--force`: migrations only go forward.
+    In a container it refuses and gives `docker compose pull && docker
+    compose up -d`. An editable install (a clone) is refused.
+  - No MCP tool and no web route: an upgrade replaces the code that would
+    be serving the call, and is an action of the host's operator, in a
+    shell, with the host's rights.
+  - It cannot be tested end to end before a release exists that has it.
+    What was run: its tests with a fake release and a fake runner; its
+    dry run against the repository's latest release (0.45.4); and a real
+    upgrade of a throwaway venv from the 0.45.3 wheel to 0.45.4 (migration
+    0090 applied by the new code), restart skipped, driven by this
+    release's module.
+  - Brick worked out again with no file. The loaded release file was
+    already kept, compressed, with its sha256 (`brick_release`, 0.11.7);
+    the classes alone are not enough, since quantities and count tags are
+    triples of the release. So no migration: `plenum brick-load` with no
+    file re-derives from the kept copy, and `plenum migrate` does it when
+    `brick.load.DERIVED` (the Plenum version that last changed what is
+    derived; now 0.45.4) differs from the stamp kept in `setting`
+    (`brick_derived`), written by every load. A database with no stamp is
+    worked out once. Where no copy is kept, the packaged copy is used only
+    if it is the same version and has every class of that version that
+    was loaded (else loading it would drop the published release's own
+    subclass edges); then Brick's release file of that version from
+    github.com, checked the same way and kept. A failure there never fails
+    the migration: it is said, with what to do. `plenum brick-load` with
+    no file used to load the packaged copy and drop the kept file; that is
+    `--packaged` now.
+  - Names in `[..]`. The formula parser folds the spaces inside brackets,
+    so a name with two in a row never matched. Names are now compared
+    folded (and without case) wherever a `[..]` is resolved: virtual
+    points (`_find`, `_owners_called`, how an owner is written), templates
+    and written checks. And changing only `missing` keeps the formula and
+    its inputs by id, as stored: a setting must not depend on names being
+    found again.
+  - Learned checks, `least`: measured from the nearest edge of the band a
+    finding shows (`greatest(lo - m, m - hi)`), for `unusual`, `pattern`
+    and `shift`; the owner reads the band, and a reading 0.09 outside it
+    was flagged with least 2.
+  - `unusual` by time of day: compared with the same hour and the hour
+    either side over the same two weeks, widened to three either side
+    when those are fewer than 15; still 72 hours in all before a point is
+    looked at. It stays one query per check and building: the hours of a
+    day are picked from the same array of hourly medians. A point that
+    warms every morning is no longer flagged for it; a reading normal for
+    the day and not for the hour now is (as `pattern` already did by the
+    week).

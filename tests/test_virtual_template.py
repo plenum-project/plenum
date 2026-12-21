@@ -269,3 +269,22 @@ def test_what_a_formula_can_name_on_a_kind_of_equipment(bound):  # noqa: F811
     again = ops.virtual_template_points(db, "test:Box")
     assert "Zone Temperature Error" not in {p["text"] for p in again["points"]}
     assert not ops.virtual_template_points(db, "test:Nothing")["ok"]
+
+
+def test_a_point_named_with_two_spaces_is_found(bound):  # noqa: F811
+    """The parser folds the spaces inside [..] (0.46.0): a point whose name
+    has two in a row is still the one a template names."""
+    _kind(bound)
+    db = bound["db"]
+    with db.cursor() as cur:
+        cur.execute(
+            "update entity e set name = 'Room  Temp' from point p, brick_class c "
+            "where p.id = e.id and p.equipment_id = %s and c.iri = e.brick_class "
+            "and c.label = %s",
+            (bound["vav"], ZAT),
+        )
+        assert cur.rowcount == 1
+    db.commit()
+    r = _template(bound, formula=f"[Room Temp] - [{ZSP}]")
+    assert r.ok, r.problems
+    assert _states(r)["VAV-201"] == "will"

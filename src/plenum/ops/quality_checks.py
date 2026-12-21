@@ -117,7 +117,7 @@ class Check:
     time_zone: str | None = None  # where its hour and weekday are read
     method: str | None = None  # a check that learns (`quality_learn.METHODS`): no condition
     level: str | None = None  # low | normal | high: how readily it flags
-    least: float | None = None  # a check that learns: nearer to usual than this is nothing
+    least: float | None = None  # a check that learns: less than this outside usual is nothing
     group: str = ""  # as it is asked for
     group_words: str = ""
     words: str = ""  # the condition, and how long, as a sentence
@@ -232,6 +232,11 @@ def _in_group(c: Check, p: quality._Point, above: dict[str, int]) -> bool:
     return c.class_curie in above
 
 
+def _fold(text: str | None) -> str:
+    """A name as a [..] in a formula reads it: spaces folded, case ignored."""
+    return " ".join((text or "").split()).lower()
+
+
 def _named(cur: psycopg.Cursor, name: str) -> str | None:
     """A [name] as a Brick point class, when it is one."""
     try:
@@ -265,8 +270,9 @@ def members(
         partners = []
         for name, curie in zip(f.refs, classes, strict=True):
             near = [q for q in by_owner.get(p.owner_id or "", []) if q.id != p.id]
-            # its name first: a person who typed a point's name means that point
-            got = [q for q in near if q.name.lower() == name.lower()]
+            # its name first: a person who typed a point's name means that point.
+            # Spaces folded: the parser folds them inside [..] (0.46.0)
+            got = [q for q in near if _fold(q.name) == _fold(name)]
             if not got and curie:
                 got = [q for q in near if curie in above.get(q.cls, {})]
             if len(got) != 1:
@@ -697,9 +703,9 @@ def set_quality_check(
     `level` (`low`, `normal`, `high`: how readily it flags) and leave
     `condition` empty. Its group is a Brick point class or one point, and
     its `minutes` are whole hours (two hours when not said). `least` is
-    the smallest difference from what is usual worth a finding, in the
-    point's own unit (2: two degrees); without it Plenum's own floor
-    decides."""
+    how far outside the usual range a reading must be to be a finding,
+    from the range's nearest edge (0.46.0), in the point's own unit (2:
+    two degrees); without it Plenum's own floor decides."""
     result = CheckResult()
     name = " ".join((name or "").split())
     if not 1 <= len(name) <= 80:

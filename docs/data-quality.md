@@ -328,10 +328,20 @@ point's own history:
 
 | `method` | On the page | What it flags | Compared with | History it needs |
 |---|---|---|---|---|
-| `unusual` | readings far from what the point has read lately | an hour outside the middle half of the comparison, by k of its width | the hours of the two weeks before | 72 hours |
+| `unusual` | readings far from what the point has read lately | an hour outside the middle half of the comparison, by k of its width | the same hour of the day, and the hour either side, in the two weeks before (0.46.0; widened to three hours either side when those are fewer than 15) | 72 hours, and 15 at that time of day |
 | `pattern` | readings that are wrong for the time of the week | an hour more than k spreads from the middle of the comparison | the same hour of the week, and the hour either side, in the four weeks before | 6 such hours (two weeks) |
 | `shift` | a point that moved to a new level and stayed | a day and the day before, both more than k spreads the same side of the middle | the fourteen days before those two | 7 days |
 
+- **The same hours of the day (0.46.0).** `unusual` compared an hour
+  with every hour of the two weeks before, so a daily routine (rooms
+  warming from 7 to 10 every morning) was flagged every day where the
+  rest of the day is cooler. It now compares with the same hour of the
+  day and the hour either side, over the same two weeks (up to 42 hours);
+  where those are fewer than 15 (a point that reports only some hours,
+  or has a hole), three hours either side; with fewer still the hour is
+  left alone. Hours are UTC, and the hour either side takes up a change
+  of clocks. It is still worked out in the one query a check and a
+  building.
 - **How.** A point's good samples (`quality IS NULL`) are put into hours
   (UTC days for `shift`), each by its median, so one odd sample is
   nothing. A spread is the interquartile range of what is compared with.
@@ -356,10 +366,13 @@ point's own history:
   four weeks' spread and gains the second floor.
 - **The least that matters (0.38.0).** A check may carry `least`
   (`quality_check.least`, migration 0082): an hour (a day) must also be
-  that far from the middle of what is usual, in the point's own unit.
+  that far outside the usual band, in the point's own unit. From 0.46.0
+  it is measured from the band's nearest edge, the band a finding shows
+  ("where 60 to 78 is usual"); 0.38.0 measured it from the band's middle,
+  so a reading a hair outside the band was flagged with `least` 2.
   It is the owner's number where Plenum's floor is not theirs: `--least`
   in the shell, `least` on the tools and routes, "and only when it
-  differs from usual by at least" on the page. A class whose points are
+  is outside the usual range by at least" on the page. A class whose points are
   in several units should be narrowed to one unit first.
 - **A learned check is a saved check.** A row of `quality_check` with a
   `method` and a `level` and an empty condition (migration 0081). It is

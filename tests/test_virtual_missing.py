@@ -238,6 +238,71 @@ def test_many_points_switch_at_once_usage_only_and_a_dry_run_first(usage, tmp_pa
     assert not ops.set_virtual_missing(db, "never").ok
 
 
+def test_an_owner_named_with_two_spaces_is_not_skipped(usage):
+    """Found on a real install (0.46.0): a usage total reading another
+    meter's points, whose name has two spaces in a row, was skipped by
+    `plenum virtual missing gap`. The formula parser folds the spaces inside
+    [..], and then the name no longer matched. Switching `missing` keeps the
+    inputs as they are, by id; and a [..] name matches whatever its spaces."""
+    db = usage
+    site = ops.create(db, "Campus", "rec:Site", commit=True).target.id
+    building = ops.create(db, "Building A", "rec:Building", site, commit=True).target.id
+    sub = ops.add_equipment(db, "Meter  A", located_in=building, commit=True).target.id
+    total = ops.add_equipment(db, "Main Meter", located_in=building, commit=True).target.id
+    with db.cursor() as cur:
+        cur.execute("select iri from brick_class where curie = 'brick:Active_Energy_Sensor'")
+        energy = cur.fetchone()[0]
+        made = []
+        for name in ("Energy  A", "Energy B"):
+            cur.execute(
+                "insert into entity (kind, brick_class, name, origin) "
+                "values ('point', %s, %s, 'operator') returning id::text",
+                (energy, name),
+            )
+            made.append(cur.fetchone()[0])
+            cur.execute(
+                "insert into point (id, equipment_id, kind, unit, topic) "
+                "values (%s, %s, 'number', 'kWh', %s)",
+                (made[-1], sub, f"t/{name}"),
+            )
+    db.commit()
+    # written by id, as Add a point does
+    r = ops.set_virtual_point(
+        db, owner=total, brick_class="brick:Energy_Sensor", name="Usage Total",
+        formula=f"[{made[0]}] + [{made[1]}]", step_s=3600, missing="carry", commit=True,
+    )  # fmt: skip
+    assert r.ok, r.problems
+    pid = r.target.id
+    # the names as kept, two spaces and all, resolve again
+    again = ops.set_virtual_point(db, pid, formula=r.after["formula"], step_s=1800, commit=True)
+    assert again.ok, again.problems
+    # typed with one space, they are found too
+    typed = ops.set_virtual_point(
+        db, pid, formula="[Meter A: Energy A] + [Meter A: Energy B]", step_s=3600, commit=True
+    )
+    assert typed.ok, typed.problems
+
+    m = ops.set_virtual_missing(db, "gap", building, commit=True)
+    assert m.skipped == [] and [p["id"] for p in m.points] == [pid], m.skipped
+    assert _missing(db, pid) == "gap"
+    with db.cursor() as cur:
+        cur.execute("select inputs::text[] from virtual_point where point_id = %s", (pid,))
+        assert cur.fetchone()[0] == made
+    db.rollback()
+    # names changed since so that they no longer read back (both inputs now
+    # write the same): switching it back keeps the inputs by id all the same
+    with db.cursor() as cur:
+        cur.execute("update entity set name = 'Energy A' where id = any(%s::uuid[])", (made,))
+    db.commit()
+    assert not ops.set_virtual_point(db, pid, step_s=900).ok  # a new draft cannot
+    back = ops.set_virtual_point(db, pid, missing="carry", commit=True)
+    assert back.ok and _missing(db, pid) == "carry", back.problems
+    with db.cursor() as cur:
+        cur.execute("select inputs::text[] from virtual_point where point_id = %s", (pid,))
+        assert cur.fetchone()[0] == made
+    db.rollback()
+
+
 def _missing(db, pid):
     with db.cursor() as cur:
         cur.execute("select missing from virtual_point where point_id = %s", (pid,))

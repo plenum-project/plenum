@@ -918,7 +918,7 @@ class QualityCheckSetIn(BaseModel):
     time_zone: str | None = None  # where hour and weekday are read
     method: str | None = None  # 0.37.0: a check that learns, in place of a condition
     level: str | None = None
-    least: float | None = None  # 0.38.0: nearer to usual than this is nothing
+    least: float | None = None  # 0.38.0: less than this outside the usual range is nothing
     off: bool = False
     commit: bool = False
 

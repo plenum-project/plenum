@@ -16,7 +16,7 @@ your task needs; you do not need all of it.
 | Explain what Plenum is | `README.md`, then `docs/architecture.md` |
 | Show someone Plenum quickly | `docs/docker.md`: `docker compose up` in a clone starts Plenum, Postgres, ClickHouse and the sample building with made-up values, and prints a sign-in. The agent and the Ask page need the person's own model API key (Settings, Model connection). Without Docker, `docs/demo.md`: `plenum demo --commit` in an empty database, then `plenum web` |
 | Install it for someone | `docs/deploy.md` (what runs where), then `docs/runbook.md` sections 1 to 5a. The commands are meant to be run as written. |
-| Upgrade an install | `CHANGELOG.md`, then the Upgrading section at the end of `docs/runbook.md`: one row per release with what it needs |
+| Upgrade an install | `CHANGELOG.md`, then the Upgrading section at the end of `docs/runbook.md`: `plenum upgrade` (from 0.46.0; a dry run unless `--commit`), and one row per release with what it needs |
 | Back up or restore an install | `docs/runbook.md` section 11, then `docs/backup.md` for what the file does not hold |
 | Add live data (devices, points) | `docs/runbook.md` section 8; `node/credentials/README.md` and `node/distech/README.md` for what is installed on a node |
 | Publish to the analytics store | `docs/runbook.md` section 9, `docs/publish.md` |

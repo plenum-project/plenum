@@ -1,14 +1,21 @@
 """Load the Brick release (with bundled REC) into `brick_class` / `brick_subclass`.
 
-The source of truth is the ontology shipped inside the `brickschema` package,
-not anything typed by hand. Re-running upserts: a Brick upgrade is `pip
-install -U brickschema && plenum brick-load`.
+The source of truth is a Brick release, not anything typed by hand: the copy
+shipped inside the `brickschema` package, or a release file, which is kept in
+`brick_release`. Re-running upserts.
+
+What Plenum works out of the ontology (a class's kind, its quantity, whether
+it is a count) can grow in a release of Plenum. `refresh` works it out again
+from the Brick already loaded, with no file to hand (0.46.0), and
+`ops.migrate` does that by itself when `DERIVED` moved since the last load.
 """
 
 from __future__ import annotations
 
 import gzip
 import hashlib
+import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +43,18 @@ class LoadStats:
     classes: int
     subclass_edges: int
     deprecated: int
+    source: str = ""  # which Brick, in words (`refresh`)
+
+
+# What Plenum works out of a Brick release, by the Plenum release that last
+# changed it. Move it when `release_classes` derives something new, so that
+# `plenum migrate` (and `plenum upgrade`) works it out again from the Brick
+# already loaded: 0.45.4 kept each class's quantity and whether it is a count.
+DERIVED = "0.45.4"
+DERIVED_SETTING = "brick_derived"
+
+# Brick's own release files (github.com/BrickSchema/Brick/releases), by version
+BRICK_RELEASE_URL = "https://github.com/BrickSchema/Brick/releases/download/v{version}/Brick.ttl"
 
 
 def _curie(iri: URIRef) -> str | None:
@@ -314,6 +333,7 @@ def load_ontology(conn: psycopg.Connection, path: str | Path | None = None) -> L
     edges = _store_classes(conn, version, classes, parents)
     _keep_release(conn, path, version)
     _add_starter_classes(conn)
+    _mark_derived(conn)
     conn.commit()
     return LoadStats(
         brick_version=version,
@@ -341,9 +361,173 @@ def load_release(
         cur.execute("delete from brick_release")
         _insert_release(cur, version, source, raw, by, previous, summary)
     _add_starter_classes(conn)
+    _mark_derived(conn)
     return LoadStats(
         brick_version=version,
         classes=len(classes),
         subclass_edges=edges,
         deprecated=sum(1 for r in classes.values() if r["deprecated"]),
+    )
+
+
+# --- working it out again, with no file to hand (0.46.0) -------------------
+
+
+class RefreshError(RuntimeError):
+    """The Brick in use could not be found again; the message says what to do."""
+
+
+def _mark_derived(conn: psycopg.Connection) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "insert into setting (key, value) values (%s, %s) "
+            "on conflict (key) do update set value = excluded.value, updated_at = now()",
+            (DERIVED_SETTING, DERIVED),
+        )
+
+
+# The migrations seed a few dozen classes so that a model can be started
+# before Brick is loaded; a Brick release has well over a thousand.
+_LOADED_AT_LEAST = 500
+
+
+def loaded_version(conn: psycopg.Connection) -> str | None:
+    """The Brick version most of the loaded classes carry, or None when no
+    Brick release is loaded. Classes are never removed, so a class an older
+    release had and a newer one dropped keeps the older version: the most is
+    the one loaded last."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "select brick_version, count(*) from brick_class where brick_version <> 'owner' "
+            "group by brick_version order by count(*) desc, brick_version desc"
+        )
+        rows = cur.fetchall()
+    if sum(n for _, n in rows) < _LOADED_AT_LEAST:
+        return None
+    return rows[0][0]
+
+
+def needs_refresh(conn: psycopg.Connection) -> bool:
+    """Whether Brick is loaded and was last worked out by an older Plenum
+    than `DERIVED` says. Writes nothing."""
+    if loaded_version(conn) is None:
+        return False
+    with conn.cursor() as cur:
+        cur.execute("select value from setting where key = %s", (DERIVED_SETTING,))
+        row = cur.fetchone()
+    return row is None or row[0] != DERIVED
+
+
+def _missing_classes(conn: psycopg.Connection, version: str, classes: dict) -> list[str]:
+    """The loaded classes of `version` that `classes` does not have: a copy
+    that lacks any is not the release that was loaded."""
+    with conn.cursor() as cur:
+        cur.execute(
+            "select curie from brick_class where brick_version = %s and iri <> all(%s) "
+            "order by curie",
+            (version, [str(c) for c in classes]),
+        )
+        return [r[0] for r in cur.fetchall()]
+
+
+def fetch_release(version: str, timeout: float = 60) -> bytes:
+    """Brick's own release file of `version`, from its releases on GitHub.
+    Honours HTTPS_PROXY. Raises OSError when it cannot be reached."""
+    url = BRICK_RELEASE_URL.format(version=version)
+    req = urllib.request.Request(url, headers={"User-Agent": "plenum"})  # noqa: S310 - https
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - a fixed https address
+        return resp.read()
+
+
+def refresh(conn: psycopg.Connection, fetch: Callable[[str], bytes] | None = None) -> LoadStats:
+    """Work out again what Plenum derives from the Brick already loaded, with
+    no file to hand. Commits. In order:
+
+    1. the release file kept when it was loaded (`brick_release`), checked
+       against the sha256 kept with it;
+    2. where none is kept (the packaged copy was loaded, or a file before
+       0.11.7), the copy packaged with brickschema, if it is the same version
+       and has every class that was loaded;
+    3. else Brick's own release file of that version from github.com
+       (`fetch`), checked the same way, and kept from then on.
+
+    Raises RefreshError, saying what to do, when none of them will serve."""
+    version = loaded_version(conn)
+    if version is None:
+        raise RefreshError("no Brick is loaded yet: run `plenum brick-load` to load it")
+    with conn.cursor() as cur:
+        cur.execute("select version, source, sha256, turtle, loaded_at::date from brick_release")
+        kept = cur.fetchone()
+    if kept is not None and kept[3] is not None:
+        kept_version, source, sha, turtle, loaded = kept
+        raw = gzip.decompress(bytes(turtle))
+        if sha and hashlib.sha256(raw).hexdigest() != sha:
+            raise RefreshError(
+                f"the kept copy of {source} does not match the sha256 kept with it: "
+                "load the file again with `plenum brick-load --file Brick.ttl`"
+            )
+        words = f"the copy of {source} kept when it was loaded ({loaded})"
+        found_version, classes, parents = release_classes(parse_release(raw, source))
+        return _rederive(conn, found_version, classes, parents, words)
+
+    tried: list[str] = []
+    try:
+        import brickschema  # noqa: F401 - the 'brick' extra
+    except ImportError:
+        tried.append("the copy packaged with brickschema is not installed (the 'brick' extra)")
+    else:
+        found_version, classes, parents = release_classes(_ontology(None))
+        missing = _missing_classes(conn, version, classes) if found_version == version else []
+        if found_version == version and not missing:
+            words = f"the copy packaged with brickschema (Brick {version})"
+            return _rederive(conn, version, classes, parents, words)
+        tried.append(
+            f"the packaged copy is Brick {found_version}"
+            + (f" without {len(missing)} of the classes loaded" if missing else "")
+        )
+
+    url = BRICK_RELEASE_URL.format(version=version)
+    try:
+        raw = (fetch or fetch_release)(version)
+    except OSError as exc:
+        reason = getattr(exc, "reason", None) or exc
+        raise RefreshError(
+            f"Brick {version} was loaded from a file Plenum did not keep, and "
+            + "; ".join(tried)
+            + f". Fetching it from {url} failed ({reason}). Download that file on a "
+            "machine that can, copy it here and run `plenum brick-load --file Brick.ttl`."
+        ) from exc
+    source = f"Brick.ttl (v{version}, github.com/BrickSchema/Brick)"
+    found_version, classes, parents = release_classes(parse_release(raw, source))
+    missing = _missing_classes(conn, version, classes)
+    if found_version != version or missing:
+        raise RefreshError(
+            f"the file at {url} is Brick {found_version or 'of no version'}"
+            + (f" and lacks {', '.join(missing[:5])}" if missing else "")
+            + ": it is not the release that was loaded. Load the file you used with "
+            "`plenum brick-load --file Brick.ttl`."
+        )
+    with conn.cursor() as cur:
+        cur.execute("delete from brick_release")
+        _insert_release(cur, version, source, raw)
+    return _rederive(conn, version, classes, parents, f"{source}, fetched and kept")
+
+
+def _rederive(
+    conn: psycopg.Connection,
+    version: str,
+    classes: dict,
+    parents: dict,
+    words: str,
+) -> LoadStats:
+    edges = _store_classes(conn, version, classes, parents)
+    _add_starter_classes(conn)
+    _mark_derived(conn)
+    conn.commit()
+    return LoadStats(
+        brick_version=version,
+        classes=len(classes),
+        subclass_edges=edges,
+        deprecated=sum(1 for r in classes.values() if r["deprecated"]),
+        source=words,
     )

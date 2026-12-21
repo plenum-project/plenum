@@ -32,6 +32,10 @@ from plenum.ops.settings import get_setting
 class MigrateResult(Result):
     applied: list[str] = field(default_factory=list)
     current: list[str] = field(default_factory=list)
+    # Brick worked out again from the copy in use (0.46.0): what was used, in words
+    brick_refreshed: str | None = None
+    # ... or why it could not be, and what to do; the migrations still stand
+    brick_problem: str | None = None
 
 
 def migrate(conn: psycopg.Connection) -> MigrateResult:
@@ -43,7 +47,22 @@ def migrate(conn: psycopg.Connection) -> MigrateResult:
 
     if ensure_loaded(conn):
         conn.commit()
-    return MigrateResult(applied=applied, current=sorted(applied_migrations(conn)))
+    result = MigrateResult(applied=applied, current=sorted(applied_migrations(conn)))
+    # Nor does a release that works more out of Brick (0.46.0): what Plenum
+    # derives from the Brick already loaded is worked out again, from the copy
+    # kept in the database, with no file to hand (brick.load.refresh)
+    from plenum.brick.load import RefreshError, needs_refresh, refresh
+
+    try:
+        if needs_refresh(conn):
+            stats = refresh(conn)
+            result.brick_refreshed = f"Brick {stats.brick_version}, from {stats.source}"
+        else:
+            conn.rollback()
+    except RefreshError as exc:
+        conn.rollback()
+        result.brick_problem = str(exc)
+    return result
 
 
 def migrations_pending(conn: psycopg.Connection) -> list[str]:
@@ -58,21 +77,39 @@ class BrickLoadResult(Result):
     classes: int = 0
     deprecated: int = 0
     subclass_edges: int = 0
+    # which Brick was read, in words
+    source: str = ""
+    # True: the Brick already loaded was worked out again, from its kept copy
+    refreshed: bool = False
 
 
-def brick_load(conn: psycopg.Connection, file: str | Path | None = None) -> BrickLoadResult:
-    """Load Brick into `brick_class`: the copy packaged with the `brick`
-    extra, or `file` — a Brick.ttl from Brick's releases page, for a release
-    newer than the packaged copy. Classes are added and updated, never
-    removed, so loading again is safe."""
-    from plenum.brick.load import load_ontology
+def brick_load(
+    conn: psycopg.Connection, file: str | Path | None = None, packaged: bool = False
+) -> BrickLoadResult:
+    """Load Brick into `brick_class`. `file`: a Brick.ttl from Brick's releases
+    page. `packaged`: the copy packaged with the `brick` extra. Neither: the
+    Brick already loaded is worked out again from the copy Plenum kept, with
+    no file to hand (0.46.0), and where none is loaded yet the packaged copy
+    is loaded. Classes are added and updated, never removed, so loading again
+    is safe. Raises `brick.load.RefreshError` saying what to do when the
+    Brick in use cannot be found again."""
+    from plenum.brick.load import load_ontology, loaded_version, refresh
 
-    stats = load_ontology(conn, file)
+    if file is None and not packaged and loaded_version(conn) is not None:
+        stats = refresh(conn)
+        refreshed = True
+    else:
+        conn.rollback()
+        stats = load_ontology(conn, file)
+        stats.source = Path(file).name if file is not None else "the copy packaged with brickschema"
+        refreshed = False
     return BrickLoadResult(
         brick_version=stats.brick_version,
         classes=stats.classes,
         deprecated=stats.deprecated,
         subclass_edges=stats.subclass_edges,
+        source=stats.source,
+        refreshed=refreshed,
     )
 
 

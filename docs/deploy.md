@@ -157,8 +157,10 @@ Plenum is early and in daily use at one owner. Honest state, so you can plan:
 
 ## Upgrading, backing up
 
-- Upgrading is three commands (the wheel with the release's
-  `constraints.txt`, `plenum migrate`, restart); the
+- Upgrading is one command from 0.46.0, `plenum upgrade --commit` (it
+  downloads the release, installs it with its `constraints.txt`, runs
+  `plenum migrate` and restarts `plenum-web`; `--from FOLDER` for a host
+  that cannot reach GitHub), or the same three steps by hand; the
   runbook's Upgrading section lists what each release needs beyond them.
 - Back up Postgres with `plenum backup` on a nightly timer (runbook 11,
   [`backup.md`](backup.md)), and keep the credential store's master key,

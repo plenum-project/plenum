@@ -45,6 +45,8 @@ What each finds and how to fix it is in Data integration's help.
 
 The box under the buttons names the Brick the model is checked against: its version, the release file it came from, who loaded it and when. If the model uses classes that this Brick deprecates, the box lists them with the class Brick names in their place.
 
+Plenum keeps a copy of the release file it loaded. When a new version of Plenum takes more from Brick than the one before (each class's quantity, for example), the upgrade works it out again from that copy by itself: you do not need to find the file again. On the host, `plenum brick-load` with no file does the same.
+
 Nothing tells Plenum that Brick has published a newer release; someone looks on Brick's releases page. To move to one:
 
 1. Download `Brick.ttl` from Brick's releases page.

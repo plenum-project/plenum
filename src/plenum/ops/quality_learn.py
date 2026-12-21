@@ -7,8 +7,10 @@ that is inside every limit and still not what this point reads. These
 three checks take what is usual from the point's own history, so nobody
 has to say it:
 
-    unusual   an hour far outside what the point read in the two weeks
-              before
+    unusual   an hour far outside what the point read at that time of day
+              (the hour and the one either side) in the two weeks before
+              (0.46.0; before, every hour of them): a room that warms every
+              morning is usual in the morning
     pattern   an hour far from what the point reads at that time of the
               week (the same hour, give or take one, of the four weeks
               before): a fan that runs at night
@@ -31,7 +33,13 @@ is so narrow that a move nobody would look at is many spreads away. So a
 spread is never less than 15% of the whole swing of what is compared with,
 nor half a percent of the usual value. A check may also carry `least`, the
 smallest difference from what is usual its owner wants to hear about, in
-the point's own unit.
+the point's own unit: measured from the nearest edge of the usual band
+(0.46.0; before, from its middle), the band the page shows.
+
+`unusual` takes the same hours of the day: the hour and the one either side,
+over the two weeks before. Where those are fewer than five days' worth (a
+point that reports only some hours, or has a hole), it widens to three hours
+either side; with fewer still the hour is left alone.
 
 A point is left alone while it has too little history to say what is
 usual, and when what is usual has never moved at all (a setpoint that has
@@ -65,7 +73,9 @@ METHOD_WORDS = {
 }
 # what each looks for, as the end of "Flag ..."
 LOOKS_FOR = {
-    "unusual": "readings far from what the point has read in the last two weeks",
+    "unusual": (
+        "readings far from what the point has read at that time of day in the last two weeks"
+    ),
     "pattern": "readings far from what the point usually reads at that time of the week",
     "shift": "a point that moved to a new level and stayed there for two days",
 }
@@ -80,6 +90,10 @@ _STEP = {"unusual": _HOUR, "pattern": _HOUR, "shift": _DAY}
 # how far back what is usual is taken from, and how much of it there must be
 _BACK = {"unusual": 14 * _DAY, "pattern": 4 * _WEEK + _HOUR, "shift": 15 * _DAY}
 _ENOUGH = {"unusual": 72, "pattern": 6, "shift": 7}
+# `unusual` (0.46.0): the hours at that time of day it needs, of the two weeks before
+# (five days of the hour and the one either side), and how many hours either side it
+# widens to when it has fewer
+_ENOUGH_AT_HOUR, _WIDER = 15, 3
 DEFAULT_MINUTES = {"unusual": 120, "pattern": 120, "shift": 0}
 # the least `pattern` calls a spread: this much of the point's spread over the four weeks
 _LEAST = 0.1
@@ -113,14 +127,22 @@ _Q1, _Q2, _Q3, _P01, _P99 = (
 _OF_SWING, _OF_VALUE = 0.15, 0.005
 _STATS = {
     # outside the middle half of the two weeks before, by k of its width
+    # (0.46.0) of the same hours of the day only, so that a daily routine (rooms warming
+    # every morning) is what is usual at that hour: the hour and the one either side, or,
+    # where those have too few, three either side
     "unusual": (
-        f"arrayFilter((x, t) -> t < hs[i] AND t >= hs[i] - {14 * _DAY}, ms, hs) AS base, "
+        f"arrayFilter((x, t) -> t < hs[i] AND t >= hs[i] - {14 * _DAY}, ms, hs) AS every, "
+        f"arrayFilter((x, t) -> t < hs[i] AND t >= hs[i] - {14 * _DAY} "
+        f"AND (hs[i] - t + {_HOUR}) % {_DAY} <= {2 * _HOUR}, ms, hs) AS near, "
+        f"arrayFilter((x, t) -> t < hs[i] AND t >= hs[i] - {14 * _DAY} "
+        f"AND (hs[i] - t + {_WIDER * _HOUR}) % {_DAY} <= {2 * _WIDER * _HOUR}, ms, hs) AS wider, "
+        f"if(length(near) >= {_ENOUGH_AT_HOUR}, near, wider) AS base, "
         f"{_Q1 % 'base'} AS q1, {_Q2 % 'base'} AS mid, {_Q3 % 'base'} AS q3, "
         f"{_P99 % 'base'} - {_P01 % 'base'} AS swing, "
         f"greatest(q3 - q1, {_OF_SWING} * swing, {_OF_VALUE} * abs(mid)) AS spread, "
         "q1 - <k> * spread AS lo, q3 + <k> * spread AS hi, "
-        f"(length(base) >= {_ENOUGH['unusual']} AND swing > 0 AND (m < lo OR m > hi) "
-        "AND abs(m - mid) >= <least>) AS ok"
+        f"(length(every) >= {_ENOUGH['unusual']} AND length(base) >= {_ENOUGH_AT_HOUR} "
+        "AND swing > 0 AND (m < lo OR m > hi) AND greatest(lo - m, m - hi) >= <least>) AS ok"
     ),
     # away from the same hour of the week, give or take one, of the four weeks before
     "pattern": (
@@ -134,7 +156,7 @@ _STATS = {
         f"{_LEAST} * ({_Q3 % 'every'} - {_Q1 % 'every'}), {_OF_VALUE} * abs(mid)) AS spread, "
         "mid - <k> * spread AS lo, mid + <k> * spread AS hi, "
         f"(length(base) >= {_ENOUGH['pattern']} AND spread > 0 AND (m < lo OR m > hi) "
-        "AND abs(m - mid) >= <least>) AS ok"
+        "AND greatest(lo - m, m - hi) >= <least>) AS ok"
     ),
     # this day and the one before both moved the same way from the two weeks before them
     "shift": (
@@ -146,7 +168,8 @@ _STATS = {
         "mid - <k> * spread AS lo, mid + <k> * spread AS hi, "
         f"(length(base) >= {_ENOUGH['shift']} AND swing > 0 AND y > 0 "
         "AND ((m > hi AND ms[y] > hi) OR (m < lo AND ms[y] < lo)) "
-        "AND abs(m - mid) >= <least> AND abs(ms[y] - mid) >= <least>) AS ok"
+        "AND greatest(lo - m, m - hi) >= <least> AND greatest(lo - ms[y], ms[y] - hi) >= <least>) "
+        "AS ok"
     ),
 }
 
@@ -158,7 +181,7 @@ def words(method: str, level: str, minutes: float = 0, least: float | None = Non
     return (
         f"{METHOD_WORDS[method]}: {LOOKS_FOR[method]}"
         + (f", for {_span(minutes)} or more" if minutes and method != "shift" else "")
-        + (f", and at least {least:g} from what is usual" if least else "")
+        + (f", and at least {least:g} outside what is usual" if least else "")
         + f" ({level} sensitivity)"
     )
 
@@ -211,8 +234,8 @@ def found(
     """What a learned check finds in the whole hours (days) that lie in
     [since, to]: one `Run` for each unbroken stretch of flagged hours that
     lasted `for_s`, a point's runs in order. Reads further back than
-    `since`, for what is usual. `least`: an hour must also be this far from
-    the middle of what is usual, in the point's own unit."""
+    `since`, for what is usual. `least`: an hour must also be this far
+    outside the usual band (from its nearest edge), in the point's own unit."""
     step = _STEP[method]
     first = -(-_seconds(since) // step) * step  # the first whole hour in the range
     last = _seconds(to) // step * step  # where the last whole hour ends

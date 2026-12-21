@@ -38,6 +38,7 @@ from plenum.ops import quality_fix as quality_fix_ops
 from plenum.ops import quality_rules as quality_rules_ops
 from plenum.ops import sampling as sampling_ops
 from plenum.ops import stream as stream_ops
+from plenum.ops import upgrade as upgrade_ops
 from plenum.ops import users as user_ops
 from plenum.ops import virtual_calc as virtual_calc_ops
 from plenum.ops.results import Result
@@ -69,18 +70,33 @@ def _emit(args: argparse.Namespace, result: Result, text: str, errors: list[str]
 def cmd_migrate(args: argparse.Namespace) -> int:
     with connect(args.database_url) as conn:
         r = ops.migrate(conn)
-    _emit(args, r, "applied: " + (", ".join(r.applied) if r.applied else "nothing (up to date)"))
+    text = "applied: " + (", ".join(r.applied) if r.applied else "nothing (up to date)")
+    if r.brick_refreshed:
+        text += f"\nBrick worked out again: {r.brick_refreshed}"
+    _emit(args, r, text)
+    if r.brick_problem and not args.json:
+        print(
+            "Brick was not worked out again (the migrations above stand): " + r.brick_problem,
+            file=sys.stderr,
+        )
     return 0
 
 
 def cmd_brick_load(args: argparse.Namespace) -> int:
+    from plenum.brick.load import RefreshError
+
     with connect(args.database_url) as conn:
-        r = ops.brick_load(conn, args.file)
+        try:
+            r = ops.brick_load(conn, args.file, packaged=args.packaged)
+        except (RefreshError, FileNotFoundError, ValueError) as exc:
+            print(f"Brick was not loaded: {exc}", file=sys.stderr)
+            return 1
     _emit(
         args,
         r,
-        f"Brick {r.brick_version}: {r.classes} classes ({r.deprecated} deprecated), "
-        f"{r.subclass_edges} subclass edges",
+        ("Worked out again: " if r.refreshed else "")
+        + f"Brick {r.brick_version} from {r.source}: {r.classes} classes "
+        f"({r.deprecated} deprecated), {r.subclass_edges} subclass edges",
     )
     return 0
 
@@ -3544,6 +3560,46 @@ def cmd_restore(args: argparse.Namespace) -> int:
     return 0 if r.ok else 1
 
 
+def cmd_upgrade(args: argparse.Namespace) -> int:
+    """`plenum upgrade` (docs/runbook.md, Upgrading). Each step is printed as
+    it ends. Exit 0: done (or the dry run); 1: refused or a step failed;
+    2: done, with steps left to do by hand."""
+    if not args.json:
+        print(
+            "Upgrading Plenum"
+            + (f" from {args.from_dir}" if args.from_dir else "")
+            + ("" if args.commit else " (dry run: nothing is changed)")
+        )
+    r = upgrade_ops.upgrade(
+        version=args.version,
+        from_dir=args.from_dir,
+        commit=args.commit,
+        force=args.force,
+        restart=args.restart,
+        web_service=args.service,
+        node_service=args.node_service,
+        node_venvs=args.node_venv,
+        database_url=args.database_url,
+        say=(lambda line: None) if args.json else print,
+    )
+    if args.json:
+        print(json.dumps(r.to_dict(), indent=2, default=str))
+    else:
+        for line in r.problems:
+            print(f"Stopped: {line}", file=sys.stderr)
+        if r.by_hand:
+            print("To do by hand:")
+            for c in r.by_hand:
+                print(f"  {c}")
+        for line in r.notes:
+            print(f"Note: {line}")
+        if r.committed and not r.problems:
+            print(f"Plenum {r.version} is installed.")
+    if r.problems:
+        return 1
+    return 2 if r.committed and r.by_hand else 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from plenum.mcp_server import serve
 
@@ -3602,8 +3658,8 @@ def _learn(x: argparse.ArgumentParser) -> None:
         "--learn",
         choices=quality_learn.METHODS,
         help="in place of a condition, a check that learns what is usual for each point: "
-        "unusual (far from its last two weeks), pattern (far from that time of the week), "
-        "shift (two days at a new level)",
+        "unusual (far from that time of day in its last two weeks), pattern (far from that "
+        "time of the week), shift (two days at a new level)",
     )
     x.add_argument(
         "--level", choices=quality_learn.LEVELS, help="how readily --learn flags (normal)"
@@ -3611,8 +3667,8 @@ def _learn(x: argparse.ArgumentParser) -> None:
     x.add_argument(
         "--least",
         type=float,
-        help="with --learn: the smallest difference from what is usual worth a finding, "
-        "in the point's own unit",
+        help="with --learn: how far outside the usual range a reading must be to be a "
+        "finding, from the range's nearest edge, in the point's own unit",
     )
 
 
@@ -3638,12 +3694,19 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser(
         "brick-load",
-        help="load Brick's classes: the copy packaged with the 'brick' extra, or --file",
+        help="load Brick's classes from --file or the packaged copy; with neither, work out "
+        "again what Plenum takes from the Brick already loaded, with no file to hand",
     )
-    s.add_argument(
+    w = s.add_mutually_exclusive_group()
+    w.add_argument(
         "--file",
         help="a Brick.ttl from Brick's releases page (github.com/BrickSchema/Brick/releases), "
         "when the published release is newer than the packaged copy",
+    )
+    w.add_argument(
+        "--packaged",
+        action="store_true",
+        help="load the copy packaged with the 'brick' extra, in place of the Brick loaded",
     )
     s.set_defaults(func=cmd_brick_load)
 
@@ -5101,6 +5164,46 @@ def main(argv: list[str] | None = None) -> int:
     )
     s.add_argument("--commit", action="store_true")
     s.set_defaults(func=cmd_restore)
+
+    s = sub.add_parser(
+        "upgrade",
+        help="bring this install to the latest release, or VERSION: download, install, "
+        "migrate, restart; a dry run unless --commit",
+    )
+    s.add_argument("version", nargs="?", help="a release, as 0.46.0 (default: the latest)")
+    s.add_argument(
+        "--from",
+        dest="from_dir",
+        metavar="FOLDER",
+        help="install from a release's files copied into FOLDER (the wheels and "
+        "constraints.txt), for a host that cannot reach GitHub",
+    )
+    s.add_argument("--commit", action="store_true", help="do it (without: say what it would do)")
+    s.add_argument("--force", action="store_true", help="install even an older or the same release")
+    s.add_argument(
+        "--no-restart",
+        dest="restart",
+        action="store_false",
+        help="restart no service; the restarts are listed to do by hand",
+    )
+    s.add_argument(
+        "--service",
+        default=os.environ.get("PLENUM_WEB_SERVICE", upgrade_ops.WEB_SERVICE),
+        help="the web app's systemd service (plenum-web, or PLENUM_WEB_SERVICE)",
+    )
+    s.add_argument(
+        "--node-service",
+        default=os.environ.get("PLENUM_NODE_SERVICE", upgrade_ops.NODE_SERVICE),
+        help="a node's sync service on this host (plenum-node-sync, or PLENUM_NODE_SERVICE)",
+    )
+    s.add_argument(
+        "--node-venv",
+        action="append",
+        metavar="PATH",
+        help="a node's venv on this host whose node packages are upgraded too (repeatable; "
+        "default: /home/volttron/venv where it has them)",
+    )
+    s.set_defaults(func=cmd_upgrade)
 
     s = sub.add_parser("web", help="run the HTTP API and the web app")
     s.add_argument("--host", default="127.0.0.1")
