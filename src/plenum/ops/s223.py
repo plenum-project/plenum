@@ -712,7 +712,7 @@ class S223Checks(Result):
 
 def s223_checks(conn: psycopg.Connection) -> S223Checks:
     """The 223 release in use and, for every building, its last 223 check
-    (or that it has none). What the Ontology check page shows."""
+    (or that it has none). What the Model check page shows."""
     result = S223Checks(release=s223_release(conn))
     with conn.cursor() as cur:
         cur.execute(

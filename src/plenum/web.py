@@ -2446,7 +2446,7 @@ def build_app(
             ).to_dict()
         )
 
-    # Needs attention (0.45.4): one list a building, read in one request
+    # Point check (0.46.1; Needs attention from 0.45.4): one list a building, read in one request
     @app.get("/api/points/attention")
     def points_attention(building: str | None = None):
         return run(lambda c: ops.needs_attention(c, building).to_dict())

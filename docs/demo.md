@@ -121,7 +121,7 @@ plenum s223 import "Demo Building" --sample --commit
 plenum s223 check "Demo Building"
 ```
 
-Or on **Ontology check**, under **Read in a 223 file**, click **Try the
+Or on **Model check**, under **Read in a 223 file**, click **Try the
 sample file**. The 30 points match the demo's own by BACnet object, nine
 parts are new, and Mechanical then shows each equipment's inlets and
 outlets. [`ashrae-223.md`](ashrae-223.md) says what reading a file in does.

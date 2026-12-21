@@ -35,7 +35,7 @@ how a later release of the standard is taken.
   air handler feeds a box, the 223 file says the air handler is connected
   to the box. The Brick side of the file keeps the link on the fan, as
   recorded.
-- **Checks a building against 223's own rules**, on the Ontology check
+- **Checks a building against 223's own rules**, on the Model check
   page or with `plenum s223 check`.
 - **Publishes what it knows.** In the analytics store, `relationship` has a
   `medium` column for feeds links, `serves.medium` uses the recorded medium
@@ -51,7 +51,7 @@ outlets, the ducts, pipes and wires between them, the junctions where they
 branch, the sensors and where each one observes, and the part of each room a
 system serves.
 
-On **Ontology check**, under **Read in a 223 file**, choose the building and
+On **Model check**, under **Read in a 223 file**, choose the building and
 **Read a 223 file in** (or `plenum s223 import BUILDING FILE`, or ask the
 assistant). The file is read first and nothing is kept. Plenum says:
 
@@ -158,7 +158,7 @@ about 22 seconds and 1.9 GB. Check a large building when the host has room.
 Nothing tells Plenum that a newer 223 has been published; someone looks.
 
 1. Download the ontology file (`223p.ttl`) from ASHRAE's 223 data site.
-2. On **Ontology check**, under ASHRAE 223, an admin chooses **Check a
+2. On **Model check**, under ASHRAE 223, an admin chooses **Check a
    newer release** and picks the file (or `plenum s223 load --file F`). It
    is read and nothing is loaded. The page says how many classes it adds
    and removes, and whether it removes anything this model names: a medium

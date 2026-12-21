@@ -137,7 +137,7 @@ unit together.
 This is new. Today a point can only be reached through its equipment, and
 there is nowhere to see that forty points have no unit.
 
-**Needs attention (0.45.3).** Two checks of what points are moved here
+**Needs attention (0.45.3; the Point check page since 0.46.1).** Two checks of what points are moved here
 from the Ontology check page, at the owner's asking: everything on a point
 should be in one place, and these are work on points, not on the ontology.
 No new page and no new tab: they sit above the Points table as two sections
@@ -207,7 +207,29 @@ wrong and asks the fix, the suggestion already chosen; one click fixes it;
   back, "has none" or "leave it" taken back.
 - The Ontology check's two lines read "N points may be the wrong type" and
   "N setpoints are not matched to a sensor" and link to
-  `attention=type|setpoint` (`class` and `setpoints` still work).
+  `attention=type|setpoint` (`class` and `setpoints` still work). Gone in
+  0.46.1 (below).
+
+**Point check, a page of its own (0.46.1).** The owner's call: the list
+leaves the Points tab for its own page, **Point check**, in the Point data
+section of the menu, below Trends. His reason for Point data and not the
+Model section: modelling alone never meets these; they come up once points
+are integrated. (Claude had suggested Model; he kept Point data. This
+reverses 0.45.3's "no new page".) In the same release the **Ontology
+check** is named **Model check**, after its section of the menu.
+
+- The page is the building picker and the same list (`NeedsAttention`),
+  filling the page. No description line under the heading, at the owner's
+  word: add one only if people mix it up with Data quality.
+- The Model check no longer keeps the two count lines; nothing about points
+  is on it.
+- Nothing else changes: the same request (`/api/points/attention`), the
+  same MCP tools and CLI commands, no migration.
+- Old addresses still work: `/ontology-check` (and the older
+  `/brick-check`, `/completeness`) opens `/model-check`;
+  `/integration?tab=points&attention=…&building=…` opens
+  `/point-check?attention=…&building=…`. The help topic of the Model check
+  is still `ontology`; the new one is `pointcheck`.
 
 ### Virtual points
 

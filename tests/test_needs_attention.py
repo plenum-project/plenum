@@ -315,3 +315,63 @@ def test_a_unit_is_suggested_from_the_same_quantity_and_never_guessed(db, tmp_pa
     }
     assert lines[("VAV-1", "Supply Air Flow Sensor")].suggest is None
     assert lines[("VAV-3", "Air Flow Sensor")].suggest is None
+
+
+def test_point_check_is_its_own_page_and_its_help_names_only_what_it_has():
+    """0.46.1: Needs attention left Data integration for a Point check page
+    under Point data, below Trends; the Ontology check is the Model check,
+    and the old addresses still open both."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    app = (root / "ui/src/App.tsx").read_text()
+    order = [m.group(1) for m in re.finditer(r'label: "([^"]+)"', app)]
+    assert order.index("Point check") == order.index("Trends") + 1
+    assert "Ontology check" not in order and "Model check" in order
+    assert (
+        'path="/point-check"' in app
+        and 'path="/ontology-check" element={<Navigate to="/model-check"' in app
+    )
+    integration = (root / "ui/src/pages/DataIntegration.tsx").read_text()
+    assert "<NeedsAttention" not in integration and "/point-check?" in integration
+    assert "MovedChecks" not in (root / "ui/src/BrickCheck.tsx").read_text()
+
+    page = re.sub(
+        r"\s+",
+        " ",
+        "".join(
+            (root / "ui/src" / f).read_text()
+            for f in (
+                "pages/PointCheck.tsx",
+                "NeedsAttention.tsx",
+                "BuildingScope.tsx",
+                "UnitPicker.tsx",
+                "ClassPicker.tsx",
+            )
+        ),
+    )
+    help_text = ops.help("pointcheck").text
+    assert ops.help("pointcheck").title == "Point check"
+    assert ops.help("ontology").title == "Model check"
+    named = set(re.findall(r"\*\*([^*]+)\*\*", help_text))
+    # buttons with a count in them
+    not_controls = {
+        "Match N ticked",
+        "Change all N like this",
+        "Match all N like this",
+        "Set all N like this",
+        "Leave all N like this",
+    }
+    for name in sorted(named - not_controls):
+        assert name in page, f"the help names {name!r}, which the page does not have"
+    assert {"Wrong type", "Setpoint not matched", "No unit", "Match", "Unmatch", "Matched"} <= named
+    assert {
+        "Change",
+        "Leave it",
+        "It has none",
+        "Pick another",
+        "Left as it is",
+        "Ask again",
+        "Undo",
+    } <= named

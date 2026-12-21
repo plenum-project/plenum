@@ -1,5 +1,6 @@
 """Needs attention: what wants a person on a building's points, in one list
-(0.45.4; docs/data-integration.md, Needs attention).
+(0.45.4; docs/data-integration.md, Point check). The web app shows it on its
+own Point check page since 0.46.1, under Point data.
 
 0.45.3 put two checks above the Points tab of Data integration under titles
 of their own, and the titles were new words a person had to learn. Here

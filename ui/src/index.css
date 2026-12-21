@@ -4211,3 +4211,21 @@ p.check-line {
 .ask-input input {
   flex: 1;
 }
+
+/* 0.46.1: Point check, the list as a page of its own: it fills the page */
+.point-check {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.needs-attention.whole {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 10px;
+}
+.needs-attention.whole .na-list {
+  max-height: none;
+  flex: 1;
+  min-height: 0;
+}
