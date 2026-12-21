@@ -57,8 +57,8 @@ def _history(w, room=None, setpoint=None):
 
 def test_a_learned_check_is_said_in_words_and_looks_when_an_hour_ends():
     assert quality_learn.words("unusual", "normal", 120) == (
-        "Unusual for this point: readings far from what the point has read in the last two "
-        "weeks, for 2 hours or more (normal sensitivity)"
+        "Unusual for this point: readings far from what the point has read at that time of "
+        "day in the last two weeks, for 2 hours or more (normal sensitivity)"
     )
     assert quality_learn.words("shift", "high", 120).endswith("two days (high sensitivity)")
     at = dt.datetime(2026, 12, 2, 10, 30)
@@ -86,15 +86,21 @@ def test_the_three_find_what_no_limit_would(real):  # noqa: F811
         return r
 
     three = dt.timedelta(hours=3)
-    # far outside the two weeks before: only the hot afternoon
+    # far outside the same hours of the two weeks before (0.46.0): the hot afternoon, and
+    # a day's reading at 3 am, which every other day is cool then
     seen = look(ZAT, "unusual")
-    assert [(x.started_at, x.ended_at) for x in seen.found] == [(HOT, HOT + three)]
+    assert [(x.started_at, x.ended_at) for x in seen.found] == [
+        (HOT, HOT + three),
+        (NIGHT, NIGHT + three),
+    ]
     one = seen.found[0]
     assert (one.low, one.high, one.samples) == (95.0, 95.0, 180)
-    assert 40 < one.usual_low < 66 and 73 < one.usual_high < 95
+    # usual is what the room reads in the afternoon, not over the whole day (0.46.0)
+    assert 70 < one.usual_low < 72 and 73 < one.usual_high < 95
     assert seen.condition.startswith("Unusual for this point")
     assert (seen.points, seen.checked) == (1, 1)
     # a day's reading at night is inside every limit, and not what the room reads then
+    # at that time of the week either
     seen = look(ZAT, "pattern")
     assert [(x.started_at, x.ended_at) for x in seen.found] == [
         (HOT, HOT + three),
@@ -107,8 +113,14 @@ def test_the_three_find_what_no_limit_would(real):  # noqa: F811
     seen = look(ZSP, "shift")
     assert [(x.started_at, x.ended_at) for x in seen.found] == [(MOVED, dt.datetime(2026, 12, 2))]
     assert look(ZAT, "shift").found == []
-    # a lower level asks for more: 95 is not five spreads from a room that swings six
-    assert look(ZAT, "unusual", level="low").found == []
+    # at that time of day the room barely moves, so even the lowest level flags 95 there
+    # (0.46.0; over the whole day, which swings six, it did not)
+    low = look(ZAT, "unusual", level="low").found
+    assert [x.started_at for x in low] == [HOT, NIGHT]
+    # `least` is counted from the nearest edge of the band shown: 95 is at least 11 above
+    # the afternoon's band in each of its hours, 72 at night about 4 above the night's
+    assert [x.started_at for x in look(ZAT, "unusual", least=8).found] == [HOT]
+    assert look(ZAT, "unusual", least=25).found == []
     # what is asked for is checked as it is for a written check
     for ask, why in (
         ({"method": "odd"}, "method is one of unusual, pattern, shift"),
@@ -152,14 +164,50 @@ def test_a_steady_point_is_not_flagged_for_a_move_nobody_would_look_at(real):  #
     for method in ("unusual", "pattern"):
         assert look(method) == [(NIGHT, NIGHT + three)], method
         assert look(method, level="high") == [(NIGHT, NIGHT + three)], method
-        # its owner may say the least that matters, in the point's own unit
-        assert look(method, least=2) == [(NIGHT, NIGHT + three)], method
+        # its owner may say the least that matters, in the point's own unit, counted from
+        # the nearest edge of the usual band (0.46.0): three degrees up is about two outside
+        assert look(method, least=1) == [(NIGHT, NIGHT + three)], method
         assert look(method, least=4) == [], method
     said = quality_checks.set_quality_check(db, "Odd", ZAT, "", method="unusual", least=2)
     assert said.ok and said.check.least == 2
-    assert ", and at least 2 from what is usual (normal sensitivity)" in said.check.words
+    assert ", and at least 2 outside what is usual (normal sensitivity)" in said.check.words
     bad = quality_checks.set_quality_check(db, "Odd", ZAT, "value > 1", least=2)
     assert "least is for a check that learns" in bad.problems[0]
+
+
+COLD = dt.datetime(2026, 11, 26, 7)  # the one morning the room was not warmed
+
+
+def _morning(t):
+    """A room held at 68, warmed to 73 every morning from 7 to 10 UTC, a little
+    different every day: outside the middle half of the whole day, every day."""
+    warm = 7 <= t.hour < 10 and not COLD <= t < COLD + dt.timedelta(hours=3)
+    return (73.0 if warm else 68.0) + (t.minute % 3) * 0.05 + (t.toordinal() % 3) * 0.05
+
+
+@needs_store
+def test_a_daily_routine_is_never_unusual(real):  # noqa: F811
+    """`unusual` compares with the same hours of the day (0.46.0): a room
+    warmed every morning is what is usual in the morning, and is not flagged
+    for it (compared with every hour, it was, every morning); the one morning
+    it was not warmed is flagged."""
+    db, store, b = real["db"], real["store"], real["building"]
+    _series(db, real["zat"], [_morning(_at(i)) for i in range(1800)])
+    _series(db, real["zsp"], [_setpoint(_at(i)) for i in range(1800)])
+    _go(real)
+    _history(real, room=_morning)
+    since = START - dt.timedelta(days=21)
+    for level in quality_learn.LEVELS:
+        r = quality_checks.look(
+            db, b, ZAT, "", since, START, method="unusual", level=level, store=store, minutes=60
+        )
+        assert r.ok, r.problems
+        # only the cold morning, at its middle hour (the hours either side of it are
+        # half warm, half not, in what is usual)
+        assert [(x.started_at, x.ended_at) for x in r.found] == [
+            (COLD + dt.timedelta(hours=1), COLD + dt.timedelta(hours=2))
+        ], level
+        assert r.found[0].low < 69 < r.found[0].usual_low, level
 
 
 @needs_store
@@ -203,6 +251,7 @@ def test_a_saved_learned_check_runs_with_the_others(real, capsys, monkeypatch): 
     hot = _at(602)
     assert mine == [
         (HOT, HOT + dt.timedelta(hours=3), zat),
+        (NIGHT, NIGHT + dt.timedelta(hours=3), zat),  # a day's reading at 3 am (0.46.0)
         (MOVED, dt.datetime(2026, 12, 3), zsp),  # the last whole day the run saw
         (hot, hot + dt.timedelta(hours=3), zat),
     ]
@@ -243,7 +292,7 @@ def test_a_saved_learned_check_runs_with_the_others(real, capsys, monkeypatch): 
         == 0
     )
     out = capsys.readouterr().out
-    assert "1 found" in out and "read 95 °F where " in out and " is usual" in out
+    assert "2 found" in out and "read 95 °F where " in out and " is usual" in out
     assert (
         cli.main(["quality", "custom", "Night", ZAT, "--learn", "pattern", "--level", "low"]) == 0
     )

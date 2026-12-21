@@ -187,7 +187,8 @@ in what order. An AI assistant reading the repository starts at
 ## Quick start
 
 **The five-minute look, with Docker.** One command starts Plenum, its
-database and a made-up building on your own computer. It needs
+database, its analytics store and a made-up building with a week of
+simulated values on your own computer. It needs
 [Docker](https://docs.docker.com/get-started/get-docker/) and nothing else
 ([`docs/docker.md`](docs/docker.md)):
 
@@ -197,9 +198,11 @@ cd plenum
 docker compose up
 ```
 
-Add `--profile analytics` (`docker compose --profile analytics up`) and
-the building also has a week of simulated values, so Trends and Data
-quality have something to show and to clean.
+Trends, Data quality and Ask have something to show from the first
+minute. `docker compose up postgres plenum` is a lighter start without the
+store. **The agent and Ask need a model API key** (any provider Plenum
+supports, or a model you run yourself): paste it in Settings › Model
+connection once you are signed in.
 
 It ends by printing an address, `http://localhost:8420`, and a sign-in:
 the username `admin` and a password made up on your computer and shown
@@ -313,6 +316,9 @@ The screens below are the made-up building that `plenum demo` builds.
   be undone. Virtual points are worked out from other points by a formula.
 - **One place to read.** A person publishes the model and its data to
   ClickHouse, where an agent, an analyst or a dashboard reads everything.
+- **Ask the store.** The Ask page puts plain-word questions to an agent
+  that can only read the published store, and shows the query it ran, the
+  rows and a chart under each answer. Needs a model API key.
 - **Built to be driven by an AI assistant.** The web app, its agent, the
   command line and an MCP server are fronts on one service layer; every
   load is a dry run until you say go.

@@ -4104,3 +4104,110 @@ h1 + h2.check-section {
 p.check-line {
   margin: 0 0 12px;
 }
+
+/* Ask (0.46.0): questions answered from the analytics store. The log
+   scrolls; the question box stays at the foot of the page. */
+.ask {
+  gap: 12px;
+  max-width: 1100px;
+  width: 100%;
+}
+.ask .spacer,
+.ask-result-head .spacer {
+  flex: 1;
+}
+.ask-log {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-bottom: 8px;
+}
+.ask-empty p {
+  margin: 0 0 12px;
+  max-width: 70ch;
+  color: var(--muted);
+}
+.ask-samples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ask-samples button {
+  text-align: left;
+  border-radius: 16px;
+  padding: 6px 12px;
+}
+.ask-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ask-turn .msg.user {
+  max-width: 75%;
+}
+.ask-answer {
+  line-height: 1.5;
+  max-width: 80ch;
+}
+.ask-answer > :first-child {
+  margin-top: 0;
+}
+.ask-answer > :last-child {
+  margin-bottom: 0;
+}
+.ask-result {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.ask-result-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}
+.ask-sql {
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--bg);
+  border-radius: var(--r-sm);
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ask-table {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+}
+.ask-table td.num {
+  text-align: right;
+}
+.ask-chart {
+  width: 100%;
+  min-width: 0;
+}
+.ask-legend {
+  padding-left: 0;
+  margin-bottom: 4px;
+}
+.ask-plot {
+  display: block;
+  overflow: visible;
+}
+.ask-input {
+  display: flex;
+  gap: 8px;
+  padding-top: 4px;
+}
+.ask-input input {
+  flex: 1;
+}

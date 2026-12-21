@@ -15,6 +15,7 @@ import DataQuality from "./pages/DataQuality";
 import DataIntegration from "./pages/DataIntegration";
 import Trends from "./pages/Trends";
 import Activity from "./pages/Activity";
+import Ask from "./pages/Ask";
 import Diagnostics, { DIAGNOSTICS_CHANGED } from "./pages/Diagnostics";
 import Wiki from "./pages/Wiki";
 import HelpButton from "./Help";
@@ -39,6 +40,8 @@ const WORKFLOWS = [
   { key: "quality", label: "Data quality", home: "/quality", match: ["/quality"], group: "Point data" },
   { key: "trends", label: "Trends", home: "/trends", match: ["/trends"], group: "Point data" },
   { key: "publish", label: "Publish", home: "/publish", match: ["/publish"], group: " " },
+  // questions answered from what is published (0.46.0): every signed-in user's
+  { key: "ask", label: "Ask", home: "/ask", match: ["/ask"], group: " " },
   // who changed what (0.26.0)
   { key: "activity", label: "Activity", home: "/activity", match: ["/activity"], group: " " },
   { key: "settings", label: "Settings", home: "/settings", match: ["/settings"], group: " " },
@@ -328,6 +331,7 @@ function Shell({ me, banner, onSignedOut }: { me: Me; banner: ReactNode; onSigne
           <Route path="/connections" element={<Navigate to="/datasources" replace />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/activity" element={<Activity />} />
+          <Route path="/ask" element={<Ask />} />
           <Route path="/diagnostics" element={<Diagnostics />} />
         </Routes>
       </main>

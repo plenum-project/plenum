@@ -143,32 +143,44 @@ _OWNED = (
 )
 
 
+def _fold(text: str | None) -> str:
+    """A name as a formula reads it: the parser folds the spaces inside [..]
+    (0.46.0), so a name is compared with its spaces folded and its case
+    ignored, on both sides."""
+    return " ".join((text or "").split()).lower()
+
+
+def _folded(column: str) -> str:
+    """`_fold` in SQL, for `column`."""
+    return f"lower(btrim(regexp_replace({column}, '\\s+', ' ', 'g')))"
+
+
 def _owners_called(cur: psycopg.Cursor, text: str, places: dict) -> list[str]:
     """The equipment, meters, loops and spaces `text` can mean as the owner in
     [Owner: Point] (0.42.0): by name, by meter ID, by another name it goes
-    by, or as `Name (Building)`."""
+    by, or as `Name (Building)`. Names match with their spaces folded."""
     cur.execute(
         "select e.id::text from entity e where e.origin <> 'operator-removed' and "  # noqa: S608
         + _OWNED
-        + " and (lower(e.name) = lower(%(t)s)"
+        + f" and ({_folded('e.name')} = %(t)s"  # noqa: S608 - fixed column names
         " or exists (select 1 from identifier i where i.entity_id = e.id "
-        "            and i.source_system = 'meter-id' and lower(i.external_id) = lower(%(t)s))"
+        f"            and i.source_system = 'meter-id' and {_folded('i.external_id')} = %(t)s)"
         " or exists (select 1 from alt_name a where a.entity_id = e.id "
-        "            and lower(a.name) = lower(%(t)s)))",
-        {"t": text},
+        f"            and {_folded('a.name')} = %(t)s))",
+        {"t": _fold(text)},
     )
     ids = [r[0] for r in cur.fetchall()]
     m = re.fullmatch(r"(.+?)\s*\(([^()]+)\)", text)
     if m:
-        name, building = m.group(1).strip(), m.group(2).strip().lower()
+        name, building = m.group(1).strip(), _fold(m.group(2))
         cur.execute(
             "select e.id::text from entity e where e.origin <> 'operator-removed' and "  # noqa: S608
             + _OWNED
-            + " and lower(e.name) = lower(%s)",
-            (name,),
+            + f" and {_folded('e.name')} = %s",
+            (_fold(name),),
         )
         for (oid,) in cur.fetchall():
-            if oid not in ids and (_building_name(cur, oid, places) or "").lower() == building:
+            if oid not in ids and _fold(_building_name(cur, oid, places)) == building:
                 ids.append(oid)
     return ids
 
@@ -208,7 +220,7 @@ def _find(cur: psycopg.Cursor, ref: str, owner_id: str, building: str | None, pl
     except (ValueError, AttributeError) as exc:
         if "is not a point" in str(exc):
             raise
-    cur.execute(_POINT + " and o.id = %s and lower(e.name) = lower(%s)", (owner_id, ref))
+    cur.execute(_POINT + f" and o.id = %s and {_folded('e.name')} = %s", (owner_id, _fold(ref)))
     rows = cur.fetchall()
     if len(rows) == 1:
         return Input(*rows[0])
@@ -222,7 +234,8 @@ def _find(cur: psycopg.Cursor, ref: str, owner_id: str, building: str | None, pl
         if not owners:
             continue
         cur.execute(
-            _POINT + " and o.id = any(%s::uuid[]) and lower(e.name) = lower(%s)", (owners, name)
+            _POINT + f" and o.id = any(%s::uuid[]) and {_folded('e.name')} = %s",
+            (owners, _fold(name)),
         )
         found = cur.fetchall()
         if len(found) == 1:
@@ -265,11 +278,11 @@ def _owner_texts(cur: psycopg.Cursor, owner_ids: list[str]) -> dict[str, str | N
     cur.execute("select id::text, name from entity where id = any(%s::uuid[])", (owner_ids,))
     names = dict(cur.fetchall())
     cur.execute(
-        "select lower(e.name), count(*) from entity e "  # noqa: S608
+        f"select {_folded('e.name')}, count(*) from entity e "  # noqa: S608
         "where e.origin <> 'operator-removed' and "
         + _OWNED
-        + " and lower(e.name) = any(%s) group by 1",
-        ([n.lower() for n in names.values() if n],),
+        + f" and {_folded('e.name')} = any(%s) group by 1",
+        ([_fold(n) for n in names.values() if n],),
     )
     count = dict(cur.fetchall())
     out: dict[str, str | None] = {}
@@ -279,7 +292,7 @@ def _owner_texts(cur: psycopg.Cursor, owner_ids: list[str]) -> dict[str, str | N
         if name is None:
             out[oid] = None
             continue
-        if count.get(name.lower(), 0) <= 1:
+        if count.get(_fold(name), 0) <= 1:
             out[oid] = name
             continue
         if places is None:
@@ -856,11 +869,12 @@ def _set(
             )
             _log(cur, pid, "set_unit", {"unit": old_unit}, {"unit": new_unit}, by, note)
         if {"formula", "step_s", "missing"} & set(after):
-            if d is None:  # the setting alone: the formula as it is (0.45.2)
-                d = draft(cur, was_shown, owner_id, old_step, pid)
-                if d.problems:
-                    result.problems.extend(d.problems)
-                    return result
+            if d is None:
+                # the setting alone (0.45.2): the formula, its inputs and its step
+                # as they are, by id. Its points' names are not looked up again
+                # (0.46.0): a name that no longer reads back (one renamed since,
+                # one with two spaces in a row) must not stop the change.
+                d = Draft(inputs=_inputs(cur, old_inputs), step_s=old_step, shown=old_formula)
             now_missing = after.get("missing", old_missing)
             cur.execute(
                 "update virtual_point set formula = %s, inputs = %s::uuid[], step_s = %s, "

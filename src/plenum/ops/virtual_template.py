@@ -255,7 +255,8 @@ def _read(
         others = [p for p in mine if not (template_id and p[3] == template_id)]
         missing: list[str] = []
         for ref in f.refs:
-            named = [p for p in others if p[1].lower() == ref.lower()]
+            # spaces folded: the parser folds them inside [..] (0.46.0)
+            named = [p for p in others if virtual._fold(p[1]) == virtual._fold(ref)]
             got = named or [p for p in others if p[2] in classes[ref]]
             if len(got) == 1:
                 one.ids.append(got[0][0])
@@ -272,7 +273,9 @@ def _read(
             if place.state != "has":
                 place.state = "cannot"
             place.why = "; ".join(missing)
-        elif place.state == "will" and point_name.lower() in {p[1].lower() for p in others}:
+        elif place.state == "will" and virtual._fold(point_name) in {
+            virtual._fold(p[1]) for p in others
+        }:
             place.state, place.why = "cannot", f"it already has a point named {point_name}"
     return out
 

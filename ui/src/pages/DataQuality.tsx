@@ -1698,7 +1698,7 @@ function AutoPanel({ operator, onDone }: { operator: boolean; onDone: () => void
 // A rule that learns (0.37.0): nobody says what is wrong. Plenum takes what
 // is usual from each point's own history and flags what is far from it.
 const LEARNS: [QualityLearn, string, string][] = [
-  ["unusual", "readings far from what the point has read lately", "An hour far outside what this point read in the two weeks before. A sensor reading 95 in a room that sits between 68 and 74."],
+  ["unusual", "readings far from what the point has read lately", "An hour far outside what this point read at the same time of day in the two weeks before. A sensor reading 95 in a room that sits between 68 and 74. A room that warms up every morning is usual in the morning."],
   ["pattern", "readings that are wrong for the time of the week", "An hour far from what this point reads at that time of the week, taken from the four weeks before. A fan that runs at night, or a room that never warms up on a Monday."],
   ["shift", "a point that moved to a new level and stayed", "Two days running that are both higher, or both lower, than the two weeks before. A sensor that drifted, or a setpoint somebody changed."],
 ];
@@ -1828,8 +1828,8 @@ function LearnForm({ start, groups, building, onDone, onCancel }: { start: Quali
         )}
       </div>
       <div className="q-sentence q-f-more">
-        <label htmlFor="q-l-least" data-tip="in the point's own unit: 2 for two degrees. Plenum already ignores very small moves; use this when you know how big a difference matters to you">
-          and only when it differs from usual by at least
+        <label htmlFor="q-l-least" data-tip="in the point's own unit: 2 for two degrees, counted from the nearest edge of the usual range. Plenum already ignores very small moves; use this when you know how big a difference matters to you">
+          and only when it is outside the usual range by at least
         </label>
         <input id="q-l-least" type="number" min="0" step="any" value={least} placeholder="any" onChange={(e) => setLeast(e.target.value)} />
         <span className="muted">in the point's own unit (leave empty to let Plenum decide)</span>

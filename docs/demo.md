@@ -82,9 +82,8 @@ plenum demo values --commit   # writes them
 
 To see them, the building has to be published and its point data started,
 and `plenum publish stream` has to run, as for any building (the next
-section, then runbook 9.1). With Docker,
-`docker compose --profile analytics up` does all of it
-([`docker.md`](docker.md)).
+section, then runbook 9.1). With Docker, `docker compose up` does all of
+it (0.46.0; before, it took `--profile analytics`) ([`docker.md`](docker.md)).
 
 Until 0.40.0 made-up samples were left out, for two reasons: they need the
 analytics store, and data that looks real in a product about trustworthy

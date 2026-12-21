@@ -117,12 +117,14 @@ jobs:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v5
+      # 0.46.0: the analytics store starts with it, and the sample building
+      # gets its made-up values; Data quality finds what is planted in them
       - run: docker compose up -d --build --wait
       - run: sh docker/smoke-test.sh
-      # the same again from nothing with the analytics store: the sample
-      # building gets its made-up values and Data quality finds what is planted
-      - run: docker compose down -v
-      - run: docker compose --profile analytics up -d --wait
       - run: sh docker/smoke-test-values.sh
+      # the same again from nothing, as the lighter start without the store
+      - run: docker compose down -v
+      - run: docker compose up -d --wait postgres plenum
+      - run: sh docker/smoke-test.sh
       - if: failure()
-        run: docker compose --profile analytics logs
+        run: docker compose logs

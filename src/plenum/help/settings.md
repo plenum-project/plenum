@@ -127,7 +127,7 @@ Who can sign in. A change of role, or a disable, signs that person out everywher
 
 ## Model connection
 
-The model the agent in the panel at the bottom of the screen uses.
+The model the agent in the panel at the bottom of the screen uses, and the Ask page too.
 
 - **Provider**: who runs the model. The list names Anthropic, AWS Bedrock, Google Gemini, Mistral, OpenAI and xAI Grok. **Other or local** is anything else that answers the chat-completions API, which is most other providers and most programs that run an open model on your own machine. Nothing is chosen until you choose.
 - **Model**: the model's name as the provider spells it. The agent works by calling Plenum's tools, so the model must be one that can use tools (providers also say "function calling").

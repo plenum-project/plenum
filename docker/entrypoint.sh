@@ -74,9 +74,19 @@ else
   say "Plenum is starting:  http://localhost:${PLENUM_TRY_PORT:-8420}"
 fi
 
-# `docker compose --profile analytics up` adds a ClickHouse beside Plenum.
-# When it is there and no analytics store is set yet, point Plenum at it.
-if [ -n "${PLENUM_TRY_STORE_HOST:-}" ] && getent hosts "$PLENUM_TRY_STORE_HOST" >/dev/null 2>&1; then
+# `docker compose up` starts a ClickHouse beside Plenum (0.46.0; before,
+# only with --profile analytics). When it is there and no analytics store is
+# set yet, point Plenum at it. `docker compose up postgres plenum` leaves it
+# out: its name then never answers, and Plenum starts without a store.
+store_here() {
+  [ -n "${PLENUM_TRY_STORE_HOST:-}" ] || return 1
+  for _ in 1 2 3 4 5; do
+    getent hosts "$PLENUM_TRY_STORE_HOST" >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  return 1
+}
+if store_here; then
   python3 - <<'PY' || say "The analytics store was not set; set it under Settings > Analytics store."
 import os
 

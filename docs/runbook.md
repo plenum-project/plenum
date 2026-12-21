@@ -147,8 +147,21 @@ plenum mech classes plant                    # Plant, Boiler Plant, Chiller Plan
 
 The file is kept in the database (its text, name and hash), so `plenum
 validate-brick` checks the model against the same Brick it was built from,
-not the packaged copy; loading the packaged copy again (`plenum brick-load`)
-makes that the one in use.
+not the packaged copy. Loading the packaged copy in its place takes
+`plenum brick-load --packaged`.
+
+**Without the file (0.46.0).** Once Brick is loaded, `plenum brick-load`
+with no `--file` needs no file: it works out again what Plenum takes from
+the Brick already loaded (each class's kind, its quantity, whether it is a
+count), from the copy kept in the database, checked against the hash kept
+with it. `plenum migrate` does it by itself when a release works out more
+than the one before, so an upgrade needs no Brick step. Where no copy was
+kept (the packaged copy was loaded, or a file before 0.11.7), the packaged
+copy is used if it is the same release and has every class loaded; else
+Brick's own file of that version is fetched from
+`github.com/BrickSchema/Brick/releases` and kept from then on. A host that
+cannot reach it is told which file to download elsewhere and load with
+`--file`.
 
 **A newer Brick, later (0.18.10).** Once there is a model, do not load a
 newer release with `brick-load`: check it first. An admin does it on the
@@ -1922,6 +1935,55 @@ Upgrading section asks for.
 
 ## Upgrading
 
+From 0.46.0, one command, as the user that installed Plenum (the owner of
+`/opt/plenum/venv`). Take a backup first (`plenum backup`, section 11):
+
+```bash
+set -a; . /opt/plenum/plenum.env; set +a
+/opt/plenum/venv/bin/plenum upgrade               # says what it would do; changes nothing
+/opt/plenum/venv/bin/plenum upgrade --commit      # does it
+```
+
+It finds the latest release on GitHub (or the one named:
+`plenum upgrade 0.46.1 --commit`), downloads the Plenum wheel and
+`constraints.txt`, checks each file's name, the version inside each wheel
+and the sha256 GitHub publishes for it, installs the wheel with the
+constraints file and the extras installed now, runs `plenum migrate` with
+the new code (which also works Brick out again when a release needs it,
+section 4), and restarts `plenum-web`. It prints each step as it ends, and
+stops at the first that fails, saying what was done and what was not.
+It refuses an older release unless given `--force`.
+
+- **A host that cannot reach GitHub:** download the release's files (the
+  wheels and `constraints.txt` under its Assets) on another machine, copy
+  them into one folder on the host, and run
+  `plenum upgrade --from FOLDER --commit`. A library the new release needs
+  that pip cannot fetch can be copied into the same folder as a wheel.
+- **Restarts:** it restarts with `sudo -n systemctl restart plenum-web`, so
+  it never waits for a password. Where it may not (no sudo without a
+  password, no systemd, `--no-restart`), it says so and prints the command
+  to run by hand, and exits with 2. Another name for the service:
+  `--service NAME` or `PLENUM_WEB_SERVICE`. The scheduled jobs
+  (`plenum-stream`, `plenum-maintain`, `plenum-backup`) start the new code
+  at their next run by themselves.
+- **A node on the same host:** where a node package is installed in
+  Plenum's venv (the Distech client, 8.7) or in a node's venv on this host
+  (`/home/volttron/venv`, or `--node-venv PATH`), its new wheel is installed
+  there too and `plenum-node-sync` is restarted. A venv that belongs to the
+  `volttron` user is given as a `sudo -u volttron …` command to run. A
+  node on another host is upgraded there, by hand (below), when the
+  release's row says the node packages changed.
+- **Docker:** the first look is upgraded with
+  `docker compose pull && docker compose up -d` in the folder that holds
+  `compose.yaml`; `plenum upgrade` in a container says so.
+
+`plenum upgrade` does not do a row's "also do" (publishing again, a node
+step): read the row of every release between yours and the new one.
+There is no MCP tool for it: an upgrade is an action of the host's
+operator, in a shell.
+
+**By hand** (and for any upgrade to 0.46.0, since the command comes with it):
+
 ```bash
 /opt/plenum/venv/bin/pip install -c /path/to/constraints.txt /path/to/new.whl   # both from the release
 set -a; . /opt/plenum/plenum.env; set +a; /opt/plenum/venv/bin/plenum migrate
@@ -2092,6 +2154,7 @@ A fresh install needs none of this table.
 | 0.45.2 | 0088, 0089 | **Steps:** install the Plenum wheel with the release's `constraints.txt`, `plenum migrate`, restart `plenum-web`, reconnect AI clients. Nothing needs publishing again for the upgrade. **A virtual point can leave a step empty when an input has no reading** (`virtual_point.missing`, `carry` or `gap`; migration 0088): every existing point and template keeps `carry`, so no value changes. A new point under Energy Sensor or Usage Sensor starts on `gap`. To switch existing usage totals: `plenum virtual missing gap` (a dry run listing them; a building narrows it), then `--commit`, then `plenum publish changed` and `plenum publish changed --commit`; each switched point is worked out again over its whole history. Template points are switched on their template (`plenum virtual template set --template NAME --missing gap --commit`). MCP: `missing` on `set_virtual_point`, `check_virtual_point`, `set_virtual_template`; new `set_virtual_missing`. A history copy now has the virtual points reading it work the copied months out again. **The data quality checks read the model once a run**, not once a building. **`plenum publish stream` runs the virtual points and the checks when one building's send failed** (not when nothing was sent). **Diagnostics**: the store's freshness counts only points Plenum reads itself (devices, MQTT), with a Sync sources block for the rest; only nodes that read devices are listed and counted. Node wheels unchanged but for the version. |
 | 0.45.3 | none | **Steps:** install the Plenum wheel with the release's `constraints.txt`, restart `plenum-web`, reconnect AI clients. No migration; nothing needs publishing again. **Data integration:** **Bind** and **Unbind** buttons above the middle of the Bind tab (dragging still works); **Remove** on a bound point is now **Unbind**, and the Points table has **Unbind** on each row. **Point class vs. name** and **Setpoints and their sensors** moved from the Ontology check (which keeps a count and a link) to **Needs attention** on the Points tab; setpoints are linked a row at a time, ticked, or every suggested one, and the links made are listed with **Unlink**. A zone's temperature setpoint is never offered a discharge or supply air temperature sensor, and the one zone air temperature sensor of its owner, or of the spaces it feeds, is the suggestion; links already made are unchanged. MCP: new `setpoint_links`; `setpoints_to_link` and `link_setpoints` answer in short form unless `detail=true`. CLI: `plenum setpoints links`. **The data quality checks no longer hold up the send:** findings are written together, a building behind is checked six hours at a time with each piece kept, the run's time is kept inside a building, and `plenum publish stream` gives the virtual points and the checks only what the send leaves of `--total-seconds` (270; keep it under the timer's interval). The timer unit needs no change. A run that ended on its time shows as *worked, more to do* on Diagnostics. Node wheels unchanged but for the version. |
 | 0.45.4 | 0090 | **Steps:** install the Plenum wheel with the release's `constraints.txt`, `plenum migrate`, then load Brick once more so each class's quantity is kept: `plenum brick-load --file <the Brick.ttl you loaded before>` (§4), or `plenum brick-load` if you use the packaged copy. Restart `plenum-web`, reconnect AI clients. Nothing needs publishing again. Without the Brick load everything works; only the unit suggested from the same quantity waits for it. **Data integration, Needs attention** is one list of plain sentences for the building chosen, each with its fix and the suggestion chosen, and an **Undo**: **Wrong type** (was Point class vs. name), **Setpoint not matched** (was Setpoints and their sensors; the page says match and unmatch), and **No unit**, new on the list, with a unit suggested only from units the model already carries. Alike lines are one line with **Match all N like this** and the like. **Leave it** keeps a wrong-type line off the list (migration 0090, `point_check_left`). **Points that rightly have no unit:** **It has none** on a line (`set_points` `no_unit`, `plenum points set ID… --has-no-unit --commit`) takes it off the list and out of the No unit count for good; it is not published and holds nothing. Counts by the Brick ontology (occupancy count, cycle counts) are never asked; migration 0090 marks them; an owner's class can be added with `no_unit` (MCP `add_point_class`). A heating or cooling request is not in Brick: answer **It has none** on its points, or add its class saying it has none. MCP: new `needs_attention`; `no_unit` on `set_point`, `set_points`, `add_point_class`. CLI: `plenum points attention`. The Ontology check's two lines read "N points may be the wrong type" and "N setpoints are not matched to a sensor". Node wheels unchanged but for the version. |
+| 0.46.0 | none | **Steps (by hand, the last time):** install the Plenum wheel with the release's `constraints.txt`, `plenum migrate` (no new migration, but it works Brick out again from the copy kept in the database: the quantities 0.45.4 asked a `brick-load --file` for, with no file; it says "Brick worked out again"), restart `plenum-web`, reconnect AI clients (two new tools; `brick_load` takes `packaged`). Nothing needs publishing again. Where a node package is installed on this host, its 0.46.0 wheel can wait: the node packages are unchanged but for the version number. **`plenum upgrade`**: from here, an upgrade is `plenum upgrade` (a dry run) and `plenum upgrade --commit` (Upgrading, above): download, check, install with the constraints file, migrate, restart; `--from FOLDER` for a host without GitHub. **Brick with no file:** `plenum brick-load` with no `--file` works out again from the Brick already loaded (§4); `--packaged` loads the packaged copy in its place (what no `--file` did before). **Fix:** `plenum virtual missing gap` no longer skips a point whose inputs' owner has two spaces in its name; names in `[..]` match whatever their spaces. **Checks that learn:** "Unusual for this point" compares an hour with the same time of day (the hour either side) of the two weeks before, so a daily routine is not flagged; "at least N" is counted from the nearest edge of the usual range, not its middle: a check with N set finds less. **Ask**, a new page for every signed-in user, answers questions from the analytics store with an agent that only reads: it uses the model connection the agent panel uses, and the store set under Settings, Analytics store. Its queries run in the store's read-only mode with a time limit of 30 seconds, at most 1,000 rows returned and 100 million read; `PLENUM_ASK_MAX_SECONDS`, `PLENUM_ASK_MAX_ROWS` and `PLENUM_ASK_MAX_ROWS_TO_READ` in `plenum.env` move them (`docs/ask.md`). Nothing to grant the store's account: it reads the store's own `system.tables` and `system.columns` for its database, and if the account may not, Plenum's own list of tables is used. New MCP tools `list_store_tables` and `query_store`; new commands `plenum store-tables` and `plenum store-query`. Each question and query is kept in Activity (area Ask). The agent panel's conversations are now tied to the person and dropped after an hour without use. **Docker first look:** `docker compose up` now starts the analytics store and the made-up values by itself; `docker compose up postgres plenum` starts without it. The node packages are unchanged but for the version number. |
 
 **Swapping the node packages at 0.16.0.** The old and the new Distech
 package hold the same files, so take the old one out first. On the Plenum

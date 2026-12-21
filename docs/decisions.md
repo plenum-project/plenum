@@ -5185,3 +5185,126 @@ got there.
   - "Leave it" is a small table (`point_check_left`), only for Wrong type:
     the check has no notion of dismissing, and a setpoint is either
     matched or not.
+
+- **2026-12-21, 0.46.0: Ask, an agent for the store; the Docker first look
+  has the store.**
+  - The owner: "the Plenum agent is for Plenum, Ask is for the store". Ask
+    is a second mode of the same agent loop and model connection
+    (`AskAgent`), with its own short instructions and two tools,
+    `list_store_tables` and `query_store`. It is not given the MCP server,
+    and its tool runner refuses any other name: the allowlist is enforced
+    where tools run, not only in what is offered.
+  - The list of tables is read from the store (`system.tables`,
+    `system.columns`, with the comments Plenum writes), so a table added
+    later is listed by itself; Plenum's design is the fallback when the
+    account may not read them. "Not for reading" in a table's description
+    is the signal to leave it out: it is what the working tables already
+    say, and it needs no second list. The first answer gives column names
+    and types only, and the model asks for the columns of named tables:
+    the whole list with every column's description is over 40,000
+    characters, twice what a model is shown of one result.
+  - Reading is held twice, because the store account Plenum uses can
+    write. The store's `readonly = 1` (not the `2` Plenum's own reads use,
+    under which a query may change its own settings) with the limits in
+    the same request: tested on ClickHouse 26.8, the limits apply and a
+    `SETTINGS` clause or `SET` that changes one is refused. And a check of
+    the text, because read-only mode still runs `KILL QUERY`, reads of
+    `system` and of other databases, and `cluster()`: one statement
+    beginning SELECT, WITH or DESCRIBE, no other database by name, no
+    function that reaches outside the store or into a table by name. A
+    per-query account or grants were not used: Plenum has one store login
+    and making accounts would need rights it is not given.
+  - `system` is refused to the model too. The list tool is the one way to
+    the store's catalogue, and it is limited to Plenum's database.
+  - Rows: 1,000 to the page, what fits in 20,000 characters to the model,
+    with a note of how many it was not shown. ClickHouse stops returning
+    at a whole block, so one more row than the limit is asked for and the
+    rest are dropped: that is how "there were more" is known.
+  - Every signed-in user, viewers included (it reads only). Conversations
+    in memory, per person, an hour idle, at most 200; none saved, by
+    decision. The agent panel's took the same rules: before, any id
+    continued any conversation and nothing was ever dropped.
+  - Activity keeps each question and each query, written by `ops/ask.py`
+    as rows of a table that does not exist (`tbl = 'ask'`), not by a
+    trigger: asking changes no table, and a migration for a log of
+    questions was not wanted. What came back is never kept.
+  - Docker: the owner decided the plain `docker compose up` starts the
+    store and the made-up values. The ClickHouse service lost its profile;
+    `docker compose up postgres plenum` is the lighter start (Compose
+    starts only the services named and what they depend on, and Plenum
+    does not depend on the store). `--profile analytics` names no service
+    now and is accepted silently, so older instructions still work.
+
+- **2026-12-21, 0.46.0 (same release): `plenum upgrade`; Brick worked out
+  again with no file; names with two spaces in a formula; learned checks
+  by time of day.**
+  - `plenum upgrade` (the owner asked for one command). It does the
+    runbook's steps, in its order, from `ops/upgrade.py`, which imports
+    nothing else of Plenum so that an older install's interpreter can run
+    it. A dry run unless `--commit`, as `restore`, `brick-upgrade` and
+    `publish changed` are: an upgrade is a step on the host, not a load a
+    person types to write. The release is read from GitHub's releases API
+    of the repository in the package's metadata, with the standard
+    library (it honours HTTPS_PROXY); no dependency was added. GitHub
+    publishes each asset's sha256 (`digest`), so that is checked;
+    `--from FOLDER` checks names and the version inside each wheel, and
+    passes the folder to pip as `--find-links`. The extras whose libraries
+    are all installed are named again, so they move to the tested
+    versions; `dev` never.
+  - `plenum migrate` runs as a new process of the new code (the running
+    interpreter, `-c "from plenum.cli import main"`), never in the
+    process that imported the old modules.
+  - Restarts use `sudo -n` (or none as root): the command must never wait
+    for a password. What it may not do is "by hand", with the command,
+    and the exit code is 2. A node venv that another user owns is the
+    same. The node's driver is not restarted by it: that stops sampling
+    and has the BACnet proxy step (8.3), and the node packages change
+    rarely; a note says when to. Service names are the runbook's and can
+    be changed (`--service`, `--node-service`, environment variables).
+  - Going back is refused unless `--force`: migrations only go forward.
+    In a container it refuses and gives `docker compose pull && docker
+    compose up -d`. An editable install (a clone) is refused.
+  - No MCP tool and no web route: an upgrade replaces the code that would
+    be serving the call, and is an action of the host's operator, in a
+    shell, with the host's rights.
+  - It cannot be tested end to end before a release exists that has it.
+    What was run: its tests with a fake release and a fake runner; its
+    dry run against the repository's latest release (0.45.4); and a real
+    upgrade of a throwaway venv from the 0.45.3 wheel to 0.45.4 (migration
+    0090 applied by the new code), restart skipped, driven by this
+    release's module.
+  - Brick worked out again with no file. The loaded release file was
+    already kept, compressed, with its sha256 (`brick_release`, 0.11.7);
+    the classes alone are not enough, since quantities and count tags are
+    triples of the release. So no migration: `plenum brick-load` with no
+    file re-derives from the kept copy, and `plenum migrate` does it when
+    `brick.load.DERIVED` (the Plenum version that last changed what is
+    derived; now 0.45.4) differs from the stamp kept in `setting`
+    (`brick_derived`), written by every load. A database with no stamp is
+    worked out once. Where no copy is kept, the packaged copy is used only
+    if it is the same version and has every class of that version that
+    was loaded (else loading it would drop the published release's own
+    subclass edges); then Brick's release file of that version from
+    github.com, checked the same way and kept. A failure there never fails
+    the migration: it is said, with what to do. `plenum brick-load` with
+    no file used to load the packaged copy and drop the kept file; that is
+    `--packaged` now.
+  - Names in `[..]`. The formula parser folds the spaces inside brackets,
+    so a name with two in a row never matched. Names are now compared
+    folded (and without case) wherever a `[..]` is resolved: virtual
+    points (`_find`, `_owners_called`, how an owner is written), templates
+    and written checks. And changing only `missing` keeps the formula and
+    its inputs by id, as stored: a setting must not depend on names being
+    found again.
+  - Learned checks, `least`: measured from the nearest edge of the band a
+    finding shows (`greatest(lo - m, m - hi)`), for `unusual`, `pattern`
+    and `shift`; the owner reads the band, and a reading 0.09 outside it
+    was flagged with least 2.
+  - `unusual` by time of day: compared with the same hour and the hour
+    either side over the same two weeks, widened to three either side
+    when those are fewer than 15; still 72 hours in all before a point is
+    looked at. It stays one query per check and building: the hours of a
+    day are picked from the same array of hourly medians. A point that
+    warms every morning is no longer flagged for it; a reading normal for
+    the day and not for the hour now is (as `pattern` already did by the
+    week).

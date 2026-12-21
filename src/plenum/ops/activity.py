@@ -86,6 +86,11 @@ _TABLE = {
     "app_user": "Users",
     "access_token": "Access tokens",
 }
+# Not a table: rows Plenum writes itself, for what a person did that changes
+# no table (plenum.ops.ask.record): a question asked on the Ask page, or a
+# query run against the store for someone (0.46.0). Never what came back.
+RECORDED = {"ask": "Ask"}
+_RECORDED_WORDS = {"question": "asked", "query": "ran a query"}
 # what only an admin is shown: the setup, and who signed in
 ADMIN_TABLES = frozenset({"setting", "app_user", "access_token", "credential", "node_token"})
 SIGN_IN = "Sign-in"
@@ -176,12 +181,14 @@ def area_of(tbl: str, kind: str) -> str | None:
         return _ENTITY.get(kind, "Model")
     if tbl in _HALF:
         return _HALF[tbl]
+    if tbl in RECORDED:
+        return RECORDED[tbl]
     return _TABLE.get(tbl)
 
 
 def areas(admin: bool) -> list[str]:
     out = {a for t, a in _TABLE.items() if a and (admin or t not in ADMIN_TABLES)}
-    out |= set(_ENTITY.values())
+    out |= set(_ENTITY.values()) | set(RECORDED.values())
     if admin:
         out.add(SIGN_IN)
     return sorted(out)
@@ -191,6 +198,7 @@ def _pairs(area: str) -> list[tuple[str, str | None]]:
     """The (table, kind) pairs an area is made of; kind None is any."""
     out: list[tuple[str, str | None]] = [(t, None) for t, a in _TABLE.items() if a == area]
     out += [(t, None) for t, a in _HALF.items() if a == area]
+    out += [(t, None) for t, a in RECORDED.items() if a == area]
     out += [("entity", k) for k, a in _ENTITY.items() if a == area]
     return out
 
@@ -235,7 +243,12 @@ def _count_words(n: int, what: str, names: list[str]) -> str:
 def _lines(rows: list[tuple]) -> list[Line]:
     """One transaction's rows, as a line an area."""
     by_area: dict[str, dict[str, tuple[int, list[str]]]] = {}
+    said: list[Line] = []
     for tbl, kind, op, n, labels in rows:
+        if tbl in RECORDED:
+            words = _RECORDED_WORDS.get(kind, kind)
+            said += [Line(RECORDED[tbl], f"{words}: {x}") for x in (labels or [])]
+            continue
         if tbl in _HALF and op != "U":
             continue
         area = area_of(tbl, kind)
@@ -264,7 +277,7 @@ def _lines(rows: list[tuple]) -> list[Line]:
             if op in by_area[area]
         ]
         out.append(Line(area, "; ".join(parts)))
-    return out
+    return out + said
 
 
 def activity(

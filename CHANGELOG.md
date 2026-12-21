@@ -5,6 +5,142 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.46.0
+
+Two things for someone trying Plenum, and for anyone who wants to see what
+an AI agent does with a building's data: a page that answers questions
+from the analytics store, and a Docker first look that has the store from
+the start. And for whoever runs a Plenum host: upgrading is one command,
+Brick no longer needs its original file to be worked out again, and two
+fixes from real data.
+
+### New: Ask
+
+**Ask**, in the menu, answers questions in plain words from the analytics
+store: "What does AHU-1 serve?", "Which zones ran warmest yesterday?",
+"Show AHU-1's supply air temperature by hour over the last day." An agent
+reads the list of the store's tables, writes a query, runs it and answers
+in a few sentences. Under each answer is what it ran: the rows as a table
+with **Download CSV**, a chart when the rows are numbers over time or by
+name, and **Show query** with the SQL. A few sample questions start it.
+
+- **It only reads.** It has two tools, one to list the store's tables and
+  one to run a query, and nothing else. Every query is checked before it
+  is sent (one statement that reads; Plenum's own tables only; nothing
+  that reaches outside the store) and runs in the store's read-only mode,
+  where it cannot change a setting either. Each query stops after 30
+  seconds, returns at most 1,000 rows (and says when there were more) and
+  may read at most 100 million rows. `docs/ask.md` has the details.
+- **The tables come from the store itself,** with the descriptions Plenum
+  writes on them, so a table added later is picked up by itself.
+- **Everyone who can sign in can use it**, viewers included.
+- **It needs a model.** It uses the same connection as the agent panel
+  (Settings, Model connection): a model and its API key from any provider
+  Plenum supports. Without one, or without a store, the page says so.
+- **Nothing is saved.** A conversation is yours alone, kept while you use
+  it, and dropped after an hour without a question or when Plenum
+  restarts. Each question and each query is listed in Activity, under a
+  new area **Ask**; what came back is not.
+- **Outside assistants get the same:** the MCP tools `list_store_tables`
+  and `query_store` (read-only, any role), and on the command line
+  `plenum store-tables` and `plenum store-query "SQL"`. The agent panel
+  sees the two tools too.
+
+### Changed: `docker compose up` starts the analytics store
+
+The plain `docker compose up` now starts ClickHouse beside Plenum, sets it
+up, gives the sample building a week of made-up values and keeps them
+going, which before took `--profile analytics`. Trends, Data quality and
+Ask have something to show from the first minute. `--profile analytics`
+still works and changes nothing. For a lighter start without the store:
+`docker compose up postgres plenum`. The docs now say up front that the
+agent and Ask need your own model API key, and where to paste it.
+
+### Changed: the agent panel's conversations
+
+They follow the same rules as Ask's: tied to the person who started them
+(another person cannot continue one), dropped after an hour without use,
+and no more than 200 kept. Before, they were kept until Plenum restarted,
+and anyone with a conversation's id could continue it.
+
+### New: `plenum upgrade`, one command for an upgrade
+
+Upgrading was several steps by hand. From this release:
+
+```bash
+set -a; . /opt/plenum/plenum.env; set +a
+/opt/plenum/venv/bin/plenum upgrade            # says what it would do; changes nothing
+/opt/plenum/venv/bin/plenum upgrade --commit   # does it
+```
+
+It finds the latest release on GitHub (or the one named,
+`plenum upgrade 0.46.1`), downloads the Plenum wheel and
+`constraints.txt`, checks them (the file names, the version inside the
+wheel, and the sha256 GitHub publishes for each file), installs the wheel
+with the constraints file and the extras already installed, runs
+`plenum migrate` with the new code, and restarts `plenum-web`. Where a node
+package is installed on the same host, its new wheel is installed too and
+`plenum-node-sync` is restarted. Each step is printed as it ends; it stops
+at the first that fails and says what was done and what was not.
+
+- **No internet on the host?** Copy the release's files into a folder and
+  run `plenum upgrade --from FOLDER --commit`.
+- **A restart it may not do** (no password-less sudo, no systemd) is
+  printed as the command to run, and the command exits with 2.
+- **It will not go back** to an older release unless told `--force`.
+- **In Docker** it says to use `docker compose pull && docker compose up -d`.
+- It does not do a release's other steps (publishing again, a node on
+  another host): the runbook's row for each release still says those.
+
+Since the command comes with 0.46.0, the upgrade *to* 0.46.0 is done by
+hand once more (below).
+
+### Changed: Brick is worked out again without the original file
+
+0.45.4 asked for `plenum brick-load --file` with the same `Brick.ttl` as
+before, so that each class's quantity is kept. Where that file is lost,
+nothing more is needed now:
+
+- `plenum brick-load` with no file works out again what Plenum takes from
+  the Brick already loaded, from the copy Plenum kept in its database
+  when the file was loaded (checked against the hash kept with it).
+- `plenum migrate` (and so `plenum upgrade`) does that by itself, once,
+  when a release works out more from Brick than the one before. The
+  upgrade to 0.46.0 does it for 0.45.4's quantities.
+- Where no copy was kept (the copy packaged with Plenum's `brick` extra
+  was loaded, or a file before 0.11.7), the packaged copy is used if it is
+  the same release with every class loaded; else Brick's own file of the
+  same version is downloaded from Brick's releases on GitHub, checked and
+  kept. Offline, it says which file to fetch elsewhere.
+- `plenum brick-load --packaged` loads the packaged copy in place of the
+  one in use. Before, `plenum brick-load` with no file did that, and
+  quietly dropped the kept copy of a file that had been loaded.
+
+### Fixed: a virtual point whose inputs' owner has two spaces in its name
+
+`plenum virtual missing gap` skipped a usage total that reads a meter
+whose name has two spaces in a row: inside `[..]` the spaces are folded
+into one, and then the name no longer matched. Now changing only what a
+point does when an input has no reading keeps its inputs as they are, and
+names in `[..]` match whatever their spaces, in virtual points, in
+templates and in the checks you write.
+
+### Changed: checks that learn what is usual
+
+- **"Unusual for this point" compares with the same time of day.** It
+  compared an hour with every hour of the two weeks before, so a daily
+  routine (rooms warming every morning from 7 to 10) was flagged every
+  day. Now an hour is compared with the same hour, and the hour either
+  side, over those two weeks (three hours either side where there are too
+  few). Expect fewer findings from routines, and some new ones where a
+  reading is normal for the day but not for that hour (a room at its
+  daytime temperature at 3 am).
+- **"Only when it differs from usual by at least N" counts from the edge
+  of the usual range**, the range a finding shows, not from its middle. A
+  reading just outside the range is no longer flagged when N is 2. The
+  page now reads "and only when it is outside the usual range by at
+  least". A check that has an N set finds less than before.
+
 ## 0.45.4
 
 From the owner's look at Needs attention on real data: better placed, but
