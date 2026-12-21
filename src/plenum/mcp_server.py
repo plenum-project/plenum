@@ -33,6 +33,7 @@ from mcp.types import ToolAnnotations
 from plenum import __version__, ops
 from plenum.db import acting, connect
 from plenum.ops import activity as activity_ops
+from plenum.ops import ask as ask_ops
 from plenum.ops import credentials as credential_ops
 from plenum.ops import diagnostics as diagnostics_ops
 from plenum.ops import publish as publish_ops
@@ -83,6 +84,11 @@ Rules of the road:
 - `overview` is the home page: every building's model and point data side
   by side, and what wants a person. Start there when asked where things
   stand or what to do next.
+- The analytics store can be read directly: list_store_tables, then
+  query_store with one read-only ClickHouse query (Plenum's own database
+  only, with a time and row limit). Use it for what was published and for
+  values over time across many points; what is being built now, before it
+  is published, is read with the other tools.
 - You do not publish. What readers of the analytics store see changes only
   when a person publishes a building's area on the Publish page, after
   looking it over. `publish_status` says what is published and what has
@@ -3362,6 +3368,18 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.trend(conn, points, start, end, interval, time_zone).to_dict()
+
+    @server.tool(annotations=READ, description=ask_ops.LIST_DESCRIPTION)
+    @guard
+    def list_store_tables(tables: list[str] | None = None) -> dict[str, Any]:
+        with db() as conn:
+            return ask_ops.store_tables(conn, tables).to_dict()
+
+    @server.tool(annotations=READ, description=ask_ops.QUERY_DESCRIPTION)
+    @guard
+    def query_store(sql: str) -> dict[str, Any]:
+        with db() as conn:
+            return ask_ops.run_query(conn, sql).to_dict()
 
     @server.tool(
         annotations=READ,

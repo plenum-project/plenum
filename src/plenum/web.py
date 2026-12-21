@@ -19,7 +19,6 @@ import os
 import re
 import threading
 import time
-import uuid
 from contextlib import asynccontextmanager, contextmanager
 from importlib import resources
 from pathlib import Path
@@ -36,7 +35,8 @@ from plenum import __version__, ops
 from plenum import settings as app_settings
 from plenum.agent import (
     Agent,
-    Conversation,
+    AskAgent,
+    Conversations,
     agent_config,
     provider_choices,
     recommend_roles,
@@ -50,6 +50,7 @@ from plenum.mcp_server import http_app as mcp_http_app
 from plenum.mcp_server import recent_refusals as mcp_refusals
 from plenum.ops import activity as activity_ops
 from plenum.ops import alerts as alerts_ops
+from plenum.ops import ask as ask_ops
 from plenum.ops import broker as broker_ops
 from plenum.ops import credentials as credential_ops
 from plenum.ops import diagnostics as diagnostics_ops
@@ -138,6 +139,11 @@ class ChatIn(BaseModel):
     context: dict[str, Any] | None = (
         None  # what the operator is looking at: page, file, scope, group
     )
+
+
+class AskIn(BaseModel):
+    conversation_id: str | None = None
+    message: str
 
 
 class RecommendIn(BaseModel):
@@ -701,6 +707,10 @@ ADMIN_WRITE = (
     "/api/haystack-sources",
 )
 OPERATOR_ANY = ("/api/credentials/events",)
+# Sent with POST and still a reader's: Ask only reads the store (0.46.0).
+VIEWER_WRITES = ("/api/ask/chat",)
+# Routes whose work is an agent's, kept in Activity as made through it.
+AGENT_ROUTES = ("/api/agent/", "/api/ask/")
 
 
 # Where Caddy keeps the authority behind `tls internal` (runbook, section 5).
@@ -762,6 +772,8 @@ def required_role(method: str, path: str) -> str | None:
         return "viewer"  # me, logout, my own password
     if path.startswith(ADMIN_ANY):
         return "admin"
+    if path in VIEWER_WRITES:
+        return "viewer"
     if path.startswith(OPERATOR_ANY):
         return "operator"
     if method in SAFE_METHODS:
@@ -1088,9 +1100,13 @@ MAX_UPLOAD = 200 * 1024 * 1024
 NODE_REPORT_MAX = 2 * 1024 * 1024  # a node's report: device paths and one error line
 
 
-def build_app(database_url: str | None = None, agent: Agent | None = None) -> FastAPI:
-    """`agent` lets a test inject one with a fake model client; otherwise the
-    agent is built from the environment on first use."""
+def build_app(
+    database_url: str | None = None,
+    agent: Agent | None = None,
+    ask_agent: AskAgent | None = None,
+) -> FastAPI:
+    """`agent` and `ask_agent` let a test inject one with a fake model
+    client; otherwise each is built from the environment on first use."""
     # The MCP server over HTTP, at /mcp, behind an access token (0.13.0).
     mcp_app, mcp_server = mcp_http_app(database_url, file_root=upload_dir())
 
@@ -1184,8 +1200,10 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
         openapi_url="/api/openapi.json",
         lifespan=lifespan,
     )
-    conversations: dict[str, Conversation] = {}
-    state: dict[str, Agent | None] = {"agent": agent}
+    # in memory only, each tied to the person who started it (0.46.0)
+    conversations = Conversations()
+    asked = Conversations()
+    state: dict[str, Agent | None] = {"agent": agent, "ask": ask_agent}
 
     @contextmanager
     def db():
@@ -1240,7 +1258,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
         request.state.user = who
         # what this request changes is kept under this person's name (0.26.0,
         # docs/activity.md); the agent's builds are theirs too, made another way
-        via = "agent" if request.url.path.startswith("/api/agent/") else "web"
+        via = "agent" if request.url.path.startswith(AGENT_ROUTES) else "web"
         with acting(who.username, via):
             return await call_next(request)
 
@@ -3786,6 +3804,8 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if agent is None:
             state["agent"] = None  # rebuilt from the new settings on next use
+        if ask_agent is None:
+            state["ask"] = None
         return {
             "fields": fields,
             "config": agent_config().public(),
@@ -3819,10 +3839,7 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                 raise HTTPException(status_code=400, detail=f"agent not configured: {cfg.reason}")
             state["agent"] = Agent(cfg=cfg, database_url=database_url, file_root=upload_dir())
         ag = state["agent"]
-        conv = conversations.get(body.conversation_id or "")
-        if conv is None:
-            conv = Conversation(id=uuid.uuid4().hex[:12])
-            conversations[conv.id] = conv
+        conv = conversations.take(body.conversation_id, _who(request))
 
         async def events():
             yield f"data: {json.dumps({'type': 'conversation', 'id': conv.id})}\n\n"
@@ -3838,6 +3855,53 @@ def build_app(database_url: str | None = None, agent: Agent | None = None) -> Fa
                     conv, text, allow_commit=body.allow_commit, actor=_who(request)
                 ):
                     yield f"data: {json.dumps(ev)}\n\n"
+            except Exception as exc:  # the model call or the gateway failed
+                err = {"type": "error", "text": agent_error_text(exc)}
+                yield f"data: {json.dumps(err)}\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+
+    # --- Ask: questions answered from the analytics store (0.46.0) --------------
+
+    @app.get("/api/ask/status")
+    def ask_status():
+        """What the Ask page needs before a question: is a model connected,
+        is the store set up, and the questions it offers to start with."""
+        ag = state["ask"]
+        cfg = ag.cfg if ag is not None else agent_config()
+        with db() as conn:
+            store = publish_ops.store_settings(conn)
+        return {
+            "model": cfg.public(),
+            "store": {"configured": store.configured, "database": store.database},
+            "samples": list(ask_ops.SAMPLE_QUESTIONS),
+            "limits": vars(ask_ops.limits()),
+        }
+
+    @app.post("/api/ask/chat")
+    async def ask_chat(body: AskIn, request: Request):
+        if state["ask"] is None:
+            cfg = agent_config()
+            if not cfg.configured:
+                raise HTTPException(status_code=400, detail=f"no model is connected: {cfg.reason}")
+            state["ask"] = AskAgent(cfg=cfg, database_url=database_url)
+        ag = state["ask"]
+        message = body.message.strip()[: ask_ops.MAX_SQL]
+        if not message:
+            raise HTTPException(status_code=400, detail="ask a question")
+        conv = asked.take(body.conversation_id, _who(request))
+
+        def keep() -> None:
+            with db() as conn:
+                ask_ops.record(conn, "question", message)
+
+        await run_in_threadpool(keep)
+
+        async def events():
+            yield f"data: {json.dumps({'type': 'conversation', 'id': conv.id})}\n\n"
+            try:
+                async for ev in ag.turn(conv, message, actor=_who(request)):
+                    yield f"data: {json.dumps(ev, default=str)}\n\n"
             except Exception as exc:  # the model call or the gateway failed
                 err = {"type": "error", "text": agent_error_text(exc)}
                 yield f"data: {json.dumps(err)}\n\n"

@@ -5185,3 +5185,52 @@ got there.
   - "Leave it" is a small table (`point_check_left`), only for Wrong type:
     the check has no notion of dismissing, and a setpoint is either
     matched or not.
+
+- **2026-12-21, 0.46.0: Ask, an agent for the store; the Docker first look
+  has the store.**
+  - The owner: "the Plenum agent is for Plenum, Ask is for the store". Ask
+    is a second mode of the same agent loop and model connection
+    (`AskAgent`), with its own short instructions and two tools,
+    `list_store_tables` and `query_store`. It is not given the MCP server,
+    and its tool runner refuses any other name: the allowlist is enforced
+    where tools run, not only in what is offered.
+  - The list of tables is read from the store (`system.tables`,
+    `system.columns`, with the comments Plenum writes), so a table added
+    later is listed by itself; Plenum's design is the fallback when the
+    account may not read them. "Not for reading" in a table's description
+    is the signal to leave it out: it is what the working tables already
+    say, and it needs no second list. The first answer gives column names
+    and types only, and the model asks for the columns of named tables:
+    the whole list with every column's description is over 40,000
+    characters, twice what a model is shown of one result.
+  - Reading is held twice, because the store account Plenum uses can
+    write. The store's `readonly = 1` (not the `2` Plenum's own reads use,
+    under which a query may change its own settings) with the limits in
+    the same request: tested on ClickHouse 26.8, the limits apply and a
+    `SETTINGS` clause or `SET` that changes one is refused. And a check of
+    the text, because read-only mode still runs `KILL QUERY`, reads of
+    `system` and of other databases, and `cluster()`: one statement
+    beginning SELECT, WITH or DESCRIBE, no other database by name, no
+    function that reaches outside the store or into a table by name. A
+    per-query account or grants were not used: Plenum has one store login
+    and making accounts would need rights it is not given.
+  - `system` is refused to the model too. The list tool is the one way to
+    the store's catalogue, and it is limited to Plenum's database.
+  - Rows: 1,000 to the page, what fits in 20,000 characters to the model,
+    with a note of how many it was not shown. ClickHouse stops returning
+    at a whole block, so one more row than the limit is asked for and the
+    rest are dropped: that is how "there were more" is known.
+  - Every signed-in user, viewers included (it reads only). Conversations
+    in memory, per person, an hour idle, at most 200; none saved, by
+    decision. The agent panel's took the same rules: before, any id
+    continued any conversation and nothing was ever dropped.
+  - Activity keeps each question and each query, written by `ops/ask.py`
+    as rows of a table that does not exist (`tbl = 'ask'`), not by a
+    trigger: asking changes no table, and a migration for a log of
+    questions was not wanted. What came back is never kept.
+  - Docker: the owner decided the plain `docker compose up` starts the
+    store and the made-up values. The ClickHouse service lost its profile;
+    `docker compose up postgres plenum` is the lighter start (Compose
+    starts only the services named and what they depend on, and Plenum
+    does not depend on the store). `--profile analytics` names no service
+    now and is accepted silently, so older instructions still work.

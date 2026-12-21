@@ -128,6 +128,10 @@ the client cannot find `npx`, give it the full path (`which npx`).
   check before a change: leave that prompt on for tools that write.
 - **It asks Plenum how.** The `help` tool returns the same pages as the Help
   button.
+- **It can query the analytics store.** `list_store_tables` lists the
+  published tables and their columns; `query_store` runs one read-only
+  query on them, with the same guard and limits as the Ask page
+  ([`ask.md`](ask.md)). Every role may use them.
 - **Files** it loads must already be in Plenum's uploads folder; a token
   cannot name a path on the host.
 

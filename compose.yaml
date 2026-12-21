@@ -1,11 +1,19 @@
-# Plenum, its database and a sample building, to look around:
+# Plenum, its database, its analytics store and a sample building with
+# made-up values, to look around:
 #
 #   docker compose up
 #
 # then open http://localhost:8420 and sign in with the username and the
-# password printed in the output. docs/docker.md has the rest: giving the
-# agent a model, connecting your own AI assistant, adding the analytics
+# password printed in the output. The agent panel and the Ask page need a
+# model and its API key (any provider Plenum supports): paste them under
+# Settings > Model connection, or set them below. docs/docker.md has the
+# rest: connecting your own AI assistant, a lighter start without the
 # store, starting over.
+#
+# A lighter start, without the analytics store (no Trends, Data quality
+# or Ask):
+#
+#   docker compose up postgres plenum
 #
 # This is for a first look on your own computer. It listens on this
 # computer only, over plain http. A host that runs Plenum for real is
@@ -50,13 +58,14 @@ services:
       PLENUM_TRY_PORT: ${PLENUM_TRY_PORT:-8420}
       # PLENUM_TRY_SAMPLE=no starts an empty Plenum, with no sample building
       PLENUM_TRY_SAMPLE: ${PLENUM_TRY_SAMPLE:-yes}
-      # with the analytics profile the sample building gets made-up values;
+      # the sample building gets made-up values in the analytics store;
       # PLENUM_TRY_VALUES=no leaves them out
       PLENUM_TRY_VALUES: ${PLENUM_TRY_VALUES:-yes}
-      # The agent in the web app needs a model. Give it one on Settings >
-      # Model connection once you are signed in, or set these in your shell
-      # or in a .env file beside this one before `docker compose up`
-      # (docs/docker.md). Nothing is set here, and no key ships in the image.
+      # The agent panel and the Ask page need a model and its API key. Give
+      # them on Settings > Model connection once you are signed in, or set
+      # these in your shell or in a .env file beside this one before
+      # `docker compose up` (docs/docker.md). Nothing is set here, and no
+      # key ships in the image.
       PLENUM_LLM_PROVIDER: ${PLENUM_LLM_PROVIDER:-}
       PLENUM_LLM_MODEL: ${PLENUM_LLM_MODEL:-}
       PLENUM_LLM_BASE_URL: ${PLENUM_LLM_BASE_URL:-}
@@ -67,7 +76,7 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
       AWS_REGION: ${AWS_REGION:-}
-      # used only when the analytics profile below is started
+      # the analytics store below; left unused by the lighter start
       PLENUM_TRY_STORE_HOST: clickhouse
       PLENUM_TRY_STORE_USER: plenum
       PLENUM_TRY_STORE_PASSWORD: plenum-try  # pragma: allowlist secret
@@ -83,10 +92,11 @@ services:
       retries: 12
       start_period: 30s
 
-  # The analytics store Plenum publishes to. Left out unless asked for:
-  #   docker compose --profile analytics up
+  # The analytics store Plenum publishes to, and Trends, Data quality and
+  # Ask read (0.46.0: started by default; before, only with
+  # --profile analytics, which still works and changes nothing now).
+  # `docker compose up postgres plenum` leaves it out.
   clickhouse:
-    profiles: ["analytics"]
     # a long-term support release, fixed like Postgres's above
     image: clickhouse/clickhouse-server:26.8.69.10
     environment:
@@ -96,6 +106,11 @@ services:
       CLICKHOUSE_DB: plenum
     volumes:
       - plenum-store:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8123/ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
 
 volumes:
   plenum-db:

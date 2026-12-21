@@ -2,4 +2,4 @@
 
 `client` needs only `requests`: Plenum imports it to learn a controller without the platform."""
 
-__version__ = "0.45.4"
+__version__ = "0.46.0"

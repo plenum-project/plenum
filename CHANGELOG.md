@@ -5,6 +5,62 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.46.0
+
+Two things for someone trying Plenum, and for anyone who wants to see what
+an AI agent does with a building's data: a page that answers questions
+from the analytics store, and a Docker first look that has the store from
+the start.
+
+### New: Ask
+
+**Ask**, in the menu, answers questions in plain words from the analytics
+store: "What does AHU-1 serve?", "Which zones ran warmest yesterday?",
+"Show AHU-1's supply air temperature by hour over the last day." An agent
+reads the list of the store's tables, writes a query, runs it and answers
+in a few sentences. Under each answer is what it ran: the rows as a table
+with **Download CSV**, a chart when the rows are numbers over time or by
+name, and **Show query** with the SQL. A few sample questions start it.
+
+- **It only reads.** It has two tools, one to list the store's tables and
+  one to run a query, and nothing else. Every query is checked before it
+  is sent (one statement that reads; Plenum's own tables only; nothing
+  that reaches outside the store) and runs in the store's read-only mode,
+  where it cannot change a setting either. Each query stops after 30
+  seconds, returns at most 1,000 rows (and says when there were more) and
+  may read at most 100 million rows. `docs/ask.md` has the details.
+- **The tables come from the store itself,** with the descriptions Plenum
+  writes on them, so a table added later is picked up by itself.
+- **Everyone who can sign in can use it**, viewers included.
+- **It needs a model.** It uses the same connection as the agent panel
+  (Settings, Model connection): a model and its API key from any provider
+  Plenum supports. Without one, or without a store, the page says so.
+- **Nothing is saved.** A conversation is yours alone, kept while you use
+  it, and dropped after an hour without a question or when Plenum
+  restarts. Each question and each query is listed in Activity, under a
+  new area **Ask**; what came back is not.
+- **Outside assistants get the same:** the MCP tools `list_store_tables`
+  and `query_store` (read-only, any role), and on the command line
+  `plenum store-tables` and `plenum store-query "SQL"`. The agent panel
+  sees the two tools too.
+
+### Changed: `docker compose up` starts the analytics store
+
+The plain `docker compose up` now starts ClickHouse beside Plenum, sets it
+up, gives the sample building a week of made-up values and keeps them
+going, which before took `--profile analytics`. Trends, Data quality and
+Ask have something to show from the first minute. `--profile analytics`
+still works and changes nothing. For a lighter start without the store:
+`docker compose up postgres plenum`. The docs now say up front that the
+agent and Ask need your own model API key, and where to paste it.
+
+### Changed: the agent panel's conversations
+
+They follow the same rules as Ask's: tied to the person who started them
+(another person cannot continue one), dropped after an hour without use,
+and no more than 200 kept. Before, they were kept until Plenum restarted,
+and anyone with a conversation's id could continue it.
+
 ## 0.45.4
 
 From the owner's look at Needs attention on real data: better placed, but

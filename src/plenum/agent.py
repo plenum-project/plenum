@@ -19,6 +19,8 @@ allows it — the operator commits from the screen, not through the agent.
 from __future__ import annotations
 
 import json
+import time
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +37,7 @@ from plenum.mcp_server import (  # noqa: F401 - PATH_ARGS is read from here too
     build_server,
     confine,
 )
+from plenum.ops import ask as ask_ops
 
 MAX_STEPS = 24
 MAX_TOKENS = 4096
@@ -215,6 +218,44 @@ class Conversation:
     id: str
     messages: list[dict[str, Any]] = field(default_factory=list)
     steps: int = 0
+    owner: str | None = None  # who started it; nobody else continues it
+    used: float = field(default_factory=time.monotonic)  # when it was last used
+
+
+# Conversations live in the web app's memory only (0.46.0): lost when it
+# restarts, dropped after an hour without use, and no more than this many at
+# once (the least recently used goes first).
+IDLE_S = 3600
+MAX_CONVERSATIONS = 200
+
+
+class Conversations:
+    """The conversations of one front, each tied to the person who started
+    it. `take` gives back theirs, or a new one when the id is unknown, has
+    been dropped for being idle, or is someone else's: a conversation is
+    never continued by another person, and whether one exists is not told."""
+
+    def __init__(self, idle_s: float = IDLE_S, cap: int = MAX_CONVERSATIONS):
+        self.idle_s = idle_s
+        self.cap = cap
+        self._by_id: dict[str, Conversation] = {}
+
+    def __len__(self) -> int:
+        return len(self._by_id)
+
+    def take(self, conversation_id: str | None, owner: str | None) -> Conversation:
+        now = time.monotonic()
+        for cid in [c for c, v in self._by_id.items() if now - v.used > self.idle_s]:
+            del self._by_id[cid]
+        conv = self._by_id.get(conversation_id or "")
+        if conv is None or conv.owner != owner:
+            while len(self._by_id) >= self.cap:
+                oldest = min(self._by_id.values(), key=lambda v: v.used)
+                del self._by_id[oldest.id]
+            conv = Conversation(id=uuid.uuid4().hex[:12], owner=owner)
+            self._by_id[conv.id] = conv
+        conv.used = now
+        return conv
 
 
 # Arguments that name a file on the host. In the panel the agent may only
@@ -278,6 +319,9 @@ def commit_tools(tools: list[dict[str, Any]]) -> set[str]:
 
 
 class Agent:
+    # what the model is told before the conversation (a subclass has its own)
+    system: str = INSTRUCTIONS
+
     def __init__(
         self,
         server: MCPServer | None = None,
@@ -384,6 +428,15 @@ class Agent:
         text = "\n".join(c.text for c in r.content if getattr(c, "type", "") == "text")
         return text, bool(r.is_error)
 
+    def instructions(self) -> str:
+        return self.system
+
+    async def call(self, name: str, args: dict[str, Any]) -> tuple[str, bool, dict[str, Any]]:
+        """Run one tool the model asked for: (the text the model is shown,
+        is_error, anything more the front is sent about it)."""
+        text, is_error = await self.run_tool(name, args)
+        return text, is_error, {}
+
     async def turn(
         self,
         conv: Conversation,
@@ -408,7 +461,7 @@ class Agent:
                 lambda: self.client.messages.create(
                     model=self.cfg.model,
                     max_tokens=MAX_TOKENS,
-                    system=INSTRUCTIONS,
+                    system=self.instructions(),
                     tools=tools,
                     messages=conv.messages,
                 )
@@ -430,6 +483,7 @@ class Agent:
                     inner = args.get("arguments")
                     name, args = args["name"], inner if isinstance(inner, dict) else {}
                 yield {"type": "tool_use", "name": name, "input": args}
+                more: dict[str, Any] = {}  # what the front is sent beyond the preview
                 if tu.get("invalid") is not None:
                     text, is_error = (
                         "The arguments were not valid JSON, so the tool was not run. "
@@ -441,12 +495,13 @@ class Agent:
                 elif name in (USE_TOOL, ""):
                     text, is_error = f"{USE_TOOL} needs the name of a tool.", True
                 else:
-                    text, is_error = await self.run_tool(name, args)
+                    text, is_error, more = await self.call(name, args)
                 yield {
                     "type": "tool_result",
                     "name": name,
                     "ok": not is_error,
                     "preview": text[:400],
+                    **more,
                 }
                 results.append(
                     {
@@ -458,6 +513,110 @@ class Agent:
                 )
             conv.messages.append({"role": "user", "content": results})
         yield {"type": "done", "stop": "max_steps"}
+
+
+# --- Ask: an agent that reads the analytics store (0.46.0) ---------------------
+
+
+class AskAgent(Agent):
+    """The agent of the Ask page: the same loop and the same model
+    connection as the panel's, with its own short instructions and two tools,
+    `list_store_tables` and `query_store` (plenum.ops.ask). It is not given
+    the MCP server, and `call` runs those two and refuses every other name,
+    so a model that names another tool (directly or through use_tool) gets a
+    refusal and nothing runs."""
+
+    def __init__(
+        self,
+        client: Any = None,
+        cfg: AgentConfig | None = None,
+        database_url: str | None = None,
+    ):
+        self.cfg = cfg or agent_config()
+        self.client = client
+        self.database_url = database_url
+        self.server = None  # type: ignore[assignment]
+        self.file_root = None
+        self.allow_commit = False
+        self._turn_allows_commit = False
+        self._turn_actor = None
+        self._tools = [
+            {
+                "name": ask_ops.LIST_TOOL,
+                "description": ask_ops.LIST_DESCRIPTION,
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "tables": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Tables whose columns to describe in full",
+                        }
+                    },
+                },
+            },
+            {
+                "name": ask_ops.QUERY_TOOL,
+                "description": ask_ops.QUERY_DESCRIPTION,
+                "input_schema": {
+                    "type": "object",
+                    "properties": {"sql": {"type": "string", "description": "One read-only query"}},
+                    "required": ["sql"],
+                },
+            },
+        ]
+        self._offered = self._tools
+
+    def instructions(self) -> str:
+        return ask_ops.instructions()
+
+    async def find_tool(self, query: str) -> str:
+        return json.dumps({"found": [], "note": "Ask has two tools and no others."})
+
+    async def run_tool(self, name: str, args: dict[str, Any]) -> tuple[str, bool]:
+        text, is_error, _ = await self.call(name, args)
+        return text, is_error
+
+    def _run(self, name: str, args: dict[str, Any]) -> tuple[str, bool, dict[str, Any]]:
+        from plenum.db import connect
+
+        conn = connect(self.database_url)
+        try:
+            if name == ask_ops.LIST_TOOL:
+                tables = args.get("tables")
+                tables = [str(t) for t in tables] if isinstance(tables, list) else None
+                r = ask_ops.store_tables(conn, tables)
+                return ask_ops.tables_text(r)[: ask_ops.MODEL_CHARS], not r.ok, {}
+            sql = args.get("sql")
+            if not isinstance(sql, str):
+                return "query_store needs `sql`: one query, as text.", True, {}
+            q = ask_ops.run_query(conn, sql)
+            more = {
+                "query": q.sql,
+                "columns": q.columns,
+                "types": q.types,
+                "rows": q.rows,
+                "truncated": q.truncated,
+                "rows_read": q.rows_read,
+                "elapsed_ms": q.elapsed_ms,
+                "problems": q.problems,
+            }
+            return ask_ops.for_model(q), not q.ok, more
+        finally:
+            conn.close()
+
+    async def call(self, name: str, args: dict[str, Any]) -> tuple[str, bool, dict[str, Any]]:
+        if name not in ask_ops.TOOLS:
+            return (
+                f"refused: Ask has two tools, {ask_ops.LIST_TOOL} and {ask_ops.QUERY_TOOL}; "
+                f"there is no {name or 'unnamed tool'} here.",
+                True,
+                {},
+            )
+        try:
+            return await anyio.to_thread.run_sync(lambda: self._run(name, args))
+        except Exception as exc:  # the database or the store failed: the model is told
+            return f"{type(exc).__name__}: {exc}"[:600], True, {}
 
 
 def test_connection(cfg: AgentConfig | None = None, env: dict[str, str] | None = None) -> dict:

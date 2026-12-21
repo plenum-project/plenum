@@ -2390,6 +2390,38 @@ def cmd_trend(args: argparse.Namespace) -> int:
     return 0 if r.ok else 1
 
 
+def cmd_store_tables(args: argparse.Namespace) -> int:
+    """The analytics store's tables, as Ask reads them (0.46.0)."""
+    from plenum.ops import ask as ask_ops
+
+    with connect(args.database_url) as conn:
+        r = ask_ops.store_tables(conn, args.tables or None)
+    lines = []
+    for t in r.tables:
+        rows = "" if t.rows is None else f"  ({t.rows:,} rows)"
+        lines.append(f"{t.name}{rows}: {t.description}")
+        for c in t.columns:
+            lines.append(f"  {c.name} {c.type}" + (f": {c.description}" if c.description else ""))
+    _emit(args, r, "\n".join(lines + r.notes), r.problems)
+    return 0 if r.ok else 1
+
+
+def cmd_store_query(args: argparse.Namespace) -> int:
+    """One read-only query on the analytics store, with Ask's guard and
+    limits (0.46.0, docs/ask.md)."""
+    from plenum.ops import ask as ask_ops
+
+    with connect(args.database_url) as conn:
+        r = ask_ops.run_query(conn, args.sql)
+    lines = ["\t".join(r.columns)] if r.columns else []
+    lines += ["\t".join("" if v is None else str(v) for v in row) for row in r.rows]
+    if r.ok:
+        more = ", more were left out" if r.truncated else ""
+        lines.append(f"({r.row_count:,} rows{more}; {r.elapsed_ms:,} ms)")
+    _emit(args, r, "\n".join(lines), r.problems)
+    return 0 if r.ok else 1
+
+
 MISSING_CHOICES = ("carry", "gap")
 MISSING_HELP = (
     "when an input has no reading for a step: carry (use its last reading; levels such as "
@@ -4478,6 +4510,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--file", help="the export, so skip_rows and encoding are detected")
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(func=cmd_build_mapping)
+
+    s = sub.add_parser("store-tables", help="the analytics store's tables, as Ask reads them")
+    s.add_argument("tables", nargs="*", help="tables whose columns to describe in full")
+    s.set_defaults(func=cmd_store_tables)
+    s = sub.add_parser(
+        "store-query",
+        help="one read-only query on the analytics store, with Ask's limits (docs/ask.md)",
+    )
+    s.add_argument("sql", help='e.g. "SELECT building_name, count() FROM point GROUP BY 1"')
+    s.set_defaults(func=cmd_store_query)
 
     s = sub.add_parser("trend", help="points over time, read from the analytics store")
     s.add_argument("points", nargs="+", help="model point ids (at most 24)")

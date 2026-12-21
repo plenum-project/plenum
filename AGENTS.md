@@ -14,12 +14,13 @@ your task needs; you do not need all of it.
 | Task | Read, in this order |
 |---|---|
 | Explain what Plenum is | `README.md`, then `docs/architecture.md` |
-| Show someone Plenum quickly | `docs/docker.md`: `docker compose up` in a clone starts Plenum, Postgres and the sample building, and prints a sign-in. Without Docker, `docs/demo.md`: `plenum demo --commit` in an empty database, then `plenum web` |
+| Show someone Plenum quickly | `docs/docker.md`: `docker compose up` in a clone starts Plenum, Postgres, ClickHouse and the sample building with made-up values, and prints a sign-in. The agent and the Ask page need the person's own model API key (Settings, Model connection). Without Docker, `docs/demo.md`: `plenum demo --commit` in an empty database, then `plenum web` |
 | Install it for someone | `docs/deploy.md` (what runs where), then `docs/runbook.md` sections 1 to 5a. The commands are meant to be run as written. |
 | Upgrade an install | `CHANGELOG.md`, then the Upgrading section at the end of `docs/runbook.md`: one row per release with what it needs |
 | Back up or restore an install | `docs/runbook.md` section 11, then `docs/backup.md` for what the file does not hold |
 | Add live data (devices, points) | `docs/runbook.md` section 8; `node/credentials/README.md` and `node/distech/README.md` for what is installed on a node |
 | Publish to the analytics store | `docs/runbook.md` section 9, `docs/publish.md` |
+| Read the analytics store | `docs/ask.md`: the `list_store_tables` and `query_store` tools (read-only, with limits), the Ask page, `plenum store-query` |
 | Work in a running Plenum as its user's assistant | `docs/connect-an-assistant.md`, then call the `help` tool once connected |
 | Use one screen | `src/plenum/help/<screen>.md`: the same text as the app's Help button |
 | Change the code | `CONTRIBUTING.md`, then the "What's here" table in `docs/tour.md` |
@@ -34,7 +35,7 @@ your task needs; you do not need all of it.
   from a clone (`pip install -e ".[dev]"` after building `ui/`).
 - **Postgres 16 or newer** is the only thing Plenum needs to build a
   model. VOLTTRON nodes (live data) and ClickHouse (publishing, Data
-  quality, Trends) are added when wanted; `docs/deploy.md` says which
+  quality, Trends, Ask) are added when wanted; `docs/deploy.md` says which
   pages need which.
 - **Extras.** `plenum brick-load` needs the `brick` extra; the ASHRAE 223
   check needs `s223` (223 itself ships inside Plenum: `docs/ashrae-223.md`);

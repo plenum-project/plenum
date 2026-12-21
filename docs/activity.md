@@ -83,6 +83,13 @@ sampling rules, streaming, the Wiki, publishes, Brick deviations and
 releases; and, for admins only, settings, users, access tokens,
 credentials and node tokens.
 
+Also kept, though no table changes (0.46.0): each question asked on the
+Ask page and each query run against the analytics store for a person (Ask,
+the `query_store` tool, `plenum store-query`), with the words or the SQL
+and never what came back. `ops/ask.py` writes these rows itself, with
+`tbl = 'ask'` (`RECORDED` in `ops/activity.py`), and only for a connection
+that says who it works for, as the triggers do.
+
 Not kept, on purpose (the full list with reasons is `NOT_KEPT`):
 
 - what Plenum's own jobs and the nodes write;

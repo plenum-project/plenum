@@ -1,9 +1,17 @@
 # A first look in one command: `docker compose up`
 
 For someone who wants to see Plenum before installing anything. One command
-starts Plenum, its database and a sample building on your own computer. It
-needs [Docker](https://docs.docker.com/get-started/get-docker/) and nothing
-else: no Python, no Postgres, no Node.
+starts Plenum, its database, its analytics store and a sample building with
+made-up values on your own computer. It needs
+[Docker](https://docs.docker.com/get-started/get-docker/) and nothing else:
+no Python, no Postgres, no Node.
+
+**To use the agent and Ask you need a model API key.** The agent panel
+and the Ask page are run by a language model, and Plenum ships none: bring
+a key from any provider Plenum supports (or a model you run yourself) and
+paste it in Settings, **Model connection**, once you are signed in, or put
+it in a `.env` file before you start ([below](#the-agent-in-the-web-app)).
+Everything else works without one.
 
 **This is not how Plenum is run for real.** It listens on your computer
 only, over plain http, with nothing backed up. A host that gathers a
@@ -22,7 +30,7 @@ Without git: save
 [`compose.yaml`](https://raw.githubusercontent.com/plenum-project/plenum/main/compose.yaml)
 into an empty folder and run `docker compose up` there.
 
-The first start downloads two images and takes a minute or two. It ends by
+The first start downloads three images and takes a minute or two. It ends by
 printing this:
 
 ```
@@ -45,7 +53,8 @@ that one time.
 What you see is the sample building `plenum demo` builds
 ([`demo.md`](demo.md)): a campus, a building, two levels and nine rooms, an
 air handler and its four boxes, a meter, five devices and thirty bound
-points. It has no values, because nothing is polled.
+points. Nothing is polled, so its values are made up, and about a minute
+after the start they are in the analytics store ([below](#the-analytics-store-and-the-made-up-values)).
 
 ## Then give it an assistant
 
@@ -62,7 +71,7 @@ image.
 connection**. Choose the provider, type the model's name as the provider
 spells it, paste your key, **Save**, then **Test connection**. Click
 **Show agent** at the top of any page and ask: "What is in Demo Building,
-and what is missing?"
+and what is missing?" The same connection runs the Ask page.
 
 **Or before you start.** Put the same settings in a file named `.env`
 beside `compose.yaml`, then `docker compose up`:
@@ -115,17 +124,23 @@ missing?" A connected assistant reads and shows what it would build, and
 changes nothing, until you turn on Settings, MCP, **Allow builds over
 MCP**. Keep your assistant's own approval prompt on.
 
-## Add the analytics store
+### Ask: questions answered from the store
 
-Publish, Trends and Data quality need an analytics store. The first look
-leaves it out to stay small. To see all three work on the sample building:
+**Ask**, in the menu, is a second agent with one job: it answers questions
+from the analytics store, and it can only read. Click a sample question
+("What does AHU-1 serve?", "Show AHU-1's supply air temperature by hour
+over the last day.") or type your own. Under each answer it shows the
+query it ran, the rows as a table and, when they are numbers over time or
+by name, a chart. It uses the same model connection as the agent, so it
+too needs your key. [`ask.md`](ask.md) says how it is kept to reading.
 
-```bash
-docker compose --profile analytics up
-```
+## The analytics store and the made-up values
 
-This starts a ClickHouse beside Plenum and, if no store is set yet, fills
-in Settings, **Analytics store** for you. It then gives the sample
+Publish, Trends, Data quality and Ask need an analytics store, and
+`docker compose up` starts one (from 0.46.0; before, it took
+`--profile analytics`, which still works and now changes nothing). A
+ClickHouse runs beside Plenum and, if no store is set yet, Settings,
+**Analytics store** is filled in for you. It then gives the sample
 building values, publishes it and keeps its samples going to the store.
 About a minute after the start the output says so:
 
@@ -141,11 +156,16 @@ one every minute. Open Trends and Data quality. Nothing in them is measured.
   clean it, see the result drawn before anything is written, commit, and
   undo it on the History tab.
 - **Publish:** every area is published and the point data is streaming.
+- **Ask:** "Which zones ran warmest yesterday?"
 
 The values are simulated, and Plenum says so at the top of every page
 (**Simulated values**). No device is read. [`demo.md`](demo.md) says how
 they are made. To have the store without them:
-`PLENUM_TRY_VALUES=no docker compose --profile analytics up`.
+`PLENUM_TRY_VALUES=no docker compose up`.
+
+**A lighter start, without the store.** On a small computer, or to see the
+model pages only: `docker compose up postgres plenum`. Trends, Data
+quality and Ask then say there is no store.
 
 ## Stop, start again, start over
 
@@ -155,8 +175,9 @@ they are made. To have the store without them:
 | Start it again | `docker compose up` (no new password is printed; yours still works) |
 | Run it in the background | `docker compose up -d`, then `docker compose logs plenum` to read the sign-in |
 | Take a newer release | `docker compose pull`, then `docker compose up` |
-| Throw it all away | `docker compose --profile analytics down -v` |
-| Have the analytics store and no made-up values | `PLENUM_TRY_VALUES=no docker compose --profile analytics up` |
+| Throw it all away | `docker compose down -v` |
+| Have the analytics store and no made-up values | `PLENUM_TRY_VALUES=no docker compose up` |
+| Start without the analytics store | `docker compose up postgres plenum` |
 | Use another port | `PLENUM_TRY_PORT=8421 docker compose up` |
 | Use one release, not the newest | `PLENUM_VERSION=0.35.0 docker compose up` (0.35.0 is the first with an image) |
 | Run a Plenum command | `docker compose exec plenum plenum status` |
@@ -171,9 +192,8 @@ password.
 Postgres and ClickHouse are fixed releases in `compose.yaml` (from 0.45.0;
 before, ClickHouse was the newest of the day). A store made by a newer
 ClickHouse may not start on the older one: if `docker compose logs
-clickhouse` says so, remove its volume alone (`docker compose --profile
-analytics down`, then `docker volume rm plenum_plenum-store`) and start
-again. Only made-up values and what was published are in it; publish again
+clickhouse` says so, remove its volume alone (`docker compose down`, then
+`docker volume rm plenum_plenum-store`) and start again. Only made-up values and what was published are in it; publish again
 from Plenum.
 
 To try your own files with no sample building in the way, throw it all
@@ -187,7 +207,7 @@ The sample goes only into an empty Plenum and is never mixed into a model
 |---|---|
 | Plenum | The release, with the web app built in, the `brick` and `xlsx` extras, and Postgres's client tools for Settings, Backup |
 | Postgres 17 | 17.12, in its own container. No port is opened on your computer |
-| ClickHouse | 26.8, a long-term support release, only with `--profile analytics`. No port is opened on your computer |
+| ClickHouse | 26.8, a long-term support release, in its own container; left out by `docker compose up postgres plenum`. No port is opened on your computer |
 | Where it listens | `127.0.0.1:8420`: this computer only |
 | Passwords | The admin's is made up at the first start. The database's and the store's are fixed in `compose.yaml`, and only the containers can reach either |
 
@@ -206,4 +226,5 @@ at [`deploy.md`](deploy.md); a model built here can be carried over with
 | The sign-in was printed and has scrolled away | `docker compose logs plenum` shows it again. |
 | The password is lost | `docker compose exec plenum plenum user password admin` asks for a new one (12 characters or more). |
 | "Plenum could not reach its database" | `docker compose logs postgres` says why. Most often the disk is full. |
-| The agent panel says it has no model | Settings, Model connection, then **Test connection**. A field marked **set by the server** comes from `.env`: change it there and run `docker compose up` again. |
+| The agent panel or Ask says it has no model | Settings, Model connection, then **Test connection**. A field marked **set by the server** comes from `.env`: change it there and run `docker compose up` again. |
+| Ask, Trends or Data quality say there is no store | It was started without one (`docker compose up postgres plenum`). `docker compose up` starts it. |

@@ -1,8 +1,9 @@
 #!/bin/sh
-# Checks `docker compose --profile analytics up`: the sample building gets
-# its made-up values, they reach the analytics store, and Data quality
-# finds what was planted in them. CI runs it on every pull request; run it
-# by hand after `docker compose --profile analytics up -d --wait`.
+# Checks the analytics store that `docker compose up` starts (0.46.0): the
+# sample building gets its made-up values, they reach the store, Data
+# quality finds what was planted in them, and Ask's read-only query answers
+# from them. CI runs it on every pull request; run it by hand after
+# `docker compose up -d --wait`.
 set -eu
 
 logs() { docker compose logs --no-log-prefix plenum; }
@@ -29,6 +30,12 @@ for kind in "Missing" "Flatline" "Spike" "Out of range"; do
   printf '%s\n' "$found" | grep -q "$kind" \
     || { echo "FAIL: Data quality did not find the planted fault: $kind"; printf '%s\n' "$found"; exit 1; }
 done
+
+# what Ask runs: a read of the store, with its guard and limits
+in_plenum plenum store-query "SELECT count() AS samples FROM point_data" | grep -q "rows;" \
+  || { echo "FAIL: a read-only query of the store did not answer"; exit 1; }
+in_plenum plenum store-query "SELECT * FROM system.users" >/dev/null 2>&1 \
+  && { echo "FAIL: Ask's query read another database"; exit 1; }
 
 # a minute on, new values have been written and sent
 before=$(in_plenum plenum demo values | head -1)

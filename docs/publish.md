@@ -30,6 +30,13 @@ goes wrong on tables, not from what is tidy to store:
 | A rule it must remember (a keyword that removes duplicates) | Tables hold current rows only; a plain `select` is correct. `point_data` keeps every sample, and the sender does not send one twice (Point data) |
 | It must join only to learn a name | Every row carries the names beside the ids |
 
+Plenum's own agent for this reader is the Ask page (0.46.0,
+[`ask.md`](ask.md)): it reads the descriptions written on these tables
+from the store itself, and the `list_store_tables` and `query_store` tools
+give an outside assistant the same. A table's description is what such a
+reader is told, so a new table says in its description how it is read,
+and a working table says "Not for reading" (Ask leaves those out).
+
 The Postgres model is unchanged by any of this. The publish is a projection
 of it (2026-10-29).
 

@@ -74,6 +74,20 @@ class Given:
     rows: list[tuple]
 
 
+@dataclass
+class Answer:
+    """What a read-only query gave (`ClickHouseStore.read_only`): the
+    columns by name and store type, the rows, whether rows were left out at
+    the limit, and how much the store read to answer."""
+
+    columns: list[str]
+    types: list[str]
+    rows: list[tuple]
+    truncated: bool = False
+    rows_read: int = 0
+    elapsed_ms: int = 0
+
+
 def _tsv(v: Any) -> str:
     if v is None:
         return "\\N"
@@ -397,6 +411,54 @@ class ClickHouseStore:
             )
         except Exception as exc:
             raise StoreError(_short(exc)) from exc
+
+    def read_only(
+        self,
+        sql: str,
+        max_seconds: int,
+        max_rows: int,
+        max_rows_to_read: int,
+        max_bytes: int = 0,
+    ) -> Answer:
+        """One query written by someone else (Ask, 0.46.0), held to reading
+        and to fixed limits by the store itself. Plenum's own `query` allows
+        `readonly: 2`, under which a query may change its own settings (and
+        so lift a time limit); here it is `readonly: 1`, under which the
+        limits sent with it cannot be changed by the query. Sent together in
+        one request, the limits are set first and then locked: ClickHouse
+        applies every setting a request carries before the query runs.
+
+        Rows past `max_rows` are not sent (the store stops at a whole block,
+        so a few more may come and are dropped here); `truncated` says so.
+        Unqualified table names are this store's database's. The text is
+        checked before it gets here (`plenum.ops.ask.check_sql`)."""
+        settings: dict[str, Any] = {
+            "database": self.database,
+            "readonly": 1,
+            "max_execution_time": int(max_seconds),
+            "max_result_rows": int(max_rows) + 1,
+            "result_overflow_mode": "break",
+            "max_rows_to_read": int(max_rows_to_read),
+        }
+        if max_bytes:
+            settings["max_result_bytes"] = int(max_bytes)
+        try:
+            r = self.client.query(sql, settings=settings)
+            rows = r.result_rows
+            names = list(r.column_names)
+            types = [getattr(t, "name", str(t)) for t in r.column_types]
+            summary = dict(r.summary or {})
+        except Exception as exc:
+            raise StoreError(_short(exc)) from exc
+        truncated = len(rows) > max_rows
+        return Answer(
+            columns=names,
+            types=types,
+            rows=[tuple(row) for row in rows[:max_rows]],
+            truncated=truncated,
+            rows_read=int(summary.get("read_rows") or 0),
+            elapsed_ms=int(int(summary.get("elapsed_ns") or 0) / 1_000_000),
+        )
 
     def close(self) -> None:
         try:

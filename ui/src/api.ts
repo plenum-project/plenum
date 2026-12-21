@@ -1704,36 +1704,78 @@ export const agentApi = {
     context?: Record<string, string | undefined>,
     extra?: { allow_commit?: boolean; files?: string[] },
   ) => {
-    const res = await fetch("/api/agent/chat", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ conversation_id: conversationId, message, context, ...extra }),
-    });
-    checkSignedIn(res);
-    if (!res.ok || !res.body) {
-      let detail = res.statusText;
-      try {
-        detail = (await res.json()).detail ?? detail;
-      } catch {
-        /* not json */
-      }
-      throw new ApiError(String(detail));
-    }
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let i;
-      while ((i = buf.indexOf("\n\n")) >= 0) {
-        const chunk = buf.slice(0, i);
-        buf = buf.slice(i + 2);
-        for (const line of chunk.split("\n")) if (line.startsWith("data: ")) onEvent(JSON.parse(line.slice(6)));
-      }
-    }
+    await streamEvents("/api/agent/chat", { conversation_id: conversationId, message, context, ...extra }, onEvent);
   },
+};
+
+// POST `body` to `path` and call `onEvent` for each server-sent event that
+// comes back (the agent panel, and Ask).
+async function streamEvents<E>(path: string, body: unknown, onEvent: (e: E) => void) {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  checkSignedIn(res);
+  if (!res.ok || !res.body) {
+    let detail = res.statusText;
+    try {
+      detail = (await res.json()).detail ?? detail;
+    } catch {
+      /* not json */
+    }
+    throw new ApiError(String(detail));
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      for (const line of chunk.split("\n")) if (line.startsWith("data: ")) onEvent(JSON.parse(line.slice(6)) as E);
+    }
+  }
+}
+
+// Ask (0.46.0): questions answered from the analytics store. Mirrors
+// /api/ask/status and the events of /api/ask/chat.
+export type AskStatus = {
+  model: AgentConfig;
+  store: { configured: boolean; database: string };
+  samples: string[];
+  limits: { max_seconds: number; max_rows: number; max_rows_to_read: number };
+};
+export type AskCell = string | number | boolean | null | AskCell[] | { [k: string]: AskCell };
+export type AskEvent =
+  | { type: "conversation"; id: string }
+  | { type: "text"; text: string }
+  | { type: "tool_use"; name: string; input: Record<string, unknown> }
+  | {
+      type: "tool_result";
+      name: string;
+      ok: boolean;
+      preview: string;
+      query?: string;
+      columns?: string[];
+      types?: string[];
+      rows?: AskCell[][];
+      truncated?: boolean;
+      rows_read?: number;
+      elapsed_ms?: number;
+      problems?: string[];
+    }
+  | { type: "done"; stop: string }
+  | { type: "error"; text: string };
+
+export const askApi = {
+  status: () => call<AskStatus>("/api/ask/status"),
+  chat: (conversationId: string | null, message: string, onEvent: (e: AskEvent) => void) =>
+    streamEvents<AskEvent>("/api/ask/chat", { conversation_id: conversationId, message }, onEvent),
 };
 
 // Pages listen for this to refetch after the agent (or another tab) wrote.

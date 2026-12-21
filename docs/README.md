@@ -22,6 +22,8 @@ An AI assistant reading the repository starts at
    Data integration page and virtual points, and what was built.
    [`trends.md`](trends.md) is the Trends page: points over time, read
    from the store.
+   [`ask.md`](ask.md) is the Ask page: questions answered from the store
+   by an agent that only reads, and how it is kept to reading.
    [`diagnostics.md`](diagnostics.md) is the Diagnostics page: how the
    install is keeping up as it grows. [`alerts.md`](alerts.md) is how its
    warnings are sent to a webhook or by email.
@@ -30,7 +32,8 @@ An AI assistant reading the repository starts at
    [`demo.md`](demo.md) is `plenum demo`: a made-up building for a first
    look at a new install.
    [`docker.md`](docker.md) is the one-command first look: Plenum, its
-   database and that building in containers, with `docker compose up`.
+   database, its analytics store and that building in containers, with
+   `docker compose up`.
    [`backup.md`](backup.md) is `plenum backup` and `plenum restore`: what
    is in the file, what is not, and how it is put back.
 
