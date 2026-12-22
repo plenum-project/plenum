@@ -5,6 +5,44 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.47.0
+
+Alerts that anyone can set up, email through Microsoft 365, and a warning
+when part of a building goes quiet.
+
+- **Alerts are set up in three steps:** who gets them, how your
+  organization sends email, and a test. Only the boxes of the way you pick
+  are shown, each with a line saying what goes in it. **Save and send me a
+  test** says whether it worked and, if not, why, in plain words.
+- **Email through Microsoft 365**, beside a mail server and a webhook. It
+  uses an app registration and HTTPS only, so it works from a host that is
+  not let through to the mail server. `docs/alerts.md` says what to make.
+  An install that sends alerts already goes on as it is.
+- **A warning when a group of devices goes quiet.** Until now a building
+  counted as fresh while anything in it still sent, so a whole protocol
+  could stop unseen. Now half or more of the devices a node reads in one
+  building over one protocol, at least three, going quiet is a warning.
+- **A check after every change to a node.** Diagnostics, Freshness, says
+  whether every device that was sending came back after its node took new
+  settings, and warns about one that did not.
+- **Fixed: BACnet could stop when a node took new settings.** The node
+  service stopped the driver's BACnet proxy just after starting the
+  driver, and the driver never starts a proxy twice. It now stops it while
+  the driver is stopped. The runbook's own restart commands had the same
+  order and are corrected.
+- **Fixed: `plenum upgrade` stopped with a PermissionError** on a host
+  where the node's venv belongs to another user and cannot be read. It now
+  upgrades Plenum and gives the commands for that venv, with the wheels in
+  a folder that user can read.
+
+### Upgrading
+
+No migration. **Two installs this time:** Plenum on its host, and
+`plenum_node_credentials` on each node, for the BACnet fix; restart
+`plenum-web` and `plenum-node-sync`. If `plenum upgrade` stops with a
+PermissionError, install by hand once: the runbook's Upgrading table has
+the commands.
+
 ## 0.46.1
 
 The pages are sorted the way the work goes: checks of the model under

@@ -118,3 +118,82 @@ def test_only_nodes_that_read_devices_are_listed_and_counted_as_nodes(bound):  #
     assert f"Node {code}" in listed and "Node utility-feed" not in listed
     machines = next(x for x in page.sections if x.id == "machines")
     assert [g.title.split(" (")[0] for g in machines.groups] == ["The Plenum host", f"Node {code}"]
+
+
+# --- devices that went quiet (0.47.0) ---
+
+
+def _dev(label, minutes, kind="bacnet", building="A", node="n1", applied=None):
+    """A polled device whose newest sample is `minutes` old."""
+    return diag._Device(
+        node,
+        NOW - dt.timedelta(minutes=applied) if applied is not None else None,
+        building,
+        f"Building {building}",
+        kind,
+        label,
+        NOW - dt.timedelta(minutes=minutes),
+        minutes > 15,
+    )
+
+
+def _said(monkeypatch, devices):
+    monkeypatch.setattr(diag, "_devices", lambda *_a: devices)
+    return {w.id: w.text for w in diag._device_warnings(None, NOW, 15)}
+
+
+def test_a_protocol_that_goes_quiet_in_a_building_that_still_sends_is_a_warning(monkeypatch):
+    others = [_dev(f"BOX-{i}", 2, "distech-rest") for i in range(9)]
+    bacnet = [_dev(f"FAN-{i}", 22) for i in range(4)]
+    assert _said(monkeypatch, others + bacnet) == {
+        "quiet:n1/bacnet/A": "4 of 4 BACnet devices in Building A went quiet: nothing from them "
+        "for 22 minutes, while other devices there still send (node n1)"
+    }
+    # half of them is enough; two devices, or a few of many, are Device health's
+    assert _said(monkeypatch, others + bacnet[:3] + [_dev(f"P-{i}", 2) for i in range(3)])
+    assert not _said(monkeypatch, others + bacnet[:2])
+    assert not _said(monkeypatch, others + bacnet[:3] + [_dev(f"P-{i}", 2) for i in range(4)])
+    # a whole building behind is the freshness warning, not this one
+    assert not _said(monkeypatch, bacnet)
+
+
+def test_a_device_that_does_not_come_back_after_new_settings_is_a_warning(monkeypatch):
+    fine = [_dev(f"BOX-{i}", 2, applied=40) for i in range(5)]
+    lost = _dev("FAN-1", 41, applied=40)  # sent until its node took new settings
+    old = _dev("FAN-2", 600, applied=40)  # was silent long before
+    later = _dev("FAN-3", 20, applied=40)  # came back, and stopped for another reason
+    assert _said(monkeypatch, [*fine, lost, old, later]) == {
+        "node:n1/not_back": "1 device has not sent since node n1 took new settings "
+        "40 minutes ago: FAN-1"
+    }
+    # none of any node sends: it is the send that stopped, and says so elsewhere
+    assert not _said(monkeypatch, [lost, old, later])
+    # those already told as a group are not told twice
+    four = [_dev(f"FAN-{i}", 41, applied=40) for i in range(4)]
+    boxes = [_dev(f"BOX-{i}", 2, "distech-rest", applied=40) for i in range(5)]
+    assert list(_said(monkeypatch, boxes + four)) == ["quiet:n1/bacnet/A"]
+
+
+def test_the_page_says_whether_the_devices_came_back(bound):  # noqa: F811
+    db = bound["db"]
+    _streamed(bound)
+    last = (T0 + dt.timedelta(minutes=59)).replace(tzinfo=dt.UTC)
+    with db.cursor() as cur:
+        cur.execute(
+            "update acquisition_node set config_applied_at = %s", (last - dt.timedelta(minutes=30),)
+        )
+    db.commit()
+    now = last + dt.timedelta(minutes=2)
+    got = _figures(db, now)
+    assert got["polled_devices"] == 1 and got["quiet_devices"] == 0
+    page = diag.report(db, now=now)
+    fresh = next(x for x in page.sections if x.id == "freshness")
+    block = next(b for g in fresh.groups for b in g.blocks if b.title == "Devices")
+    assert [r.text for r in block.rows] == [
+        "1 of 1",
+        "every device that was sending has sent since",
+    ]
+    # a day later it is quiet; one device is not a group, and nothing else sends
+    late = _figures(db, now + dt.timedelta(days=1))
+    assert late["quiet_devices"] == 1
+    assert not [i for i in _ids(db, now + dt.timedelta(days=1)) if i.startswith(("quiet", "node"))]

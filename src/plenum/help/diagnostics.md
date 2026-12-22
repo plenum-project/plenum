@@ -19,7 +19,7 @@ Move over a chart to read the value at a time. A dashed line across a chart is i
 - **Machines**: processor, memory and each disk of the Plenum host, of each node, and of the analytics store's host. A node reports once a minute through `plenum-node-sync`; a node whose packages are older than 0.24.0 does not report and says so. A node here is a VOLTTRON node that reads devices, as on Data sources. Sync, MQTT and Haystack sources, and Plenum's own broker, are not nodes: they have no machine of their own to report, and they are not listed here or counted under Size of the model.
 - **Stores**: how big Postgres is, how many days of samples it holds and how many of its connections are in use; how big the point data is in the analytics store.
 - **Size of the model**: buildings, equipment, points, devices, nodes, and the samples sent to the store in 24 hours.
-- **Freshness**: how old the newest sample is in the analytics store, and in Postgres. When Postgres is fresh and the store is not, the send to the store has stopped. When neither is, the nodes have. The store's figures count the points Plenum reads itself: devices its nodes poll and MQTT sources it listens to. Points a sync or Haystack source sends (utility data, another historian) arrive hours or days late by nature, so a building whose points all come from such sources is not counted there; the **Sync sources** block shows instead how long since the source longest out of touch was last heard from, as Home judges them.
+- **Freshness**: how old the newest sample is in the analytics store, and in Postgres. When Postgres is fresh and the store is not, the send to the store has stopped. When neither is, the nodes have. The store's figures count the points Plenum reads itself: devices its nodes poll and MQTT sources it listens to. Points a sync or Haystack source sends (utility data, another historian) arrive hours or days late by nature, so a building whose points all come from such sources is not counted there; the **Sync sources** block shows instead how long since the source longest out of touch was last heard from, as Home judges them. The **Devices** block counts the devices a node polls that are sending now, and says for each node whether every device came back after the node last took new settings (a point bound, a device added, a publish that changed them).
 - **Jobs**: the scheduled work (the send to the store, the virtual points, the data quality checks, the daily maintenance, the backup) and each publish a person makes: when it last ran, how long it took, how much it handled, and whether it worked. A run of the data quality checks that used its time and left buildings to catch up reads *worked, more to do*: the next runs go on. The line on a job's chart is the time between its own runs: a job that takes longer than that is falling behind.
 - **Pages**: the web app's ten slowest routes, as the server timed them.
 
@@ -33,6 +33,8 @@ Plenum warns when:
 - memory or the processor has been over its line for ten minutes;
 - a node, or the analytics store, has not answered for ten minutes;
 - the newest sample in the store for a streaming building is older than its line;
+- a group of devices goes quiet while the rest of the building still sends: half or more, and at least three, of the devices one node reads in one building over one protocol. The building itself looks fresh then, so this is the warning that says a whole protocol stopped;
+- a device that was sending when its node took new settings has not sent since;
 - a job failed, took longer than the time between its runs, or stopped running;
 - Postgres has more of its connections in use than its line.
 
@@ -45,11 +47,19 @@ If you already watch your machines with a monitoring tool, keep it: this page ad
 A warning on this page waits for someone to open it. **Alerts**, at the foot of the page, sends it out instead: to a webhook, by email, or both.
 
 - A warning is sent when it has stood for five minutes ("started"), and once more when it has been gone for five minutes ("ended"). Nothing is repeated in between, and a warning that comes and goes within five minutes is not sent.
-- **Webhook address**: Plenum posts each alert there as JSON. Use a chat channel's incoming webhook, a paging service, or your own program. After saving, the page shows only the address's host: with most tools, whoever has the address can post.
-- **Email to**, **Mail server** and the fields under them: the people, and the SMTP server that sends for you. Ask whoever runs your mail for the server, port and sign-in. The password is never shown again.
-- **Plenum's address**: the address you open Plenum at. It is put in each alert as a link to this page.
-- Click **Save**, then **Send a test**. The test goes to each place that is set, and the page says which got it and why another did not.
-- **Remove the webhook** stops sending there. To stop email, empty **Email to** and save.
+
+To set it up, under **Alerts**:
+
+1. **Who gets the alerts?** Type the email addresses.
+2. **How does your organization send email?** Pick one; only its boxes are shown.
+   - **Mail server**: your organization's mail server (SMTP), its port, and the account that signs in to it. These are the same settings other systems in the building use to send email. **Security** and **Port** go together: leave the port empty for the usual one.
+   - **Microsoft 365**: for an organization whose mail is in Microsoft 365. It needs an app registration in your organization's Microsoft Entra: its **Tenant ID**, its **Application ID** and a **Client secret** (the secret's Value), with the application permission Mail.Send and admin consent; and **Send as**, the mailbox the alerts come from. It sends over HTTPS, so it works from a server that is not let through to the mail server.
+   - **Webhook**: to a chat channel, a paging service or your own program instead of email. Plenum posts each alert to the **Webhook address** as JSON. After saving, the page shows only the address's host: with most tools, whoever has the address can post.
+3. **Try it**: **Save and send me a test** saves what you typed and sends a test at once. The page then says whether it went, and if not, why, in words. **Save only** saves without a test. **Plenum's address** is the address you open Plenum at; each alert links to it.
+
+Passwords and secrets are never shown again. Changing from one way to another keeps what you typed for the first. A saved webhook goes on getting alerts beside email until you click **Stop sending to the webhook**.
+
+If the test says this server can't reach your mail server, the settings may still be right: a mail server is often open to some servers and closed to others. Try another port, or another way to send.
 
 **The last alerts** lists what stood and what was sent. If a send fails, Plenum tries again each minute, five times, and then shows the reason beside the alert.
 

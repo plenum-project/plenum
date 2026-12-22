@@ -2758,6 +2758,8 @@ export type AlertRow = { warning_id: string; text: string; first_seen: string; c
 export type Alerts = {
   webhook: string | null; // the webhook's host, never its address
   email_to: string[];
+  way: string; // how alerts are sent: a row of WAYS in Alerts.tsx, or ""
+  email_by: string | null; // in words; null: email is not set up
   mail_server: string | null;
   hold_minutes: number;
   problems: string[];

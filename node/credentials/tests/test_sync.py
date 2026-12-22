@@ -52,8 +52,6 @@ elif a[:2] == ["config", "delete"]:
     key(a[3]).unlink()
 elif a[:2] == ["config", "list"]:
     print("\n".join(sorted(p.name.replace("__", "/") for p in store.iterdir())))
-elif a[:1] == ["restart"]:
-    pass
 elif a[:1] == ["stop"]:
     if not os.environ.get("FAKE_VCTL_WONT_STOP"):
         (store.parent / "driver-stopped").touch()
@@ -241,10 +239,11 @@ def test_routes_are_written_and_restart_can_be_limited_to_them(node):
     node.sync(restart="routes")
     assert json.loads(node.routes.read_text()) == {"1010": "10.0.0.41"}
     assert stat.S_IMODE(node.routes.stat().st_mode) == 0o644
-    restarts = sum(1 for c in node.calls() if c[:1] == ["restart"])
+    restarts = sum(1 for c in node.calls() if c[:1] == ["stop"])
+    assert restarts == 1
     node.server.devices.append(device("a/VAV_9"))
     node.sync(restart="routes")
-    assert sum(1 for c in node.calls() if c[:1] == ["restart"]) == restarts  # routes unchanged
+    assert sum(1 for c in node.calls() if c[:1] == ["stop"]) == restarts  # routes unchanged
 
 
 def test_a_revoked_token_is_an_error_not_a_wipe(node):
@@ -300,15 +299,55 @@ def test_a_first_run_that_cannot_list_the_store_does_not_skip_the_takeover(node,
     assert node.sync().startswith("stored 1, deleted 1")  # the takeover still happens
 
 
-def test_the_bacnet_proxy_is_stopped_after_every_driver_start(node, monkeypatch):
+@pytest.mark.parametrize("mode", ["changes", "routes"])
+def test_the_bacnet_proxy_is_stopped_only_while_the_driver_is(node, monkeypatch, mode):
+    # the driver starts a proxy once and never again: one stopped after the
+    # driver's start can be the new one, and BACnet is silent from then on
     import plenum_node_credentials.sync as sync
 
-    stopped = []
-    monkeypatch.setattr(sync, "_stop_bacnet_proxy", lambda: stopped.append(1))
-    node.sync()
+    down = node.store.parent / "driver-stopped"
+    seen = []
+    monkeypatch.setattr(sync, "_stop_bacnet_proxy", lambda: seen.append(down.exists()))
+    node.server.routes = {"1010": "10.0.0.41"}
+    node.sync(restart=mode)
     node.server.devices.append(device("a/VAV_9"))
-    node.sync()
-    assert len(stopped) == 2
+    node.server.routes = {"1010": "10.0.0.42"}
+    node.sync(restart=mode)
+    assert seen == [True, True] and not down.exists()
+
+
+def test_a_driver_that_will_not_stop_keeps_its_proxy(node, monkeypatch):
+    import plenum_node_credentials.sync as sync
+
+    seen = []
+    monkeypatch.setattr(sync, "_stop_bacnet_proxy", lambda: seen.append(1))
+    monkeypatch.setattr(sync, "DRIVER_WAIT_STEP", 0)
+    monkeypatch.setenv("FAKE_VCTL_WONT_STOP", "1")
+    with pytest.raises(SyncError, match="did not stop"):
+        node.sync()
+    assert seen == []
+
+
+def test_stopping_the_proxy_waits_until_it_is_gone(monkeypatch):
+    import subprocess
+
+    import plenum_node_credentials.sync as sync
+
+    ran, alive = [], [0, 0, 1]  # pgrep: found, found, gone
+
+    def run(cmd, **_kw):
+        ran.append(cmd[:2])
+        code = alive.pop(0) if cmd[0] == "pgrep" else 0
+        return subprocess.CompletedProcess(cmd, code)
+
+    monkeypatch.setattr(sync.subprocess, "run", run)
+    monkeypatch.setattr(sync, "PROXY_WAIT_STEP", 0)
+    sync._stop_bacnet_proxy()
+    assert [c[0] for c in ran] == ["pkill", "pgrep", "pgrep", "pgrep"]
+    ran.clear()
+    alive[:] = [0] * sync.PROXY_WAIT_TRIES
+    sync._stop_bacnet_proxy()
+    assert ran[-1] == ["pkill", "-KILL"]
 
 
 def _steps(calls):

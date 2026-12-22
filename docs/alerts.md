@@ -40,19 +40,29 @@ Warnings that become due in the same minute go out as one message.
 
 ## Where it is sent
 
-An admin sets it on the Diagnostics page, under **Alerts**, at the foot.
-Either or both:
+An admin sets it on the Diagnostics page, under **Alerts**, at the foot,
+in three steps (0.47.0): who gets the alerts, how the organization sends
+email, and a test. The ways:
 
-- **A webhook.** Plenum posts JSON to an address. This is the
-  vendor-neutral way to reach a chat channel, a paging service, an
-  automation tool or a program of the owner's own.
-- **Email**, through a mail server the owner already has (SMTP).
+- **Mail server**: one the owner already has (SMTP).
+- **Microsoft 365**: an app registration, over HTTPS (0.47.0).
+- **Webhook**: Plenum posts JSON to an address. This is the vendor-neutral
+  way to reach a chat channel, a paging service, an automation tool or a
+  program of the owner's own.
 
-With neither set, alerts are still kept and listed on the page, marked
+Email goes one way at a time. A webhook can be on beside it.
+
+With nothing set, alerts are still kept and listed on the page, marked
 "not sent: nowhere to send to".
 
-**Send a test** sends one message to each place that is set and says, for
-each, whether it got through and why not.
+**Save and send me a test** saves and sends one message to each place that
+is set, and says, for each, whether it got through and why not.
+
+Until 0.47.0 the page showed every box at once: the people, the mail
+server's seven settings, the webhook. The first owner to fill it in could
+not tell which belonged together or which were needed. So a step asks one
+question, a box says in a line what goes in it, and only the boxes of the
+way picked are shown.
 
 ### What a webhook receives
 
@@ -89,9 +99,41 @@ in ten seconds, is a failed send.
 ### Email
 
 Plain text, one message, to every address listed. The subject says the
-host and the warning. Security is STARTTLS (the default, port 587), SSL
-(465) or none (25). The From address defaults to `plenum@` the host's
+host and the warning.
+
+**Through a mail server.** Security is STARTTLS (the default, port 587),
+SSL (465) or none (25). The From address defaults to `plenum@` the host's
 name; many mail servers want a real one.
+
+**Through Microsoft 365** (0.47.0). Many organizations have their mail
+there, and many networks let only listed servers through to a mail server,
+while HTTPS is open. Plenum signs in as an app registration (OAuth client
+credentials, at `login.microsoftonline.com`) and sends as one mailbox
+through Microsoft Graph (`graph.microsoft.com`). What the organization's
+Microsoft administrator makes once, in Microsoft Entra:
+
+1. An app registration, single tenant. Its **Overview** shows the
+   Directory (tenant) ID and the Application (client) ID.
+2. Under **API permissions**, the Microsoft Graph **application**
+   permission `Mail.Send`, and admin consent for it.
+3. Under **Certificates & secrets**, a client secret. Copy its **Value**;
+   it is shown once, and it expires on the date chosen.
+4. `Mail.Send` as given lets the app send as any mailbox. Limit it to the
+   one Plenum sends as, with Exchange Online's role based access control
+   for applications.
+
+A message is not kept in the mailbox's Sent items. The addresses are the
+worldwide service's; the separate national clouds are not supported yet.
+
+**Another way to send** is one row in `EMAIL_WAYS`
+(`src/plenum/ops/alerts.py`), its settings in `plenum.settings`, and one
+row in the page's list (`ui/src/Alerts.tsx`).
+
+**A failure is said in words to act on**, not as the library's error:
+"this server can't reach your mail server", "did not accept the user name
+or password", "the client secret has expired". A mail server that cannot
+be reached is often open to other servers and closed to this one, so the
+message says that the settings may still be right.
 
 ## When a send fails
 
@@ -107,9 +149,13 @@ In the app's secrets file on the Plenum host (`~/.plenum/secrets.env`, or
 `PLENUM_SECRETS_FILE`), with the model's keys, mode 0600. Not in the
 database: a `pg_dump` carries no address and no password.
 
+Without `PLENUM_ALERT_SEND_BY` (an install set up before 0.47.0), email
+goes through the mail server when one is set, else through Microsoft 365
+when a tenant is, and a webhook that is set is used too.
+
 The webhook's address is treated as a secret, because with most chat
 tools whoever has the address can post. The page shows its host only. The
-mail password is never shown again.
+mail password and the client secret are never shown again.
 
 The same values can be set in `plenum.env` instead. Those win, and the
 page shows them as "set by the server":
@@ -117,12 +163,17 @@ page shows them as "set by the server":
 ```bash
 PLENUM_ALERT_WEBHOOK_URL=https://…
 PLENUM_ALERT_EMAIL_TO=ops@example.org,me@example.org
+PLENUM_ALERT_SEND_BY=mail-server     # or microsoft365, or webhook (no email)
 PLENUM_SMTP_HOST=smtp.example.org
 PLENUM_SMTP_PORT=587
 PLENUM_SMTP_SECURITY=starttls        # or ssl, or none
 PLENUM_SMTP_USER=…
 PLENUM_SMTP_PASSWORD=…
 PLENUM_SMTP_FROM=plenum@example.org
+PLENUM_M365_TENANT=…                 # with PLENUM_ALERT_SEND_BY=microsoft365
+PLENUM_M365_CLIENT_ID=…
+PLENUM_M365_CLIENT_SECRET=…
+PLENUM_M365_SENDER=plenum@example.org
 PLENUM_PUBLIC_URL=https://plenum.example.org
 ```
 
@@ -160,7 +211,8 @@ PLENUM_PUBLIC_URL=https://plenum.example.org
 ## What it exposes
 
 - Plenum now makes outbound connections it did not make before: to the
-  webhook's address and to the mail server. Both are set by an admin, on
+  webhook's address, to the mail server, or to Microsoft's sign-in and
+  Graph. All are set by an admin, on
   an admin's page. The address must be `http` or `https`.
 - An alert's text names hosts, disks, node codes and building names, and
   goes to whoever receives the webhook or the email.

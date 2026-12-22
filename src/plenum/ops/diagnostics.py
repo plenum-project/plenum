@@ -69,7 +69,14 @@ LINES = (
     LineDef("mem", "Memory in use, for ten minutes", 90, "%", 1, 100),
     LineDef("cpu", "Processor in use, for ten minutes", 90, "%", 1, 100),
     LineDef("stale_min", "A machine has not reported for", 10, "minutes", 2, 1440),
-    LineDef("fresh_min", "The store is behind a streaming building by", 15, "minutes", 1, 10080),
+    LineDef(
+        "fresh_min",
+        "A streaming building, or a group of devices, has sent nothing for",
+        15,
+        "minutes",
+        1,
+        10080,
+    ),
     LineDef("connections", "Postgres connections in use", 80, "%", 1, 100),
 )
 _LINE = {d.key: d for d in LINES}
@@ -223,7 +230,137 @@ _SYNC_TOUCH = """
 """
 
 
-def _model_figures(cur: psycopg.Cursor, now: dt.datetime) -> list[Figure]:
+# --- devices that went quiet (0.47.0) ---
+#
+# A building's newest sample says nothing about the devices that stopped while
+# others in it still send: a whole protocol can go quiet and the building stay
+# fresh. So devices are also judged as groups (what one node reads in one
+# building over one protocol), and after a node takes new settings, by whether
+# each device that was sending has sent since.
+#
+# Only devices a node polls: they have an interval to be late against. One
+# device that stops is Device health's to show, not a warning here.
+
+QUIET_LEAST = 3  # devices of a group quiet together before it is a warning
+QUIET_SHARE = 0.5
+BEFORE_CHANGE = dt.timedelta(hours=1)  # "was sending" when its node took new settings
+_KIND_WORDS = {"bacnet": "BACnet", "distech-rest": "Distech", "modbus": "Modbus"}
+
+_DEVICES = """
+    select n.code, n.config_applied_at, ps.building_id::text, e.name, k.kind, k.label,
+           t.interval_s, max(ps.sent_through)
+    from point_stream ps
+    join point_stream_building b on b.building_id = ps.building_id and b.streaming
+    join entity e on e.id = ps.building_id
+    join point p on p.id = ps.point_id
+    join connection_point cp on cp.id = p.connection_point_id
+    join connection k on k.id = cp.connection_id and k.enabled
+    join tuning_profile t on t.id = k.tuning_id
+    join acquisition_node n on n.id = k.node_id and n.kind = 'volttron'
+    where ps.removed_at is null and ps.sent_through is not null
+    group by n.code, n.config_applied_at, ps.building_id, e.name, k.kind, k.label, t.interval_s
+    order by e.name, n.code, k.kind, k.label
+"""
+
+
+@dataclass
+class _Device:
+    node: str
+    applied: dt.datetime | None  # when its node last took new settings
+    building: str
+    building_name: str
+    kind: str
+    label: str
+    newest: dt.datetime
+    quiet: bool
+
+    @property
+    def group(self) -> tuple[str, str, str]:
+        return (self.building, self.node, self.kind)
+
+
+def _devices(cur: psycopg.Cursor, now: dt.datetime, fresh_min: float) -> list[_Device]:
+    cur.execute(_DEVICES)
+    out = []
+    for node, applied, building, name, kind, label, interval, newest in cur.fetchall():
+        newest = newest.replace(tzinfo=dt.UTC)
+        late = max(fresh_min * 60, 3 * interval)  # a device read once an hour is not late at 15
+        quiet = (now - newest).total_seconds() > late
+        out.append(_Device(node, applied, building, name, kind, label, newest, quiet))
+    return out
+
+
+def _quiet_groups(devices: list[_Device]) -> list[list[_Device]]:
+    """The groups gone quiet while other devices of their building still send
+    (a whole building behind is its own warning), each as its quiet devices."""
+    sending = {d.building for d in devices if not d.quiet}
+    groups: dict[tuple, list[_Device]] = {}
+    for d in devices:
+        groups.setdefault(d.group, []).append(d)
+    out = []
+    for g in groups.values():
+        quiet = [d for d in g if d.quiet]
+        if (
+            g[0].building in sending
+            and len(quiet) >= QUIET_LEAST
+            and len(quiet) >= QUIET_SHARE * len(g)
+        ):
+            out.append(quiet)
+    return out
+
+
+def _not_back(devices: list[_Device]) -> dict[str, list[_Device]]:
+    """node -> its devices that were sending when it last took new settings and
+    have sent nothing since, once they are late. Nothing while no device of
+    any node is sending: then it is the send that stopped."""
+    out: dict[str, list[_Device]] = {}
+    if all(d.quiet for d in devices):
+        return out
+    for d in devices:
+        if d.applied and d.quiet and d.applied - BEFORE_CHANGE <= d.newest <= d.applied:
+            out.setdefault(d.node, []).append(d)
+    return out
+
+
+def _named(devices: list[_Device], most: int = 5) -> str:
+    names = [d.label for d in devices]
+    more = len(names) - most
+    return ", ".join(names[:most]) + (f" and {more} more" if more > 0 else "")
+
+
+def _device_warnings(cur: psycopg.Cursor, now: dt.datetime, fresh_min: float) -> list[Warning]:
+    devices = _devices(cur, now, fresh_min)
+    out: list[Warning] = []
+    told: set[tuple[str, str]] = set()
+    for quiet in _quiet_groups(devices):
+        d = quiet[0]
+        of = sum(1 for x in devices if x.group == d.group)
+        told |= {(x.node, x.label) for x in quiet}
+        since = _ago((now - max(x.newest for x in quiet)).total_seconds())
+        out.append(
+            Warning(
+                f"quiet:{d.node}/{d.kind}/{d.building}",
+                f"{len(quiet)} of {of} {_KIND_WORDS.get(d.kind, d.kind)} devices in "
+                f"{d.building_name} went quiet: nothing from them for {since}, while other "
+                f"devices there still send (node {d.node})",
+            )
+        )
+    for node, lost in _not_back(devices).items():
+        lost = [d for d in lost if (d.node, d.label) not in told]
+        if lost:
+            when = _ago((now - lost[0].applied).total_seconds())
+            n = len(lost)
+            out.append(
+                Warning(
+                    f"node:{node}/not_back",
+                    f"{n} device{'s have' if n != 1 else ' has'} not sent since node {node} "
+                    f"took new settings {when} ago: {_named(lost)}",
+                )
+            )
+    return out
+
+
+def _model_figures(cur: psycopg.Cursor, now: dt.datetime, fresh_min: float) -> list[Figure]:
     out: list[Figure] = []
     cur.execute(
         f"""
@@ -262,6 +399,10 @@ def _model_figures(cur: psycopg.Cursor, now: dt.datetime) -> list[Figure]:
     if behind:
         out.append(("plenum", "fresh_store_worst_s", round(behind[-1])))
         out.append(("plenum", "fresh_store_median_s", round(statistics.median(behind))))
+    devices = _devices(cur, now, fresh_min)
+    if devices:
+        out.append(("plenum", "polled_devices", float(len(devices))))
+        out.append(("plenum", "quiet_devices", float(sum(d.quiet for d in devices))))
     # the sources judged by their last contact, as Home judges them (0.45.2)
     cur.execute(_SYNC_TOUCH)
     touch = cur.fetchall()
@@ -455,6 +596,7 @@ def collect(
         if last is not None and (now - last).total_seconds() < MIN_GAP_S:
             result.busy = True
             return result
+        fresh_min = lines(conn)["fresh_min"]
         figures = _machine_figures("host", host if host is not None else machine.read())
         with conn.cursor() as cur:
             cur.execute(
@@ -465,7 +607,7 @@ def collect(
             for code, got in cur.fetchall():
                 figures += _machine_figures(f"node:{code}", got if isinstance(got, dict) else {})
             figures += _postgres_figures(cur, now)
-            figures += _model_figures(cur, now)
+            figures += _model_figures(cur, now, fresh_min)
         conn.rollback()
         configured = store is not None or publish_ops.store_settings(conn).configured
         if configured:
@@ -730,6 +872,8 @@ def _warnings(
                     f"the newest sample in the analytics store for {name} is {_ago(latest)} old",
                 )
             )
+        elif m == "plenum" and key == "quiet_devices" and latest > 0:
+            out += _device_warnings(cur, now, line["fresh_min"])
     cur.execute(
         "select n.code, r.reported_at from node_report r "
         "join acquisition_node n on n.id = r.node_id where r.reported_at < %s order by n.code",
@@ -943,6 +1087,49 @@ class _Series:
                 if mm == m and k.startswith(prefix)
             }
         )
+
+
+def _devices_block(
+    cur: psycopg.Cursor, s: _Series, now: dt.datetime, fresh_min: float, warned: set[str]
+) -> Block:
+    """The devices nodes poll: how many send, and whether each came back after
+    its node last took new settings."""
+    devices = _devices(cur, now, fresh_min)
+    quiet = [d for d in devices if d.quiet]
+    rows = [
+        Row(
+            "Sending now",
+            f"{len(devices) - len(quiet)} of {len(devices)}",
+            any(w.startswith("quiet:") for w in warned),
+        )
+    ]
+    lost = _not_back(devices)
+    applied = {d.node: d.applied for d in devices if d.applied}
+    for node, at in sorted(applied.items()):
+        if node in lost:
+            n = len(lost[node])
+            said = (
+                f"{n} device{'s have' if n != 1 else ' has'} not sent since: {_named(lost[node])}"
+            )
+        elif (now - at).total_seconds() <= fresh_min * 60:
+            said = "waiting for the devices to send again"
+        else:
+            said = "every device that was sending has sent since"
+        rows.append(
+            Row(
+                f"Node {node}, new settings {_when(at, now)}",
+                said,
+                f"node:{node}/not_back" in warned,
+            )
+        )
+    return Block(
+        "Devices",
+        rows,
+        s.chart("plenum", "quiet_devices", "Devices not sending", "count"),
+        note="The devices a node polls that have sent before. A warning when half or more of "
+        "one kind in a building go quiet together, or a device does not send again after its "
+        "node took new settings. One device alone is shown by Device health.",
+    )
 
 
 def _machine_blocks(
@@ -1296,6 +1483,9 @@ def report(
                 "below, by when the source was last in touch.",
             )
         )
+        polled = s.get("plenum", "polled_devices")
+        if polled:
+            g.blocks.append(_devices_block(cur, s, now, line["fresh_min"], warned))
         sources = s.get("plenum", "sync_sources")
         if sources:
             touch = s.get("plenum", "fresh_sync_worst_s")

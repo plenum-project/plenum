@@ -5328,3 +5328,35 @@ got there.
     to 0.46.0): nothing about points is on it now.
   - No migration, no new operation; the list, its request, the MCP tools
     and CLI are unchanged.
+- **2026-12-22, 0.47.0: alerts any organization can set up, and devices
+  that go quiet.** Asked for by the owner after setting up alerts on a real
+  install and after a BACnet outage nobody was told of.
+  - **The page asks how the organization sends email** and shows only that
+    way's boxes. The owner's words on the old form: it has to be separated
+    and built better. Mail server, Microsoft 365, webhook; a further way is
+    a row in a list.
+  - **Microsoft 365 is named**, against the rule that the core stays
+    vendor-neutral, at the owner's word: it is where many organizations'
+    mail is, and the owner asked that it fit any organization, not one.
+    It is one of several ways and nothing depends on it. Why it was needed:
+    the host could not reach the mail server on any port, while other
+    servers could; HTTPS was open. No library: two HTTPS posts.
+  - **One way of email at a time; a webhook may be on beside it,** so an
+    install that had both keeps both.
+  - **Failures are translated.** "Timed out" had to be explained by a
+    person; the page now says what it means and what to try.
+  - **Quiet devices are judged as groups** (one node, one building, one
+    protocol; half or more, at least three). A warning per device would
+    fire daily on a real campus, and Device health has them. The building
+    must still have something sending, or the freshness warning says it.
+  - **After a node takes new settings** each device that sent in the hour
+    before must send again. No new table: `config_applied_at` and
+    `point_stream.sent_through` are enough.
+  - **The cause of the outage.** `plenum-node-sync` ran `pkill` on the
+    BACnet proxy after `vctl start`, to be rid of one left from before
+    (0.18.1). protocol-proxy 2.0.0rc3 keeps a proxy it has started in
+    `peers` and starts none while it is there, dead or not. Reproduced
+    with the package: killed after it has registered, `get_proxy` returns
+    the dead one for good; killed before, it times out, is dropped and is
+    started again, which is why it mostly went well. The kill is now
+    between the stop and the start.

@@ -5,8 +5,15 @@ a secret shown."""
 from __future__ import annotations
 
 import datetime as dt
+import io
+import json
+import smtplib
+import socket
 import sys
+import urllib.error
 from pathlib import Path
+
+import pytest
 
 from plenum import settings
 from plenum.ops import alerts
@@ -134,7 +141,7 @@ def test_the_config_is_read_from_the_secrets_file_and_half_set_email_is_named(tm
     cfg = alerts.config(env)
     assert cfg.email_to == ["a@example.org", "b@example.org"] and cfg.smtp_port == 465
     assert not cfg.any
-    assert cfg.problems() == ["email has people to send to and no mail server"]
+    assert cfg.problems() == ["there are people to send to, and no way to send email is picked"]
     assert alerts.test(cfg).problems == cfg.problems()
     assert "nowhere to send to" in alerts.test(alerts.Config()).problems[0]
 
@@ -174,3 +181,108 @@ def test_the_page_never_shows_the_webhooks_address_or_the_mail_password(db, tmp_
     assert required_role("POST", "/api/diagnostics/alerts/test") == "admin"
     viewer = signed_in(build_app(TEST_URL), role="viewer", username="vi")
     assert viewer.get("/api/diagnostics/alerts").status_code == 403
+
+
+# --- the ways to send email (0.47.0) ---
+
+M365 = alerts.Config(
+    email_to=["a@example.org", "b@example.org"],
+    send_by="microsoft365",
+    m365_tenant="tenant-1",
+    m365_client_id="app-1",
+    m365_client_secret="shh",  # pragma: allowlist secret
+    m365_sender="plenum@example.org",
+)
+
+
+class Microsoft:
+    """Stands in for the sign-in and Graph: answers, or refuses as they do."""
+
+    def __init__(self, login=None, send=None):
+        self.asked, self.login, self.send = [], login, send
+
+    def __call__(self, req, timeout=None):
+        self.asked.append(req)
+        refuse = self.login if "oauth2" in req.full_url else self.send
+        if isinstance(refuse, Exception):
+            raise refuse
+        if refuse:
+            code, body = refuse
+            raise urllib.error.HTTPError(
+                req.full_url, code, "no", {}, io.BytesIO(json.dumps(body).encode())
+            )
+        return io.BytesIO(b'{"access_token": "tok"}' if "oauth2" in req.full_url else b"")
+
+
+def test_email_through_microsoft_365(monkeypatch):
+    ms = Microsoft()
+    monkeypatch.setattr(alerts.urllib.request, "urlopen", ms)
+    assert M365.problems() == [] and alerts.test(M365).sent_to == ["email"]
+    login, send = ms.asked
+    assert login.full_url == "https://login.microsoftonline.com/tenant-1/oauth2/v2.0/token"
+    assert b"client_credentials" in login.data and b"client_secret=shh" in login.data
+    assert send.full_url == "https://graph.microsoft.com/v1.0/users/plenum@example.org/sendMail"
+    assert send.get_header("Authorization") == "Bearer tok"
+    body = json.loads(send.data)
+    to = [r["emailAddress"]["address"] for r in body["message"]["toRecipients"]]
+    assert to == ["a@example.org", "b@example.org"]
+    assert "test alert" in body["message"]["subject"]
+
+
+@pytest.mark.parametrize(
+    ("login", "send", "says"),
+    [
+        ((401, {"error_description": "AADSTS7000215: Invalid client secret"}), None, "Value"),
+        ((401, {"error_description": "AADSTS7000222: expired"}), None, "expired"),
+        ((400, {"error_description": "AADSTS700016: no app"}), None, "Application ID"),
+        ((400, {"error_description": "AADSTS90002: no tenant"}), None, "Tenant ID"),
+        (None, (403, {"error": {"code": "ErrorAccessDenied", "message": "no"}}), "Mail.Send"),
+        (None, (404, {"error": {"code": "ErrorInvalidUser", "message": "no"}}), "no mailbox"),
+        (urllib.error.URLError("timed out"), None, "can't reach Microsoft 365"),
+    ],
+)
+def test_microsoft_365_says_why_in_words(monkeypatch, login, send, says):
+    monkeypatch.setattr(alerts.urllib.request, "urlopen", Microsoft(login, send))
+    r = alerts.test(M365)
+    assert not r.ok and says in r.problems[0] and "shh" not in r.problems[0]
+
+
+@pytest.mark.parametrize(
+    ("exc", "says"),
+    [
+        (TimeoutError("timed out"), "can't reach your mail server (mail.example.org, port 587)"),
+        (socket.gaierror(-2, "unknown"), "finds no mail server named mail.example.org"),
+        (smtplib.SMTPAuthenticationError(535, b"no"), "user name or password"),
+        (smtplib.SMTPNotSupportedError("no"), "does not offer STARTTLS"),
+        (smtplib.SMTPSenderRefused(550, b"no", "x@example.org"), "will not send from x@"),
+    ],
+)
+def test_a_mail_server_says_why_in_words(monkeypatch, exc, says):
+    def refuse(*_a, **_kw):
+        raise exc
+
+    monkeypatch.setattr(alerts.smtplib, "SMTP", refuse)
+    cfg = alerts.Config(email_to=["a@example.org"], smtp_host="mail.example.org")
+    assert says in alerts.test(cfg).problems[0]
+
+
+def test_the_way_picked_decides_and_an_older_install_keeps_its_own():
+    old = alerts.config(
+        {
+            "PLENUM_ALERT_EMAIL_TO": "a@example.org",
+            "PLENUM_SMTP_HOST": "mail.example.org",
+            "PLENUM_ALERT_WEBHOOK_URL": "https://x.example",
+        }
+    )
+    assert old.way == "mail-server" and old.email and old.problems() == []
+    # picking the webhook keeps the mail settings and sends no email
+    old.send_by = "webhook"
+    assert old.way == "webhook" and not old.email and old.any and old.problems() == []
+    # picking Microsoft 365 names what it still needs
+    old.send_by = "microsoft365"
+    assert not old.email
+    assert old.problems() == [
+        "Microsoft 365 still needs: Tenant ID, Application ID, Client secret, Send as"
+    ]
+    old.send_by = "pigeon"
+    assert "one of: mail-server, microsoft365, webhook" in old.problems()[0]

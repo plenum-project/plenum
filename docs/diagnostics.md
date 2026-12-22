@@ -112,6 +112,18 @@ send (a sync source's sender) or was read (a Haystack source). That is a
 figure to read, with no warning line of its own: a source that stops is
 already a failed device on Home and Data integration.
 
+Since 0.47.0 a **Devices** block judges the devices a node polls, because
+a building's newest sample hides the ones that stopped: on a real install
+every BACnet device of four buildings went quiet for twenty minutes after
+a node took new settings, and each building stayed fresh on its other
+devices. The block says how many devices send now and, for each node,
+whether every device that was sending came back after its last new
+settings. A single quiet device is Device health's to show, and a building
+wholly behind is the freshness warning's. MQTT devices are left out: they
+send when they like, so there is no interval to be late against. A device
+that did not come back is told until it sends, or until the node takes new
+settings again.
+
 **Jobs.** One block per piece of scheduled work, with when it last ran,
 how long it took, how much it handled and whether it failed:
 
@@ -168,6 +180,8 @@ or back to Plenum's own:
 | A node | has not reported for | 10 minutes |
 | The analytics store | has not answered for ten minutes | — |
 | Freshness | the newest sample in the store for a streaming building, from the points Plenum reads itself, is older than | 15 minutes |
+| Devices as a group (0.47.0) | half or more, and at least three, of the devices one node reads in one building over one protocol have sent nothing for this long, while other devices of the building still send | 15 minutes, the line above; three poll intervals for a device read less often |
+| Devices after a change (0.47.0) | a device that sent in the hour before its node last took new settings has sent nothing since | the same |
 | A scheduled job | failed; took longer than the time between its runs; or has not run for three times that. A data quality run that ended on its time with buildings left to catch up is not a failure: its Result reads *worked, more to do* (0.45.3) | its own |
 | Postgres connections | more in use than | 80% of the most allowed |
 

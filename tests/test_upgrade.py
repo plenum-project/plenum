@@ -271,7 +271,7 @@ def test_node_packages_on_this_host_are_upgraded_too(tmp_path, gh):
         "plenum_node_distech-0.46.0-py3-none-any.whl",
     ]
     assert run.did("restart plenum-node-sync")
-    assert any("vctl restart --tag driver" in n for n in r.notes)
+    assert any("stop the BACnet proxy, start the driver" in n for n in r.notes)
 
 
 def test_no_node_package_here_is_said(tmp_path, gh):
@@ -402,3 +402,41 @@ def test_the_command_line_prints_each_step(tmp_path, gh, monkeypatch, capsys):
     assert calls["web_service"] == "plenum-web"
     assert cli.main(["upgrade"]) == 2  # the fake says committed; the dry run is the default
     assert calls["commit"] is False
+
+
+def test_a_node_venv_it_may_not_read_does_not_stop_the_upgrade(tmp_path, gh, monkeypatch):
+    # /home/volttron is its user's alone on many hosts (0.46.0 crashed there)
+    real = up.os.scandir
+
+    def scandir(path):
+        if str(path).startswith("/home/volttron"):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(up.os, "scandir", scandir)
+    monkeypatch.setattr(up, "_owner", lambda p: "volttron" if "volttron" in str(p) else "root")
+    found = up.probe()
+    assert found.closed == [up.ClosedEnv("/home/volttron/venv", "volttron", False)]
+
+    host = _host(tmp_path, systemd=True)
+    host.closed = found.closed
+    run = FakeRunner(units=("plenum-web", "plenum-node-sync"))
+    r, lines = _go(tmp_path, gh, run, host, commit=True)
+    assert r.ok and r.committed, r.problems
+    look, creds, distech, restart = r.by_hand
+    pip = "sudo -u volttron /home/volttron/venv/bin/python -m pip"
+    assert look == f"{pip} list | grep plenum-node"
+    assert creds.startswith(f"{pip} install") and "plenum_node_credentials-0.46.0" in creds
+    assert "plenum_node_distech-0.46.0" in distech
+    assert restart == "sudo systemctl restart plenum-node-sync"
+    # the wheels are where the other user can read them
+    wheel = Path(creds.split()[-1])
+    assert wheel.is_file() and wheel.stat().st_mode & 0o004
+    assert wheel.parent.stat().st_mode & 0o005 == 0o005
+    assert not run.did("--no-deps")  # nothing was tried in it
+
+    # the dry run says the same, and a host that runs no node is not bothered
+    dry, _ = _go(tmp_path, gh, run, host)
+    assert dry.ok and len(dry.by_hand) == 4
+    quiet, _ = _go(tmp_path, gh, FakeRunner(), host)
+    assert quiet.ok and quiet.by_hand == []
