@@ -1,4 +1,4 @@
-# Plenum, its database, its analytics store and a sample building with
+# Plenum, its database, its data foundation and a sample building with
 # made-up values, to look around:
 #
 #   docker compose up
@@ -10,7 +10,7 @@
 # rest: connecting your own AI assistant, a lighter start without the
 # store, starting over.
 #
-# A lighter start, without the analytics store (no Trends, Data quality
+# A lighter start, without the data foundation (no Trends, Data quality
 # or Ask):
 #
 #   docker compose up postgres plenum
@@ -58,7 +58,7 @@ services:
       PLENUM_TRY_PORT: ${PLENUM_TRY_PORT:-8420}
       # PLENUM_TRY_SAMPLE=no starts an empty Plenum, with no sample building
       PLENUM_TRY_SAMPLE: ${PLENUM_TRY_SAMPLE:-yes}
-      # the sample building gets made-up values in the analytics store;
+      # the sample building gets made-up values in the data foundation;
       # PLENUM_TRY_VALUES=no leaves them out
       PLENUM_TRY_VALUES: ${PLENUM_TRY_VALUES:-yes}
       # The agent panel and the Ask page need a model and its API key. Give
@@ -76,7 +76,7 @@ services:
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
       AWS_REGION: ${AWS_REGION:-}
-      # the analytics store below; left unused by the lighter start
+      # the data foundation below; left unused by the lighter start
       PLENUM_TRY_STORE_HOST: clickhouse
       PLENUM_TRY_STORE_USER: plenum
       PLENUM_TRY_STORE_PASSWORD: plenum-try  # pragma: allowlist secret
@@ -92,7 +92,7 @@ services:
       retries: 12
       start_period: 30s
 
-  # The analytics store Plenum publishes to, and Trends, Data quality and
+  # The data foundation Plenum publishes to, and Trends, Data quality and
   # Ask read (0.46.0: started by default; before, only with
   # --profile analytics, which still works and changes nothing now).
   # `docker compose up postgres plenum` leaves it out.

@@ -5,6 +5,14 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## Unreleased
+
+- **The analytics store is now called the data foundation** in the app,
+  the docs, the help and what an assistant reads: it is the ClickHouse
+  database Plenum publishes to, and what an install is there to build.
+  Settings has it under **Data foundation**. Wording only; nothing to do
+  on upgrade.
+
 ## 0.47.0
 
 Alerts that anyone can set up, email through Microsoft 365, and a warning

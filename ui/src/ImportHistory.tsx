@@ -3,7 +3,7 @@ import { api, historyApi, type HistoryStatus } from "./api";
 
 // Import history (0.29.0; docs/publish.md, History import). A building's
 // past samples, held by another system, wait in a landing table in the
-// analytics store under that system's ids. Here a person sends a file there,
+// data foundation under that system's ids. Here a person sends a file there,
 // copies what waits into point data a month at a time, reads what was left
 // out, and clears the landing rows when the building looks right.
 //
@@ -109,7 +109,7 @@ export function ImportHistory({ building, canEdit, onClose }: { building: { id: 
     <div className="modal-back" onClick={busy ? undefined : onClose}>
       <div className="modal" style={{ width: "min(720px, 96vw)", maxHeight: "90vh", overflow: "auto" }} onClick={(e) => e.stopPropagation()}>
         <h2 style={{ marginTop: 0 }}>Import history: {building.name}</h2>
-        {!s && !err ? <p className="muted">Asking the analytics store…</p> : null}
+        {!s && !err ? <p className="muted">Asking the data foundation…</p> : null}
         {s && s.target ? (
           <>
             <p>

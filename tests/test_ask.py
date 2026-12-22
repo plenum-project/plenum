@@ -1,4 +1,4 @@
-"""Ask (0.46.0, docs/ask.md): an agent that reads the analytics store.
+"""Ask (0.46.0, docs/ask.md): an agent that reads the data foundation.
 
 The guard is tested against a real ClickHouse (PLENUM_TEST_CLICKHOUSE_URL),
 each way in: what the store's read-only mode refuses by itself, and what

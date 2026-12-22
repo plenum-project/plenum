@@ -1840,10 +1840,10 @@ class MaintainResult(Result):
     keep_from: str = ""
     keep_days: int = 0
     # 0.19.0: days past the window that still hold samples not yet in the
-    # analytics store. Only what was sent is deleted from them.
+    # data foundation. Only what was sent is deleted from them.
     partitions_trimmed: int = 0
     rows_deleted: int = 0
-    by_age: bool = False  # no analytics store: days are dropped by age alone
+    by_age: bool = False  # no data foundation: days are dropped by age alone
 
 
 @jobs.timed("maintain", lambda r, _: {"amount": r.rows_deleted, "unit": "samples deleted"})
@@ -1851,7 +1851,7 @@ def maintain(
     conn: psycopg.Connection, days_ahead: int = 7, keep_days: int | None = None
 ) -> MaintainResult:
     """Keep the historian's daily partitions ahead of today and delete the
-    samples past the retention window that are in the analytics store
+    samples past the retention window that are in the data foundation
     (`ops.stream.expire`: a sample that was not sent is never deleted by
     age). `keep_days` is the admin's setting (90) unless given. Run daily (a
     systemd timer on the host)."""

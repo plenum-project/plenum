@@ -84,12 +84,13 @@ Rules of the road:
 - `overview` is the home page: every building's model and point data side
   by side, and what wants a person. Start there when asked where things
   stand or what to do next.
-- The analytics store can be read directly: list_store_tables, then
+- The data foundation (the ClickHouse database Plenum publishes to) can be
+  read directly: list_store_tables, then
   query_store with one read-only ClickHouse query (Plenum's own database
   only, with a time and row limit). Use it for what was published and for
   values over time across many points; what is being built now, before it
   is published, is read with the other tools.
-- You do not publish. What readers of the analytics store see changes only
+- You do not publish. What readers of the data foundation see changes only
   when a person publishes a building's area on the Publish page, after
   looking it over. `publish_status` says what is published and what has
   changed since; when the operator's work on a building is done, say what
@@ -377,7 +378,7 @@ an alias, so the two join; never make one up.
 Out of service (0.45.0): an equipment decommissioned or shut down for works
 stays in the model. set_service(target, 'out_of_service', date, note) says
 so (its parts follow; the dry run lists them with their points); its points
-stop being read and stop going to the analytics store from that day, data
+stop being read and stop going to the data foundation from that day, data
 quality and Home stop asking about them, and the published rows say so.
 History stays readable in Trends. equipment, find_equipment and mechanical
 give `in_service: false` with `service_changed_on`; leave such equipment
@@ -1180,7 +1181,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         description=(
             "Data quality: what Plenum's checks found in one building's samples (for which "
             "buildings have something waiting, use data_quality_buildings first) in the "
-            "analytics store, grouped by device and then by what happened together (a "
+            "data foundation, grouped by device and then by what happened together (a "
             "controller that dropped for two minutes is one group, not one finding a point). "
             "The checks ask whether a sample is a faithful record, not whether the equipment "
             "behaved: `missing` (a sample that was due did not arrive), `flatline` (a sensor "
@@ -1282,7 +1283,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "source: the sensor, controller or network is at fault; the finding stays "
             "listed while it goes on and closes by itself when the data comes back good), "
             "`exclude` (the data is wrong and is not to be estimated: the samples in the "
-            "analytics store lose their value and are marked `excluded`, what was measured "
+            "data foundation lose their value and are marked `excluded`, what was measured "
             "is kept in `point_data_measured`, and it can be undone; only for a finding "
             "that is over, and not a missing one, which has no samples), `dismiss` (not a "
             "problem: the reading is real), or `open` to take a decision back, which also "
@@ -1368,7 +1369,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "similar (with `other`, the other point's id from the preview's `others`) or "
             "file (with `series` as in the preview, `time_zone` when its times have no "
             "zone, and `source`, the file's name, for the record). This "
-            "changes the analytics store: the samples are written to `point_data` with "
+            "changes the data foundation: the samples are written to `point_data` with "
             "`quality` = `estimated` and `source` = `generated`; measured samples they "
             "replace are first copied to `point_data_measured`, which is never deleted "
             "from. Every fill can be undone (undo_data_quality_correction, with the "
@@ -1903,7 +1904,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=READ,
         description=(
-            "Device health: for every device with points in the analytics store (one "
+            "Device health: for every device with points in the data foundation (one "
             "building's when `building` is given), two measured numbers over the last 7 "
             "days. `delivery` is the percentage of the samples that were due that arrived; "
             "`data` is the percentage of the samples that arrived with no finding against "
@@ -1928,7 +1929,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "running. `warnings` is what is over its warning line now, in words: say those "
             "first, and say so plainly when there are none. `sections` are System (the "
             "version of Plenum and of each node's packages), Machines (processor, memory "
-            "and disks of the Plenum host, each node and the analytics store's host), "
+            "and disks of the Plenum host, each node and the data foundation's host), "
             "Stores, Size of the model, Freshness (how far behind the newest sample is, how "
             "many of the devices nodes poll are sending, and whether each came back after its "
             "node last took new settings), "
@@ -2018,7 +2019,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         annotations=READ,
         description=(
             "The sampling rules in force: which of a point's samples are kept in the "
-            "analytics store. Every point is read at its device's rate and Plenum holds every "
+            "data foundation. Every point is read at its device's rate and Plenum holds every "
             "sample for its window; a rule keeps fewer in the store for a group of points. "
             "Each rule names its group (a kind of value such as `kind:bool`; a Brick point "
             "class, which covers every class under it; or `all`, for any point nothing else "
@@ -2040,7 +2041,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=WRITE,
         description=(
-            "Set how often a group of points is kept in the analytics store, when the "
+            "Set how often a group of points is kept in the data foundation, when the "
             "operator asks for it ('keep energy sensors every 15 minutes', 'binary points on "
             "change'). `group` is a kind of value (`number` for analog points, `bool` for "
             "binary, `enum` for multi-state, `string`), a Brick point class by name "
@@ -2097,7 +2098,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=READ,
         description=(
-            "What of the model is published to the analytics store, where the people and "
+            "What of the model is published to the data foundation, where the people and "
             "agents who ask questions read it: each building's spatial, mechanical and "
             "utilities areas — `never`, `current` (the store holds what the model holds) or "
             "`changed` (edited since; readers still see the earlier publish), with who "
@@ -2936,7 +2937,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "Every model point of a building in one list (Data integration, the Points tab): "
             "what each is, its unit, the equipment or space it belongs to, the device it is "
             "read from and its name there, how its number is adjusted, and whether it is "
-            "flowing to the analytics store, held (changed since it was published) or not "
+            "flowing to the data foundation, held (changed since it was published) or not "
             "published. `building` is a building's id or name; none is every building. "
             "`query` narrows by name, owner or device; missing='unit' lists the number "
             "points with no unit (an on/off or a state never has one; nor does a point "
@@ -3353,7 +3354,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=READ,
         description=(
-            "Points over time, read from the analytics store: what the Trends page shows. "
+            "Points over time, read from the data foundation: what the Trends page shows. "
             "`points` are model point ids (at most 24; find them with mechanical, utilities "
             "or virtual_points). `start` and `end` are times (ISO, UTC unless they say "
             "otherwise). `interval` is 'auto' (the shortest that keeps it readable), a number "
@@ -3393,7 +3394,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         annotations=READ,
         description=(
             "History import: where it stands. A building's past samples, held by another "
-            "system, are sent to a landing table in the analytics store (history_landing) "
+            "system, are sent to a landing table in the data foundation (history_landing) "
             "and copied from there into point_data under the points that claim their source "
             "ids: a point's historian id, as last published. With `building`: how many of "
             "its published points carry a historian id, what waits in the landing table by "
@@ -4107,7 +4108,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=READ,
         description=(
-            "Which adjustment each stretch of a point's samples in the analytics store was "
+            "Which adjustment each stretch of a point's samples in the data foundation was "
             "sent under, the corrections made to them, and whether there is anything to "
             "correct (can_correct, why_not). Read this after adjust_point and a publish, "
             "before correct_point_history. `point` is the model point's id."
@@ -4121,7 +4122,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=WRITE,
         description=(
-            "Rewrite a point's samples already in the analytics store to its present "
+            "Rewrite a point's samples already in the data foundation to its present "
             "adjustment: every stretch that was sent under another setting, from `since` "
             "(a UTC time) or from the first sample. Use it after adjust_point and a publish "
             "of the building's points, when the earlier samples were wrong too (a meter a "
@@ -4587,7 +4588,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "'out_of_service'|'in_service', date='YYYY-MM-DD' (today when left out), note). Its "
             "parts follow unless include_parts=false; a meter takes it too. Out of service, its "
             "points are no longer read from their devices (the device stays, for other "
-            "equipment), nothing they send from that day goes to the analytics store, data "
+            "equipment), nothing they send from that day goes to the data foundation, data "
             "quality and Home stop asking about it, Mechanical hides it unless shown, and the "
             "published equipment and point rows say so with the day. History already stored "
             "stays readable. The dry run lists every equipment that changes and its points. "

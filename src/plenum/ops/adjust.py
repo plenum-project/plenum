@@ -267,7 +267,7 @@ def adjust_point(
         )
         if cur.fetchone()[0]:
             result.notes.append(
-                "its samples are held from the analytics store until the building's points "
+                "its samples are held from the data foundation until the building's points "
                 "are published again; samples already there are as they were sent"
             )
     return _finish(conn, result, commit)

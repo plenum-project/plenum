@@ -3861,7 +3861,7 @@ def build_app(
 
         return StreamingResponse(events(), media_type="text/event-stream")
 
-    # --- Ask: questions answered from the analytics store (0.46.0) --------------
+    # --- Ask: questions answered from the data foundation (0.46.0) --------------
 
     @app.get("/api/ask/status")
     def ask_status():

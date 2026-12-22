@@ -5360,3 +5360,14 @@ got there.
     the dead one for good; killed before, it times out, is dropped and is
     started again, which is why it mostly went well. The kill is now
     between the stop and the start.
+
+- **"Data foundation" is the name of the store Plenum publishes to
+  (2026-12-22).** It was called the analytics store. The owner's point:
+  the published database is what an install is there to build, and the
+  database Plenum keeps for itself only serves Plenum. So the app, the
+  docs, the help and what an assistant reads now say data foundation, with
+  ClickHouse named beside it where a person sets it up. Wording only:
+  the credential and source kind are still stored as `analytics-store`,
+  the Docker profile is still `analytics`, and tools and commands keep
+  "store" in their names. Earlier entries here and in the changelog are
+  left as written.

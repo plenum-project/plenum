@@ -14,7 +14,7 @@ Every save is kept as a revision. Emptying a page takes it down (the
 building has no page again) and is a revision too, so nothing a person
 wrote is lost by a save.
 
-A page reaches readers of the analytics store only when a person publishes
+A page reaches readers of the data foundation only when a person publishes
 the building's `wiki` area (ops/publish.py).
 """
 

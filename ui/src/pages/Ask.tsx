@@ -5,7 +5,7 @@ import { can, useMe } from "../auth";
 import { renderMarkdown } from "../markdown";
 import { Loading } from "../States";
 
-// Ask (0.46.0, docs/ask.md): questions answered from the analytics store by
+// Ask (0.46.0, docs/ask.md): questions answered from the data foundation by
 // an agent that can only list the store's tables and run read-only queries.
 // Each answer shows what the agent ran: the rows as a table, a chart when
 // they are numbers over time or by name, and the query itself.
@@ -88,7 +88,7 @@ export default function Ask() {
     <div className="ask page-fill">
       <div className="diag-head">
         <h1>Ask</h1>
-        <span className="muted">Questions answered from the analytics store. It only reads.</span>
+        <span className="muted">Questions answered from the data foundation. It only reads.</span>
         <span className="spacer" />
         {turns.length ? (
           <button
@@ -105,13 +105,13 @@ export default function Ask() {
       </div>
       {!status.store.configured ? (
         <div className="note">
-          No analytics store is set up, so there is nothing to ask about yet.{" "}
+          No data foundation is set up, so there is nothing to ask about yet.{" "}
           {can(me, "admin") ? (
             <>
-              Set one up in <Link to="/settings">Settings</Link>, under Analytics store, and publish a building.
+              Set one up in <Link to="/settings">Settings</Link>, under Data foundation, and publish a building.
             </>
           ) : (
-            <>Ask an admin to set one up (Settings, Analytics store).</>
+            <>Ask an admin to set one up (Settings, Data foundation).</>
           )}
         </div>
       ) : null}

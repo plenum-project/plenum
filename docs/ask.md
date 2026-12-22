@@ -1,4 +1,4 @@
-# Ask: questions answered from the analytics store
+# Ask: questions answered from the data foundation
 
 Built in 0.46.0. The page's own instructions are its Help page
 (`src/plenum/help/ask.md`); this is the design, the guard that keeps it to
@@ -6,7 +6,7 @@ reading, and its limits.
 
 ## What it is for
 
-Plenum publishes its model and its point data to an analytics store
+Plenum publishes its model and its point data to a data foundation
 (ClickHouse) for agents and analysts to read ([`publish.md`](publish.md),
 "Who reads it"). Ask is the quickest way to see that work: a person types
 a question in plain words, an agent reads the store's tables, writes SQL,

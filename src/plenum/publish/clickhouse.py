@@ -1,4 +1,4 @@
-"""ClickHouse as the analytics store. The only ClickHouse-specific code (R-25).
+"""ClickHouse as the data foundation. The only ClickHouse-specific code (R-25).
 
 Plenum makes its own tables: the store's administrator makes an empty
 database and an account with full rights on it alone (runbook), and

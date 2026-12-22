@@ -1,4 +1,4 @@
-"""Publishing the model to the analytics store (docs/publish.md).
+"""Publishing the model to the data foundation (docs/publish.md).
 
 A person publishes one building's area, or the building list. Nothing here
 runs on a schedule and nothing mirrors the model: what is being built and
@@ -138,7 +138,7 @@ def set_store_settings(
             password,
             kind="login",
             username=username,
-            description="The analytics store Plenum publishes to",
+            description="The data foundation Plenum publishes to",
             actor=actor,
             source_kind=SOURCE_KIND,
         )
@@ -165,7 +165,7 @@ def open_store(conn: psycopg.Connection, actor: str | None = None) -> Store:
     not set up or does not answer."""
     s = store_settings(conn)
     if not s.configured:
-        raise StoreError("the analytics store is not set up yet (Settings, Analytics store)")
+        raise StoreError("the data foundation is not set up yet (Settings, Data foundation)")
     try:
         secret = credential_ops.resolve(conn, CREDENTIAL, "publish", actor=actor)
     except (LookupError, MasterKeyError) as exc:

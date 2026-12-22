@@ -83,7 +83,7 @@ A few clients cannot connect to an address and can only start a program (they ca
 - Off: it can read the model and show what it would build, and cannot change anything.
 - On: it can build. The client's own approval prompt is then the only check.
 
-## Analytics store
+## Data foundation
 
 Where Plenum publishes the model: the ClickHouse server's host and port, the database, and the account Plenum signs in with. The password is written to Plenum's credential store and is never sent back to the screen. **Test connection** checks that Plenum can publish with the saved settings. Publishing itself is done on the **Publish** page.
 
@@ -91,7 +91,7 @@ Where Plenum publishes the model: the ClickHouse server's host and port, the dat
 
 ## Sampling rules
 
-**Sampling rules** lists which of a point's samples are kept in the analytics store. Plenum reads every point at its device's rate and holds every sample itself; this list decides which of them go to the store.
+**Sampling rules** lists which of a point's samples are kept in the data foundation. Plenum reads every point at its device's rate and holds every sample itself; this list decides which of them go to the store.
 
 - **Default** is what Plenum ships with, one line for each kind of value. Analog points (numbers) keep every sample, and the line says how often that is: the rate the devices are read at. Binary and multi-state points are kept on change, and at least every hour, because a row each minute saying a fan is still on tells a reader nothing. "Any other point" covers what is left.
 - **Rules** are the lines you added, each for a Brick class with every class under it (Energy Sensor, Setpoint). With none, the defaults decide for every point.

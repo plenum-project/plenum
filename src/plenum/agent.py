@@ -515,7 +515,7 @@ class Agent:
         yield {"type": "done", "stop": "max_steps"}
 
 
-# --- Ask: an agent that reads the analytics store (0.46.0) ---------------------
+# --- Ask: an agent that reads the data foundation (0.46.0) ---------------------
 
 
 class AskAgent(Agent):

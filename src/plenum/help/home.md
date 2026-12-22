@@ -13,7 +13,7 @@ Home is where every building stands, on one page. Plenum does two things: it bui
     - **Synced** is the points another system sends (a sync source or a Haystack source), with how many there are. Their samples carry that system's own times, which can run hours or days behind (utility interval data does), so they are not judged by their newest sample: *synced* means the source has been in touch lately, *out of touch* means it has not, and the time is when it last was. A sync source's sites are not counted as devices.
   - **Published**: *nothing to publish*, *needs publishing* (built, none of it published), *changes to publish*, or *up to date*, over the areas that hold anything. Click it to go to **Publish**.
 - **Needs attention** (operators and admins): what wants a person, in two lists, **Model** and **Point data**. Each line says how many and where it is dealt with. A red count is blocking. A sync or Haystack source that is out of touch is a line of its own, counted in its bound points; it is not counted among the failing devices.
-- At the bottom: each node and when it last sampled, whether the analytics store is set up, and the version.
+- At the bottom: each node and when it last sampled, whether the data foundation is set up, and the version.
 
 ## A new install
 

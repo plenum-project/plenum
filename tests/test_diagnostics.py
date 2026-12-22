@@ -67,7 +67,7 @@ def test_a_minute_is_kept_and_added_to_its_week(db):
     assert _figure(db, "host", "disk:/") == 40.0
     assert _figure(db, "postgres", "db_bytes") > 0
     assert _figure(db, "plenum", "points") == 0
-    # no analytics store is set up: nothing is asked of one, and nothing fails
+    # no data foundation is set up: nothing is asked of one, and nothing fails
     assert _figure(db, "store", "up") is None
     # the same minute again adds nothing (two web processes on one database)
     assert diag.collect(db, now=NOW + dt.timedelta(seconds=10), host=HOST).busy
@@ -310,7 +310,7 @@ def test_a_store_that_hides_its_system_tables_says_why_and_what_to_grant(db, tmp
     assert diag.store_refusal(db) == {"machine": _ShutStore.said, "sizes": _ShutStore.said}
     report = diag.report(db, now=NOW).to_dict()
     notes = {g["title"]: g["note"] for s in report["sections"] for g in s["groups"] if g["note"]}
-    for title in ("The analytics store's host", "The analytics store"):
+    for title in ("The data foundation's host", "The data foundation"):
         assert _ShutStore.said in notes[title] and "Stack trace" not in notes[title]
         assert "SELECT ON system.disks, SELECT ON system.parts TO plenum" in notes[title]
 

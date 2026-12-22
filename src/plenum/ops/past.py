@@ -402,7 +402,7 @@ def ask_past(
             if mine is not None:
                 mine.close()
     except StoreError as exc:
-        out.problems.append(f"past data lands in the analytics store: {exc}")
+        out.problems.append(f"past data lands in the data foundation: {exc}")
     conn.rollback()
     if out.problems or not commit:
         return out

@@ -36,7 +36,7 @@ plenum backup --to FOLDER [--keep N] [--without-samples]
   is ever deleted.
 - `--without-samples` leaves out the samples still held in Postgres (the
   last days, by the retention setting). They are most of the file's size
-  on a busy install. Those already sent are in the analytics store; those
+  on a busy install. Those already sent are in the data foundation; those
   not yet sent would be lost with the database.
 - `PLENUM_BACKUP_DIR` in `plenum.env` is the folder when `--to` is not
   given.
@@ -68,7 +68,7 @@ for ever teaches people to ignore warnings.
 |---|---|---|
 | The credential store's master key | A backup that carries the key that opens it protects nothing (`decisions.md`, "How the store is protected"). The file holds device logins only as ciphertext. | Keep a copy of the key somewhere other than the backups (runbook 8.6). Without it, stored logins must be typed in again. |
 | `plenum.env` and the secrets file | They hold the database password, the model key, the alert webhook. | Keep copies with the master key. |
-| Point data in the analytics store | It is in another database, and it is where the years of samples live. Postgres keeps only the last days. | Back the store up with its own tools. The published model tables there need no backup: any publish rebuilds them. |
+| Point data in the data foundation | It is in another database, and it is where the years of samples live. Postgres keeps only the last days. | Back the store up with its own tools. The published model tables there need no backup: any publish rebuilds them. |
 | The uploads folder | Files already loaded into the model are in the database. | Nothing, unless you want the original files. |
 | A node's VOLTTRON configuration | It is on the node. | The device list and each driver's settings are in Plenum and can be exported to the node again (runbook 8). |
 | Database roles | Roles belong to the Postgres server, not to a database. | On a new server, make the roles first (runbook 1 and 8). |

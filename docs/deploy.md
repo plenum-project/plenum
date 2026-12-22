@@ -15,7 +15,7 @@ look and not this install: it has no https, no nodes and no backups.
 | **Plenum** | The web app, the API, the agent, the command line. One Python package, one service (`plenum-web`). | One Linux host | Everything |
 | **Postgres 16+** | Plenum's database: the model, and a rolling window of point samples. | The Plenum host (or one it can reach) | Everything |
 | **A VOLTTRON node** | Polls the controllers and writes what it reads into Plenum's Postgres. | The Plenum host, or a host nearer the controllers. One or many. | Live data |
-| **ClickHouse** | The analytics store. Plenum publishes the model into it; whatever answers questions reads only this. | Its own host, usually one you already run | Publishing |
+| **ClickHouse** | The data foundation. Plenum publishes the model into it; whatever answers questions reads only this. | Its own host, usually one you already run | Publishing |
 | A reverse proxy (Caddy) | TLS on 443 in front of Plenum. | The Plenum host | Reaching Plenum from another machine |
 
 Plenum and Postgres are the whole install for building a model. VOLTTRON and

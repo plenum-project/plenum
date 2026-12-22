@@ -424,6 +424,6 @@ def restore(url: str | None, file: str, replace: bool = False, commit: bool = Fa
     if result.committed:
         result.notes.append(
             "Then start plenum-web, the timers and the nodes again, and publish each building "
-            "once so the analytics store's tables match what was restored."
+            "once so the data foundation's tables match what was restored."
         )
     return result

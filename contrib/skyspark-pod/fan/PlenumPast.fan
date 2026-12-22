@@ -40,7 +40,7 @@ const class PlenumTally
 
 **
 ** Past data: read points' history over a fixed span and write it to
-** Plenum's landing table in the analytics store, as an id, a time and a
+** Plenum's landing table in the data foundation, as an id, a time and a
 ** value.  Years of history do not go through Plenum's web service.
 ** Plenum copies the rows to the points that claim those ids (History
 ** import), and of two rows for one id and time keeps the later, so the

@@ -321,7 +321,7 @@ export default function Home() {
         ) : (
           <span>no node yet</span>
         )}
-        <span>analytics store: {h.store_configured ? "set up" : "not set up"}</span>
+        <span>data foundation: {h.store_configured ? "set up" : "not set up"}</span>
         <span>Plenum {h.version}</span>
       </div>
     </div>

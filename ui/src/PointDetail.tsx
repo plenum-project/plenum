@@ -346,7 +346,7 @@ export default function PointDetail({
                 </div>
                 {p.topic ? (
                   <div className="muted small">
-                    If this building is streaming, the point is held from the analytics store until its points are published again. Samples already there stay as
+                    If this building is streaming, the point is held from the data foundation until its points are published again. Samples already there stay as
                     they were sent.
                   </div>
                 ) : null}
@@ -449,7 +449,7 @@ export default function PointDetail({
             </tr>
             {p.kept ? (
               <tr>
-                <th data-tip="which of its samples go to the analytics store, by the sampling rules (Settings). Plenum itself holds every sample">Kept in the store</th>
+                <th data-tip="which of its samples go to the data foundation, by the sampling rules (Settings). Plenum itself holds every sample">Kept in the store</th>
                 <td>
                   {p.kept}
                   {p.kept_by ? (

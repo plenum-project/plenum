@@ -1,4 +1,4 @@
-"""Trends (0.22.0): points over time, read from the analytics store.
+"""Trends (0.22.0): points over time, read from the data foundation.
 
 docs/trends.md is the design. This is a viewer's read and nothing else:
 one select of `point_data` for all the points asked for, grouped in the
@@ -159,7 +159,7 @@ def trend(
     time_zone: str | None = None,
     store: Store | None = None,
 ) -> TrendResult:
-    """Points over a range, from the analytics store, for charts or a table.
+    """Points over a range, from the data foundation, for charts or a table.
 
     - `points`: point ids, at most 24.
     - `interval`: "auto" (the shortest that keeps the view readable), a
@@ -215,7 +215,7 @@ def trend(
             if pub is None:
                 p = TrendPoint(pid, names.get(pid, ""))
                 p.problem = (
-                    "it has no samples in the analytics store: its building's point data "
+                    "it has no samples in the data foundation: its building's point data "
                     "is not published yet"
                     if pid in names
                     else "there is no such point"

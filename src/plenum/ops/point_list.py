@@ -5,7 +5,7 @@ Until now a point could only be reached through the equipment it is on, so
 there was nowhere to see that forty points have no unit. `model_points`
 lists them with what a person integrating data asks of each: what it is,
 its unit, what it belongs to, where it is read from, how its number is
-adjusted, and whether it is flowing to the analytics store.
+adjusted, and whether it is flowing to the data foundation.
 
 `set_points` gives several points the same class or unit. It is checked
 for every point before any is changed.

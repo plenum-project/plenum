@@ -59,7 +59,7 @@ def test_a_building_read_by_a_node_is_judged_by_its_newest_sample(bound):  # noq
     assert got["fresh_store_worst_s"] == behind and got["fresh_store_median_s"] == behind
     assert "sync_sources" not in got
     assert _ids(db)["plenum/fresh_store"] == (
-        "the newest sample in the analytics store for Building A is 3 days old"
+        "the newest sample in the data foundation for Building A is 3 days old"
     )
 
 
@@ -82,7 +82,7 @@ def test_a_building_of_synced_points_is_judged_by_its_source_not_its_samples(bou
     fresh = next(x for x in page.sections if x.id == "freshness")
     blocks = {b.title: b for g in fresh.groups for b in g.blocks}
     assert [r.text for r in blocks["Sync sources"].rows] == ["1", "60 minutes ago"]
-    assert blocks["The analytics store"].rows[0].text == "no building streams points Plenum reads"
+    assert blocks["The data foundation"].rows[0].text == "no building streams points Plenum reads"
 
 
 def test_an_mqtt_source_is_read_by_plenum_and_judged_by_its_samples(bound):  # noqa: F811

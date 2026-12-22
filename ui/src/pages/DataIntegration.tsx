@@ -692,7 +692,7 @@ export default function DataIntegration() {
   function storePill(p: PointRow) {
     const tip =
       p.store === "flowing"
-        ? "its samples are going to the analytics store"
+        ? "its samples are going to the data foundation"
         : p.store === "held"
           ? "changed since it was published: its samples wait until the building's points are published again (Publish)"
           : "its building's point data has not been started (Publish)";
@@ -772,7 +772,7 @@ export default function DataIntegration() {
                     <th data-tip="how its number is made from what the device sends">Value</th>
                     <th>Device</th>
                     <th>Name on the device</th>
-                    <th data-tip="whether its samples are going to the analytics store">Store</th>
+                    <th data-tip="whether its samples are going to the data foundation">Store</th>
                     {canEdit ? <th /> : null}
                   </tr>
                 </thead>

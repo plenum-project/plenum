@@ -70,7 +70,7 @@ pytest
 ```
 
 They are skipped when the variable is unset. The tests that publish to the
-analytics store also need a throwaway ClickHouse, and are skipped without it:
+data foundation also need a throwaway ClickHouse, and are skipped without it:
 
 ```bash
 export PLENUM_TEST_CLICKHOUSE_URL=http://plenum@localhost:8123/plenum_test

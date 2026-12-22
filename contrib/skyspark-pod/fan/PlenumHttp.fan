@@ -11,7 +11,7 @@ using crypto
 
 **
 ** The two connections: to Plenum (the point list, what is wanted, new
-** samples) and to the analytics store (past data, to the landing table).
+** samples) and to the data foundation (past data, to the landing table).
 **
 const class PlenumHttp
 {

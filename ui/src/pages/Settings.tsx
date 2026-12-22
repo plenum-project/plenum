@@ -133,7 +133,8 @@ function PublishStorePanel() {
   }
   return (
     <div className="panel step" style={{ maxWidth: 720 }}>
-      <h2>Analytics store</h2>
+      <h2>Data foundation</h2>
+      <p className="muted small">The ClickHouse database Plenum publishes to.</p>
       <div className="settings">
         <label className="field">
           <span>Host</span>
@@ -187,8 +188,8 @@ function PublishStorePanel() {
   );
 }
 
-// Sampling rules (0.19.1): which of a point's samples are kept in the analytics
-// store. Read here; set by asking the agent, which says how many points a
+// Sampling rules (0.19.1): which of a point's samples are kept in the data
+// foundation. Read here; set by asking the agent, which says how many points a
 // rule changes before it is set.
 function SamplingPanel() {
   const [got, setGot] = useState<SamplingRules | null>(null);
@@ -201,7 +202,7 @@ function SamplingPanel() {
   }, []);
   return (
     <div className="panel step" style={{ maxWidth: 720 }}>
-      <h2 data-tip="which of a point's samples are kept in the analytics store. Plenum reads every point at its device's rate and holds every sample; a rule keeps fewer in the store for a group of points">
+      <h2 data-tip="which of a point's samples are kept in the data foundation. Plenum reads every point at its device's rate and holds every sample; a rule keeps fewer in the store for a group of points">
         Sampling rules
       </h2>
       {err ? <div className="err">{err}</div> : null}

@@ -12,12 +12,12 @@ of it:
 - a source that sends on its own (a sync source, an MQTT broker) is not
   refused anything and keeps working; its samples still land in Postgres,
   but from the day the equipment went out of service none of them is sent
-  to the analytics store (`ops.stream`);
+  to the data foundation (`ops.stream`);
 - data quality looks no further at its points, and what it found before is
   no longer counted as waiting for a person; a device whose only bound
   points are its points is not a device gone quiet (Home, device status);
 - Mechanical hides it unless asked to show it, greyed, with the date;
-- the analytics store's `equipment` and `point` tables say so, with the day,
+- the data foundation's `equipment` and `point` tables say so, with the day,
   so analytics can leave it out from then.
 
 History already stored stays, and Trends reads it as before. Back in service
@@ -213,9 +213,9 @@ def set_service(
                 f"{n} point{'s' if n != 1 else ''} "
                 + (
                     "stop being read from their devices, and nothing they send from "
-                    f"{day.isoformat()} is sent to the analytics store; what is stored stays"
+                    f"{day.isoformat()} is sent to the data foundation; what is stored stays"
                     if not want
-                    else f"are read again, and sent to the analytics store from {day.isoformat()}"
+                    else f"are read again, and sent to the data foundation from {day.isoformat()}"
                 )
             )
     return _finish(conn, result, commit)
@@ -224,7 +224,7 @@ def set_service(
 def store_columns(
     statuses: dict[str, tuple[bool, dt.date | None]], equipment_id: str
 ) -> dict[str, Any]:
-    """An equipment's (or a meter's) status as the analytics store has it:
+    """An equipment's (or a meter's) status as the data foundation has it:
     `in_service`, and `service_changed_at`, the start of the day it changed
     (UTC), as text the store reads as a time."""
     on, day = statuses.get(equipment_id, (True, None))

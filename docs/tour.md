@@ -39,7 +39,7 @@ One app; its workflows are listed down the left side:
   model or approved as a deviation with a reason. Checking and loading a newer Brick release is here too.
   Below it, ASHRAE 223: a building checked against that standard's rules,
   and its release.
-- **Publish** — what readers of the analytics store see. One row per
+- **Publish** — what readers of the data foundation see. One row per
   building with the state of each area (spatial, mechanical, utilities,
   wiki): not published, changed since the last publish, or up to date. A
   person publishes; nothing is sent on a schedule
@@ -63,7 +63,7 @@ One app; its workflows are listed down the left side:
   it, Plenum can clean the small ones itself, never on the points you
   mark critical
   ([`docs/data-quality.md`](data-quality.md)).
-- **Trends** — points over time, read from the analytics store: tick
+- **Trends** — points over time, read from the data foundation: tick
   points from the model, of one building or several, and see them as
   stacked charts on one time axis or as a table with a CSV download. A
   viewer and nothing more: no saved views, nothing written
@@ -72,7 +72,7 @@ One app; its workflows are listed down the left side:
   integrated, one sentence a line with its fix: a type that may be wrong,
   a setpoint not matched to its sensor, a number point with no unit
   ([`docs/data-integration.md`](data-integration.md), Point check).
-- **Ask** — questions in plain words, answered from the analytics store by
+- **Ask** — questions in plain words, answered from the data foundation by
   an agent that can only list the store's tables and run read-only
   queries. Under each answer: the query, the rows (with a CSV download)
   and a chart when they are numbers over time or by name. For every
@@ -80,7 +80,7 @@ One app; its workflows are listed down the left side:
   ([`docs/ask.md`](ask.md)).
 - **Diagnostics** — how the install itself is keeping up as buildings are
   added, for admins: processor, memory and disks of the Plenum host, each
-  node and the analytics store's host; the size of both stores; how fresh
+  node and the data foundation's host; the size of both stores; how fresh
   the data is; how long each scheduled job and each route takes. A recent
   view and a long-term one, a warning line on each figure, and a line on
   Home when one is crossed ([`docs/diagnostics.md`](diagnostics.md)).

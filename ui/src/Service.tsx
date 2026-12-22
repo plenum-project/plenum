@@ -4,7 +4,7 @@ import { api, type EditResult, type MechEquipment, type ServiceResult } from "./
 // In service, or out of service (0.45.0): an equipment decommissioned or shut
 // down for works. Out of service, its points are no longer read from their
 // devices (the device stays, for what else it serves), nothing it sends from
-// that day goes to the analytics store, data quality and Home stop asking
+// that day goes to the data foundation, data quality and Home stop asking
 // about it, and Mechanical hides it unless asked to show it. What is stored
 // stays and Trends reads it. Its parts follow unless left out. The dry run
 // says what changes, then it is done; back in service the same way.

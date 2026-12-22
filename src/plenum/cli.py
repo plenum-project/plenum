@@ -2382,7 +2382,7 @@ def cmd_edit(args: argparse.Namespace) -> int:
 
 
 def cmd_trend(args: argparse.Namespace) -> int:
-    """Points over time, read from the analytics store (what Trends shows)."""
+    """Points over time, read from the data foundation (what Trends shows)."""
     import datetime as dt
 
     end = args.end or dt.datetime.now(dt.UTC).replace(tzinfo=None).isoformat()
@@ -2407,7 +2407,7 @@ def cmd_trend(args: argparse.Namespace) -> int:
 
 
 def cmd_store_tables(args: argparse.Namespace) -> int:
-    """The analytics store's tables, as Ask reads them (0.46.0)."""
+    """The data foundation's tables, as Ask reads them (0.46.0)."""
     from plenum.ops import ask as ask_ops
 
     with connect(args.database_url) as conn:
@@ -2423,7 +2423,7 @@ def cmd_store_tables(args: argparse.Namespace) -> int:
 
 
 def cmd_store_query(args: argparse.Namespace) -> int:
-    """One read-only query on the analytics store, with Ask's guard and
+    """One read-only query on the data foundation, with Ask's guard and
     limits (0.46.0, docs/ask.md)."""
     from plenum.ops import ask as ask_ops
 
@@ -3431,11 +3431,11 @@ def cmd_conn(args: argparse.Namespace) -> int:
                 f"(keeping {r.keep_days} days, from {r.keep_from})"
                 + (
                     f"; {r.partitions_trimmed} older days still hold samples not in the "
-                    f"analytics store ({r.rows_deleted} sent samples deleted from them)"
+                    f"data foundation ({r.rows_deleted} sent samples deleted from them)"
                     if r.partitions_trimmed
                     else ""
                 )
-                + ("; no analytics store, so by age alone" if r.by_age else ""),
+                + ("; no data foundation, so by age alone" if r.by_age else ""),
             )
             return 0
         r = ops.connections(conn, args.node, args.group)
@@ -3903,7 +3903,7 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser(
         "publish",
-        help="publish the model to the analytics store, a person's act; and point data, "
+        help="publish the model to the data foundation, a person's act; and point data, "
         "which a person starts and a timer keeps flowing",
     )
     ps = s.add_subparsers(dest="action", required=True)
@@ -3991,7 +3991,7 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser(
         "history",
         help="history import: a building's past samples, from a landing table in the "
-        "analytics store into point data (docs/publish.md)",
+        "data foundation into point data (docs/publish.md)",
     )
     hs = s.add_subparsers(dest="action", required=True)
     x = hs.add_parser(
@@ -4249,7 +4249,7 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser(
         "sampling",
-        help="sampling rules: which of a point's samples are kept in the analytics store",
+        help="sampling rules: which of a point's samples are kept in the data foundation",
     )
     ss = s.add_subparsers(dest="action", required=True)
     ss.add_parser("list", help="the rules in force, and how many points each decides for")
@@ -4574,17 +4574,17 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(func=cmd_build_mapping)
 
-    s = sub.add_parser("store-tables", help="the analytics store's tables, as Ask reads them")
+    s = sub.add_parser("store-tables", help="the data foundation's tables, as Ask reads them")
     s.add_argument("tables", nargs="*", help="tables whose columns to describe in full")
     s.set_defaults(func=cmd_store_tables)
     s = sub.add_parser(
         "store-query",
-        help="one read-only query on the analytics store, with Ask's limits (docs/ask.md)",
+        help="one read-only query on the data foundation, with Ask's limits (docs/ask.md)",
     )
     s.add_argument("sql", help='e.g. "SELECT building_name, count() FROM point GROUP BY 1"')
     s.set_defaults(func=cmd_store_query)
 
-    s = sub.add_parser("trend", help="points over time, read from the analytics store")
+    s = sub.add_parser("trend", help="points over time, read from the data foundation")
     s.add_argument("points", nargs="+", help="model point ids (at most 24)")
     s.add_argument("--start", help="a time (ISO, UTC); 24 hours before the end when not given")
     s.add_argument("--end", help="a time (ISO, UTC); now when not given")
@@ -4955,13 +4955,13 @@ def main(argv: list[str] | None = None) -> int:
     c = cs.add_parser(
         "maintain",
         help="historian partitions: create ahead; delete samples past retention that are "
-        "in the analytics store",
+        "in the data foundation",
     )
     c.add_argument("--days-ahead", type=int, default=7)
     c.add_argument(
         "--keep-days",
         type=int,
-        help="default: the admin's setting (Settings, Analytics store; 90 days)",
+        help="default: the admin's setting (Settings, Data foundation; 90 days)",
     )
     s.set_defaults(func=cmd_conn)
 
@@ -5151,7 +5151,7 @@ def main(argv: list[str] | None = None) -> int:
         "--without-samples",
         action="store_true",
         help="leave out the samples still held in Postgres (smaller; those already sent are "
-        "in the analytics store)",
+        "in the data foundation)",
     )
     s.set_defaults(func=cmd_backup)
 

@@ -6,7 +6,7 @@ import { Loading } from "../States";
 import { ImportHistory } from "../ImportHistory";
 import { BuildingCode } from "../BuildingCode";
 
-// Publish (0.14.0; docs/publish.md): what readers of the analytics store
+// Publish (0.14.0; docs/publish.md): what readers of the data foundation
 // see. A person publishes, one building's area at a time, after a look at
 // what would be written and a second "are you sure". The explanation is in
 // Help, not on the screen.
@@ -148,9 +148,9 @@ function Confirm({ ask, added, onClose, onDone }: { ask: Ask; added: Added[]; on
           <>
             <p>
               {dry.withdrawn
-                ? "The page was taken down in Plenum. Publishing removes it from the analytics store."
+                ? "The page was taken down in Plenum. Publishing removes it from the data foundation."
                 : dry.changed
-                  ? "This will be written to the analytics store:"
+                  ? "This will be written to the data foundation:"
                   : "Nothing has changed since the last publish. Publishing again writes the same:"}
             </p>
             <ul>
@@ -248,7 +248,7 @@ function ConfirmStream({ ask, onClose, onDone }: { ask: AskStream; onClose: () =
         {dry && ask.on ? (
           <>
             <p>
-              {points.toLocaleString()} {points === 1 ? "point" : "points"} will be published to the analytics store, as they are in Plenum now.
+              {points.toLocaleString()} {points === 1 ? "point" : "points"} will be published to the data foundation, as they are in Plenum now.
               From then on their samples are sent every few minutes, with nobody publishing.
             </p>
             <ul>
@@ -263,7 +263,7 @@ function ConfirmStream({ ask, onClose, onDone }: { ask: AskStream; onClose: () =
             ) : null}
           </>
         ) : dry ? (
-          <p>Samples stop being sent. What is in the analytics store stays, and Plenum keeps what arrives. Start streaming goes on from where it stopped.</p>
+          <p>Samples stop being sent. What is in the data foundation stays, and Plenum keeps what arrives. Start streaming goes on from where it stopped.</p>
         ) : err ? null : (
           <p className="muted">Working out what would be published…</p>
         )}
@@ -631,7 +631,7 @@ export default function Publish() {
                 streaming · changed
               </span>
             ) : s.streaming ? (
-              <span className="pill ok" data-tip="this building's samples are sent to the analytics store every few minutes">
+              <span className="pill ok" data-tip="this building's samples are sent to the data foundation every few minutes">
                 streaming
               </span>
             ) : (
@@ -708,11 +708,11 @@ export default function Publish() {
             )
           ) : (
             <>
-              <span className="pill blocking">analytics store not set up</span>{" "}
+              <span className="pill blocking">data foundation not set up</span>{" "}
               <span className="muted">
                 {can(me, "admin") ? (
                   <>
-                    Set it up in <Link to="/settings">Settings</Link>, under Analytics store.
+                    Set it up in <Link to="/settings">Settings</Link>, under Data foundation.
                   </>
                 ) : (
                   "An admin sets it up in Settings."
@@ -850,7 +850,7 @@ export default function Publish() {
                     {AREAS.map((a) => (
                       <th key={a.key}>{a.label}</th>
                     ))}
-                    <th data-tip="what the building's devices say, sent to the analytics store as it arrives. A person starts it; it is not a publish">Point data</th>
+                    <th data-tip="what the building's devices say, sent to the data foundation as it arrives. A person starts it; it is not a publish">Point data</th>
                   </tr>
                 </thead>
                 <tbody>

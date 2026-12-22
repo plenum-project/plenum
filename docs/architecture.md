@@ -3,7 +3,7 @@
 ## One sentence
 
 Everything a downstream consumer reasons over — BMS points, alarms, meters,
-weather, documents' structured facts — lives in one analytics store; Postgres is
+weather, documents' structured facts — lives in one data foundation; Postgres is
 where humans and the ingest service build, model and clean it before it gets there.
 
 ## The flow in one picture
@@ -59,7 +59,7 @@ The rules that keep the parts separate:
 - **Each part is replaceable as long as it keeps its contract.** A different
   collector (Plenum's BACnet or Distech REST connector, VOLTTRON, a
   future one) is an ingestion change only. A better way to build the model
-  is a model change only. A better analytics store than ClickHouse is a
+  is a model change only. A better data foundation than ClickHouse is a
   storage change only.
 
 The contracts:

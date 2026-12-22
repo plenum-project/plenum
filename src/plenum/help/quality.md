@@ -1,6 +1,6 @@
 # Data quality
 
-Plenum looks at the samples in the analytics store and asks one thing of each: is this a faithful record of what happened? This page shows where it is not, and is where you clean it: you see what was measured, try the ways to clean it on the graph, and commit the one you like. Plenum cleans nothing on its own unless you turn that on, on the Rules tab. Finding something changes no sample in the store; a fix does, keeps what was measured, and can be undone.
+Plenum looks at the samples in the data foundation and asks one thing of each: is this a faithful record of what happened? This page shows where it is not, and is where you clean it: you see what was measured, try the ways to clean it on the graph, and commit the one you like. Plenum cleans nothing on its own unless you turn that on, on the Rules tab. Finding something changes no sample in the store; a fix does, keeps what was measured, and can be undone.
 
 Whether the equipment behaved well (a valve hunting, a setpoint not met) is fault detection, and is not on this page.
 

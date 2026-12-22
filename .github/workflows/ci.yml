@@ -30,7 +30,7 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-      # the analytics store the model is published to: the publish test
+      # the data foundation the model is published to: the publish test
       # makes its tables there and reads them back (tests/test_publish.py)
       clickhouse:
         # the release compose.yaml runs
@@ -117,7 +117,7 @@ jobs:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v5
-      # 0.46.0: the analytics store starts with it, and the sample building
+      # 0.46.0: the data foundation starts with it, and the sample building
       # gets its made-up values; Data quality finds what is planted in them
       - run: docker compose up -d --build --wait
       - run: sh docker/smoke-test.sh

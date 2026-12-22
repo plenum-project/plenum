@@ -31,7 +31,7 @@ nobody acts on.
 
 ## Where it works
 
-**In the analytics store, directly.** Plenum queries the store for the
+**In the data foundation, directly.** Plenum queries the store for the
 checks, for the graph and for its own screens past the Postgres window.
 This settles the question `publish.md` left open (how Plenum reads both
 stores) and replaces the 2026-10-30 role of Postgres as a cleaning buffer.

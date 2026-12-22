@@ -16,7 +16,7 @@ own buildings' data.
 Plenum is the owner-side ingest and modeling layer: a small, open service the
 owner runs on their own hardware that gathers data from every building source,
 normalizes and cleans it, holds the model in a standard ontology with
-provenance, and publishes it to an analytics store the owner also controls.
+provenance, and publishes it to a data foundation the owner also controls.
 The vendor platform becomes one replaceable source among several.
 
 ## 2. Users
@@ -26,7 +26,7 @@ The vendor platform becomes one replaceable source among several.
   Comfortable with SQL and a terminal; not a software developer by trade.
 - **U2 — Consumer.** Downstream systems that read the published model and
   data: an agent, FDD rules, dashboards, analysts. They never touch Plenum
-  directly; they see only the analytics store.
+  directly; they see only the data foundation.
 - **U3 — Contributor.** Someone at another owner or a vendor who adds a
   connector or adapter for a system they run, against a published contract.
 
@@ -108,8 +108,8 @@ The vendor platform becomes one replaceable source among several.
 - **R-24 (M)** Cleaning normalizes units, drops duplicates, attaches status
   flags and the stable entity id, and computes virtual points before anything
   is published.
-- **R-25 (M)** Publish time-series continuously by watermark to the analytics
-  store (ClickHouse first; the publish step is the only ClickHouse-specific
+- **R-25 (M)** Publish time-series continuously by watermark to the data
+  foundation (ClickHouse first; the publish step is the only ClickHouse-specific
   code).
 - **R-26 (M)** Publish dimensions as flattened, versioned snapshots: one row
   per point with its equipment, zone, rooms, floor, building, site, Brick
@@ -176,7 +176,7 @@ The vendor platform becomes one replaceable source among several.
 Plenum does not do these; other parts of the owner's stack do.
 
 - Analytics, fault detection, dashboards, reports.
-- Long-term time-series storage. Postgres holds days; the analytics store
+- Long-term time-series storage. Postgres holds days; the data foundation
   holds history.
 - Control sequences, scheduling, or any supervisory control.
 - Replacing the BMS front end or the historian for its own users.
@@ -188,6 +188,6 @@ Plenum does not do these; other parts of the owner's stack do.
 export; onboard every meter and every AHU and terminal from the existing
 historian via the connector interface; confirm mappings through the alias
 loop; export a Brick graph that validates; and a consumer can answer "what
-feeds this room" and "what is downstream of this meter" from the analytics
-store alone, with the published data matching the historian's within
+feeds this room" and "what is downstream of this meter" from the data
+foundation alone, with the published data matching the historian's within
 tolerance over a 30-day parallel run.

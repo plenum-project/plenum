@@ -37,7 +37,7 @@ how a later release of the standard is taken.
   recorded.
 - **Checks a building against 223's own rules**, on the Model check
   page or with `plenum s223 check`.
-- **Publishes what it knows.** In the analytics store, `relationship` has a
+- **Publishes what it knows.** In the data foundation, `relationship` has a
   `medium` column for feeds links, `serves.medium` uses the recorded medium
   where every link of a chain carries the same one, and `class` names each
   type's 223 class. The shape of the published tables is otherwise as it

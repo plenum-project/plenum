@@ -33,7 +33,7 @@ dependencies = [
   "httpx>=0.27",
   "cryptography>=42",
   "argon2-cffi>=23.1",
-  # the analytics store the model is published to (ClickHouse, over HTTP)
+  # the data foundation the model is published to (ClickHouse, over HTTP)
   "clickhouse-connect>=0.8",
   # the MQTT listener connects to a broker with it. Part of Plenum since 0.31.1:
   # the web app runs the listener, so adding a source needs nothing installed

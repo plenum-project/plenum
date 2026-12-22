@@ -9,7 +9,7 @@ happened? Five checks look for the ones that are not:
     spike      one or two samples that jump and come straight back
     counter    a running total that went backwards or leapt
 
-They run in the analytics store, as queries, on the finished values in
+They run in the data foundation, as queries, on the finished values in
 `point_data`: the store is the only place with a point's whole history.
 What they find is kept in Postgres (`quality_finding`), one row for a time
 range, not one a sample. Nothing in the store is changed by this release,

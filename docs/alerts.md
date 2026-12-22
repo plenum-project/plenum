@@ -16,8 +16,8 @@ now". Nothing else about Diagnostics changes.
 
 **Every Diagnostics warning, and nothing else** (author's call). The list
 is in [`diagnostics.md`](diagnostics.md): a disk past its line, memory or
-the processor over its line for ten minutes, a node or the analytics
-store that stopped answering, a streaming building whose newest sample is
+the processor over its line for ten minutes, a node or the data
+foundation that stopped answering, a streaming building whose newest sample is
 too old, a job that failed, ran long or stopped running, Postgres short
 of connections.
 
