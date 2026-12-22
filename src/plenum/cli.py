@@ -534,9 +534,9 @@ def _alerts(args: argparse.Namespace, conn) -> int:
     out = [
         f"webhook: {a.webhook or 'not set'}",
         f"email:   {', '.join(a.email_to) or 'nobody'}"
-        + (f" through {a.mail_server}" if a.mail_server else ""),
+        + (f" through {a.email_by}" if a.email_by else ""),
     ]
-    if not a.webhook and not (a.email_to and a.mail_server):
+    if not a.webhook and not a.email_by:
         out.append("Nowhere to send to: set it on the Diagnostics page (Alerts), or in plenum.env.")
     out.append("")
     out += [

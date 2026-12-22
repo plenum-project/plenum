@@ -43,12 +43,17 @@ AGENT_FIELDS: tuple[tuple[str, bool], ...] = (
 ALERT_FIELDS: tuple[tuple[str, bool], ...] = (
     ("PLENUM_ALERT_WEBHOOK_URL", True),
     ("PLENUM_ALERT_EMAIL_TO", False),
+    ("PLENUM_ALERT_SEND_BY", False),
     ("PLENUM_SMTP_HOST", False),
     ("PLENUM_SMTP_PORT", False),
     ("PLENUM_SMTP_SECURITY", False),
     ("PLENUM_SMTP_USER", False),
     ("PLENUM_SMTP_PASSWORD", True),
     ("PLENUM_SMTP_FROM", False),
+    ("PLENUM_M365_TENANT", False),
+    ("PLENUM_M365_CLIENT_ID", False),
+    ("PLENUM_M365_CLIENT_SECRET", True),
+    ("PLENUM_M365_SENDER", False),
     ("PLENUM_PUBLIC_URL", False),
 )
 _ALLOWED = {k for k, _ in AGENT_FIELDS + ALERT_FIELDS}

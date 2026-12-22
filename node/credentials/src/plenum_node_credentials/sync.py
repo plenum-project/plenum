@@ -264,18 +264,6 @@ class Vctl:
         if not self._wait_driver(running=True):
             raise SyncError("the platform driver is not running after its start")
 
-    def restart_driver(self) -> None:
-        # a restart often reports "timed out" and still happens; what counts is
-        # that the driver is running afterwards
-        try:
-            self._run("restart", "--tag", "driver")
-        except SyncError as exc:
-            log.warning("%s (checking status)", exc)
-        r = self._run("status")
-        line = next((ln for ln in r.stdout.splitlines() if PLATFORM_DRIVER in ln), "")
-        if "running" not in line:
-            raise SyncError("the platform driver is not running after its restart")
-
 
 def stop_delay(second: float, down_for: float, at: float = STOP_AT) -> float:
     """How long to wait before stopping the driver, so the stop costs as few
@@ -312,13 +300,35 @@ def _pause(seconds: float) -> None:
     time.sleep(seconds)
 
 
+PROXY = "protocol_proxy[.]proxy"  # the brackets keep pkill from matching itself
+PROXY_WAIT_TRIES = 10
+PROXY_WAIT_STEP = 0.5
+
+
+def _proxy_running() -> bool:
+    r = subprocess.run(["pgrep", "-f", PROXY], capture_output=True, timeout=15)  # noqa: S603, S607
+    return r.returncode == 0
+
+
 def _stop_bacnet_proxy() -> None:
-    """The BACnet proxy is a subprocess of the driver that reads its routes at
-    start; one left over from before a restart splits the replies. Stopping
-    it lets the driver start a fresh one."""
+    """Stop the BACnet proxy, and see that it is gone. Only while the driver
+    is stopped (0.47.0).
+
+    The proxy is a process the driver starts when it loads its first BACnet
+    device. It outlives a driver restart, and one left from before splits
+    the replies with the new one, so it has to go. But the driver
+    (protocol-proxy 2.0.0rc3) starts a proxy once and never looks at it
+    again: stopped after the driver has started, the new proxy can be the
+    one that is hit, and then no BACnet device is read until the driver's
+    next restart, with nothing said anywhere."""
     try:
-        subprocess.run(  # noqa: S603, S607 - fixed arguments
-            ["pkill", "-f", "protocol_proxy[.]proxy"], capture_output=True, timeout=15
+        subprocess.run(["pkill", "-f", PROXY], capture_output=True, timeout=15)  # noqa: S603, S607
+        for _ in range(PROXY_WAIT_TRIES):
+            if not _proxy_running():
+                return
+            time.sleep(PROXY_WAIT_STEP)
+        subprocess.run(  # noqa: S603, S607
+            ["pkill", "-KILL", "-f", PROXY], capture_output=True, timeout=15
         )
     except (OSError, subprocess.TimeoutExpired):
         pass
@@ -357,8 +367,9 @@ def apply(
 
       1. the registry of a device the node does not hold yet is stored while
          the driver runs: no device config names it, so the driver is not told;
-      2. the driver is stopped, the device configs, the registries of devices
-         it already polls and the deletes go in, and it is started again.
+      2. the driver is stopped and then its BACnet proxy, the device configs,
+         the registries of devices it already polls and the deletes go in,
+         and the driver is started again.
 
     Sampling pauses for step 2 only, and the driver is started again whatever
     happened in it. With `stop_at` (seconds past the minute) and a node that
@@ -402,6 +413,7 @@ def apply(
                         _pause(wait)
                 stopped = True  # from here the driver is started again, whatever happens
                 vctl.stop_driver()
+                _stop_bacnet_proxy()  # now, never after the start: see there
         for d in p.store:
             path = d["path"]
             reg, cfg = files[path]
@@ -428,12 +440,12 @@ def apply(
             # also when the stop itself failed: a driver left stopped samples
             # nothing
             vctl.start_driver()
-            # after every start, not only a routes change: a proxy left from
-            # before splits the replies with the new one
-            _stop_bacnet_proxy()
         elif restart == "routes" and routes_changed:
-            vctl.restart_driver()
-            _stop_bacnet_proxy()
+            try:
+                vctl.stop_driver()
+                _stop_bacnet_proxy()
+            finally:
+                vctl.start_driver()
     except SyncError as exc:
         error = error or str(exc)
     if not held and changed and len(stored) > 2:

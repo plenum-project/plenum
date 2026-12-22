@@ -1,7 +1,10 @@
 """Alerts (0.25.0, docs/alerts.md): a Diagnostics warning, sent out of Plenum.
 
 Diagnostics says what is over its line; this sends it to people who are not
-looking at the page: to a webhook, by email, or both. Each warning is told
+looking at the page: to a webhook, by email, or both. An organization sends
+email in its own way (0.47.0): through a mail server (SMTP), or through
+Microsoft 365 with an app registration, over HTTPS, for a host the mail
+server cannot be reached from. `EMAIL_WAYS` lists the ways. Each warning is told
 twice and no more: when it has stood for `HOLD`, and when it has been gone
 for `HOLD`. What was sent is kept (`alert`), so the page can show it.
 
@@ -14,10 +17,12 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import smtplib
 import socket
 import ssl
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -54,10 +59,35 @@ class Config:
     smtp_password: str = ""
     smtp_from: str = ""
     public_url: str = ""
+    # how email is sent: a key of EMAIL_WAYS, or "webhook" for no email. Empty
+    # (an install set up before 0.47.0): by what is filled in.
+    send_by: str = ""
+    m365_tenant: str = ""
+    m365_client_id: str = ""
+    m365_client_secret: str = ""
+    m365_sender: str = ""
+
+    @property
+    def email_way(self) -> str:
+        """The way email is sent; "" when none is picked."""
+        if self.send_by:
+            return self.send_by if self.send_by in EMAIL_WAYS else ""
+        return next((k for k, w in EMAIL_WAYS.items() if getattr(self, w.first)), "")
+
+    @property
+    def way(self) -> str:
+        """What the page shows as picked."""
+        return self.email_way or (
+            "webhook" if self.send_by == "webhook" or self.webhook_url else ""
+        )
+
+    def _missing(self) -> list[str]:
+        way = EMAIL_WAYS.get(self.email_way)
+        return [label for key, label in way.needs if not getattr(self, key)] if way else []
 
     @property
     def email(self) -> bool:
-        return bool(self.email_to and self.smtp_host)
+        return bool(self.email_to and self.email_way and not self._missing())
 
     @property
     def any(self) -> bool:
@@ -68,10 +98,18 @@ class Config:
         out = []
         if self.webhook_url and urlparse(self.webhook_url).scheme not in ("http", "https"):
             out.append("the webhook address must start with https:// or http://")
-        if self.email_to and not self.smtp_host:
-            out.append("email has people to send to and no mail server")
-        if self.smtp_host and not self.email_to:
-            out.append("email has a mail server and nobody to send to")
+        if self.send_by and self.send_by != "webhook" and self.send_by not in EMAIL_WAYS:
+            out.append(f"alerts are sent by one of: {', '.join([*EMAIL_WAYS, 'webhook'])}")
+        elif self.send_by == "webhook" and not self.webhook_url:
+            out.append("the webhook needs its address")
+        elif self.email_way:
+            if missing := self._missing():
+                name = EMAIL_WAYS[self.email_way].name
+                out.append(f"{name} still needs: {', '.join(missing)}")
+            if not self.email_to:
+                out.append("nobody is set to get the alerts: add an email address")
+        elif self.email_to and self.send_by != "webhook":
+            out.append("there are people to send to, and no way to send email is picked")
         if self.smtp_security not in SECURITY:
             out.append(f"mail security is one of: {', '.join(SECURITY)}")
         return out
@@ -96,6 +134,11 @@ def config(env: dict[str, str] | None = None) -> Config:
         smtp_password=get("PLENUM_SMTP_PASSWORD"),
         smtp_from=get("PLENUM_SMTP_FROM"),
         public_url=get("PLENUM_PUBLIC_URL").rstrip("/"),
+        send_by=get("PLENUM_ALERT_SEND_BY").lower(),
+        m365_tenant=get("PLENUM_M365_TENANT"),
+        m365_client_id=get("PLENUM_M365_CLIENT_ID"),
+        m365_client_secret=get("PLENUM_M365_CLIENT_SECRET"),
+        m365_sender=get("PLENUM_M365_SENDER"),
     )
 
 
@@ -192,7 +235,37 @@ def send_webhook(cfg: Config, notices: list[Notice]) -> None:
         raise RuntimeError(f"the webhook could not be reached: {reason}") from exc
 
 
-def send_email(cfg: Config, notices: list[Notice]) -> None:
+def _smtp_reason(cfg: Config, exc: smtplib.SMTPException | OSError) -> str:
+    """Why the mail server did not take it, in words to act on."""
+    at = f"{cfg.smtp_host}, port {cfg.smtp_port}"
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        return "the mail server did not accept the user name or password"
+    if isinstance(exc, smtplib.SMTPNotSupportedError):
+        if cfg.smtp_security == "starttls":
+            return "the mail server does not offer STARTTLS on this port: change Security or Port"
+        return f"the mail server cannot do what was asked: {exc}"
+    if isinstance(exc, smtplib.SMTPSenderRefused):
+        return f"the mail server will not send from {exc.sender}: change the From address"
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return f"the mail server will not send to {', '.join(exc.recipients)}"
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return f"the mail server's certificate is not one this server trusts: {exc.verify_message}"
+    if isinstance(exc, ssl.SSLError):
+        return "the secure connection failed: Security and Port may not go together"
+    if isinstance(exc, socket.gaierror):
+        return f"this server finds no mail server named {cfg.smtp_host}"
+    if isinstance(exc, smtplib.SMTPServerDisconnected):
+        return f"the mail server ({at}) closed the connection: check Security and Port"
+    if isinstance(exc, smtplib.SMTPException):
+        return f"the mail server answered: {exc}"
+    return (
+        f"this server can't reach your mail server ({at}): {exc.strerror or exc}. The "
+        "network may block it from here, even when it works from other servers. Try another "
+        "port, or another way to send"
+    )
+
+
+def _smtp(cfg: Config, notices: list[Notice]) -> None:
     msg = EmailMessage()
     msg["Subject"] = _subject(notices)
     msg["From"] = cfg.smtp_from or f"plenum@{_host()}"
@@ -217,10 +290,145 @@ def send_email(cfg: Config, notices: list[Notice]) -> None:
                 server.login(cfg.smtp_user, cfg.smtp_password)
             server.send_message(msg)
     except (smtplib.SMTPException, OSError) as exc:
-        raise RuntimeError(f"the mail server refused or could not be reached: {exc}") from exc
+        raise RuntimeError(_smtp_reason(cfg, exc)) from exc
 
 
-Sender = Callable[[Config, list[Notice]], None]
+# Microsoft 365 (0.47.0): the app registration signs in as itself (OAuth client
+# credentials) and sends as one mailbox through Microsoft Graph. HTTPS only.
+M365_LOGIN = "https://login.microsoftonline.com"
+M365_GRAPH = "https://graph.microsoft.com"
+_TENANT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*$")
+
+
+def _post(url: str, data: bytes, headers: dict[str, str]) -> bytes:
+    req = urllib.request.Request(  # noqa: S310 - https, from the constants above
+        url,
+        data=data,
+        headers={"User-Agent": f"plenum/{__version__}", **headers},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:  # noqa: S310
+        return resp.read(65536)
+
+
+def _m365_error(exc: urllib.error.HTTPError) -> tuple[str, str]:
+    """Microsoft's own code and first line for a refusal."""
+    try:
+        body = json.loads(exc.read(65536).decode("utf-8", "replace"))
+    except (ValueError, OSError):
+        return "", f"{exc.code} {exc.reason}"
+    err = body.get("error") if isinstance(body, dict) else None
+    if isinstance(err, dict):  # Graph
+        return str(err.get("code") or ""), str(err.get("message") or "").split("\n")[0][:300]
+    said = str(body.get("error_description") or err or "") if isinstance(body, dict) else ""
+    found = re.search(r"AADSTS\d+", said)
+    return found.group(0) if found else str(err or ""), said.splitlines()[0][:300] if said else ""
+
+
+def _m365_login_reason(code: str, said: str) -> str:
+    if code in ("AADSTS90002", "AADSTS900023"):
+        return "Microsoft does not know this Tenant ID"
+    if code == "AADSTS700016":
+        return "Microsoft finds no app with this Application ID in your organization"
+    if code == "AADSTS7000215":
+        return (
+            "Microsoft did not accept the client secret. Paste the secret's Value, not its "
+            "Secret ID"
+        )
+    if code == "AADSTS7000222":
+        return "the client secret has expired: make a new one in the app registration"
+    return f"Microsoft refused the sign-in: {said or code}"
+
+
+def _m365_send_reason(cfg: Config, status: int, code: str, said: str) -> str:
+    if status in (401, 403):
+        return (
+            f"the app may not send as {cfg.m365_sender}. It needs the application permission "
+            "Mail.Send, with admin consent, and any limit on its mailboxes must include this one"
+        )
+    if status == 404:
+        return f"Microsoft 365 has no mailbox {cfg.m365_sender}"
+    return f"Microsoft 365 did not send it: {said or code or status}"
+
+
+def _m365(cfg: Config, notices: list[Notice]) -> None:
+    if not _TENANT.match(cfg.m365_tenant):
+        raise RuntimeError("the Tenant ID is an id or a domain name, with no spaces or slashes")
+    try:
+        try:
+            got = _post(
+                f"{M365_LOGIN}/{cfg.m365_tenant}/oauth2/v2.0/token",
+                urllib.parse.urlencode(
+                    {
+                        "client_id": cfg.m365_client_id,
+                        "client_secret": cfg.m365_client_secret,
+                        "scope": f"{M365_GRAPH}/.default",
+                        "grant_type": "client_credentials",
+                    }
+                ).encode("utf-8"),
+                {"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            token = json.loads(got)["access_token"]
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(_m365_login_reason(*_m365_error(exc))) from exc
+        except (ValueError, KeyError, TypeError) as exc:
+            raise RuntimeError("Microsoft's sign-in gave an answer Plenum cannot read") from exc
+        message = {
+            "subject": _subject(notices),
+            "body": {"contentType": "Text", "content": _body(cfg, notices)},
+            "toRecipients": [{"emailAddress": {"address": a}} for a in cfg.email_to],
+        }
+        try:
+            _post(
+                f"{M365_GRAPH}/v1.0/users/{urllib.parse.quote(cfg.m365_sender, safe='@')}/sendMail",
+                json.dumps({"message": message, "saveToSentItems": False}).encode("utf-8"),
+                {"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+            )
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(_m365_send_reason(cfg, exc.code, *_m365_error(exc))) from exc
+    except (urllib.error.URLError, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise RuntimeError(
+            f"this server can't reach Microsoft 365 ({reason}). It needs HTTPS (port 443) to "
+            "login.microsoftonline.com and graph.microsoft.com"
+        ) from exc
+
+
+Sender = Callable[[Config, list["Notice"]], None]
+
+
+@dataclass(frozen=True)
+class EmailWay:
+    """One way an organization sends email. Another one is a row in EMAIL_WAYS,
+    its settings (`Config`, `plenum.settings.ALERT_FIELDS`) and a row in the
+    page's list (ui/src/Alerts.tsx)."""
+
+    name: str
+    first: str  # the setting that says it is in use, on an install that picked none
+    needs: tuple[tuple[str, str], ...]  # what must be filled in: Config's name, the page's
+    send: Sender
+
+
+EMAIL_WAYS: dict[str, EmailWay] = {
+    "mail-server": EmailWay("a mail server", "smtp_host", (("smtp_host", "Mail server"),), _smtp),
+    "microsoft365": EmailWay(
+        "Microsoft 365",
+        "m365_tenant",
+        (
+            ("m365_tenant", "Tenant ID"),
+            ("m365_client_id", "Application ID"),
+            ("m365_client_secret", "Client secret"),
+            ("m365_sender", "Send as"),
+        ),
+        _m365,
+    ),
+}
+
+
+def send_email(cfg: Config, notices: list[Notice]) -> None:
+    EMAIL_WAYS[cfg.email_way].send(cfg, notices)
+
+
 SENDERS: dict[str, Sender] = {"webhook": send_webhook, "email": send_email}
 
 
@@ -234,7 +442,7 @@ def _send(cfg: Config, notices: list[Notice], senders: dict[str, Sender]) -> lis
         try:
             senders[name](cfg, notices)
         except Exception as exc:  # noqa: BLE001 - a failed send is reported, never raised
-            failed.append(f"{name}: {exc}")
+            failed.append(f"{name} not sent: {exc}")
     return failed
 
 
@@ -378,7 +586,7 @@ def test(cfg: Config | None = None, senders: dict[str, Sender] | None = None) ->
     if result.problems:
         return result
     if not cfg.any:
-        result.problems.append("nowhere to send to: set a webhook, or a mail server and people")
+        result.problems.append("nowhere to send to: say who gets the alerts and how they are sent")
         return result
     notice = Notice(
         "test",
@@ -423,6 +631,8 @@ class Alerts(Result):
     action: str = "alerts"
     webhook: str | None = None  # the webhook's host, never its address
     email_to: list[str] = field(default_factory=list)
+    way: str = ""  # how alerts are sent: "mail-server", "microsoft365", "webhook" or ""
+    email_by: str | None = None  # the way email is sent, in words; None: email is not set up
     mail_server: str | None = None
     hold_minutes: int = int(HOLD.total_seconds() // 60)
     problems: list[str] = field(default_factory=list)
@@ -447,12 +657,20 @@ def _told(opened_at, opened_sent, closed_at, closed_sent, tries, error, anywhere
     return "start and end sent"
 
 
+def _email_by(cfg: Config) -> str:
+    if cfg.email_way == "mail-server":
+        return f"the mail server {cfg.smtp_host}"
+    return f"{EMAIL_WAYS[cfg.email_way].name}, as {cfg.m365_sender}"
+
+
 def alerts(conn: psycopg.Connection, cfg: Config | None = None) -> Alerts:
     """Where alerts go (no secrets) and the last ones."""
     cfg = config() if cfg is None else cfg
     out = Alerts(
         webhook=(urlparse(cfg.webhook_url).hostname or "set") if cfg.webhook_url else None,
         email_to=list(cfg.email_to),
+        way=cfg.way,
+        email_by=_email_by(cfg) if cfg.email else None,
         mail_server=f"{cfg.smtp_host}:{cfg.smtp_port}" if cfg.smtp_host else None,
         problems=cfg.problems(),
     )

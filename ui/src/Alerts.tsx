@@ -5,17 +5,55 @@ import { alertsApi, type AlertField, type Alerts as AlertsDoc } from "./api";
 // is sent once it has stood, and the last ones sent. The webhook's address
 // and the mail password are write-only: the server never sends them back.
 
-const LABEL: Record<string, { label: string; hint: string; placeholder?: string }> = {
-  PLENUM_ALERT_WEBHOOK_URL: { label: "Webhook address", hint: "Plenum posts each alert here as JSON. A chat channel's incoming webhook, a paging service, or your own program.", placeholder: "https://…" },
-  PLENUM_ALERT_EMAIL_TO: { label: "Email to", hint: "One address or several, with commas between.", placeholder: "ops@example.org, me@example.org" },
-  PLENUM_SMTP_HOST: { label: "Mail server", hint: "The SMTP server that sends for you.", placeholder: "smtp.example.org" },
-  PLENUM_SMTP_PORT: { label: "Port", hint: "Empty: 587 with STARTTLS, 465 with SSL, 25 with none.", placeholder: "587" },
-  PLENUM_SMTP_SECURITY: { label: "Security", hint: "How the connection to the mail server is protected.", placeholder: "starttls" },
-  PLENUM_SMTP_USER: { label: "Mail user", hint: "Empty when the server asks for no sign-in." },
-  PLENUM_SMTP_PASSWORD: { label: "Mail password", hint: "Kept on the Plenum host and never shown again." },
-  PLENUM_SMTP_FROM: { label: "From address", hint: "Empty: plenum@ this host's name.", placeholder: "plenum@example.org" },
-  PLENUM_PUBLIC_URL: { label: "Plenum's address", hint: "Put in each alert as a link to this page.", placeholder: "https://plenum.example.org" },
+type Meta = { label: string; hint: string; placeholder?: string; options?: [string, string][] };
+const LABEL: Record<string, Meta> = {
+  PLENUM_ALERT_EMAIL_TO: { label: "Email addresses", hint: "The people who should get the alerts. One address, or several with commas between.", placeholder: "ops@example.org, me@example.org" },
+  PLENUM_SMTP_HOST: { label: "Mail server", hint: "The name of your organization's mail server.", placeholder: "smtp.example.org" },
+  PLENUM_SMTP_PORT: { label: "Port", hint: "Leave empty for the usual one: 587 with STARTTLS, 465 with SSL, 25 with none.", placeholder: "587" },
+  PLENUM_SMTP_SECURITY: {
+    label: "Security",
+    hint: "How the connection is protected. Your mail server's instructions say which.",
+    options: [
+      ["starttls", "STARTTLS (the usual)"],
+      ["ssl", "SSL"],
+      ["none", "None"],
+    ],
+  },
+  PLENUM_SMTP_USER: { label: "User name", hint: "The account that signs in to the mail server. Leave empty if it asks for none." },
+  PLENUM_SMTP_PASSWORD: { label: "Password", hint: "That account's password. Kept on the Plenum host and never shown again." },
+  PLENUM_SMTP_FROM: { label: "From address", hint: "The address the alerts come from, usually the account's own.", placeholder: "plenum@example.org" },
+  PLENUM_M365_TENANT: { label: "Tenant ID", hint: "Your organization's ID in Microsoft. It is on the app registration's Overview page.", placeholder: "00000000-0000-0000-0000-000000000000" },
+  PLENUM_M365_CLIENT_ID: { label: "Application ID", hint: "The app registration's Application (client) ID, on the same page.", placeholder: "00000000-0000-0000-0000-000000000000" },
+  PLENUM_M365_CLIENT_SECRET: { label: "Client secret", hint: "The secret's Value, not its Secret ID. Kept on the Plenum host and never shown again." },
+  PLENUM_M365_SENDER: { label: "Send as", hint: "The mailbox the alerts come from.", placeholder: "plenum@example.org" },
+  PLENUM_ALERT_WEBHOOK_URL: { label: "Webhook address", hint: "Plenum posts each alert here. Your chat or paging tool gives you this address.", placeholder: "https://…" },
+  PLENUM_PUBLIC_URL: { label: "Plenum's address", hint: "The address you open Plenum at. Each alert links to it. Leave empty for no link.", placeholder: "https://plenum.example.org" },
 };
+
+// How an organization sends. Another way is a row here, its boxes above, and
+// a row in EMAIL_WAYS on the server (src/plenum/ops/alerts.py).
+const WAYS: { id: string; name: string; when: string; keys: string[]; note?: string }[] = [
+  {
+    id: "mail-server",
+    name: "Mail server",
+    when: "You have a mail server's name, and usually an account that signs in to it (SMTP).",
+    keys: ["PLENUM_SMTP_HOST", "PLENUM_SMTP_PORT", "PLENUM_SMTP_SECURITY", "PLENUM_SMTP_USER", "PLENUM_SMTP_PASSWORD", "PLENUM_SMTP_FROM"],
+  },
+  {
+    id: "microsoft365",
+    name: "Microsoft 365",
+    when: "Your mail is in Microsoft 365 and you have an app registration that may send.",
+    keys: ["PLENUM_M365_TENANT", "PLENUM_M365_CLIENT_ID", "PLENUM_M365_CLIENT_SECRET", "PLENUM_M365_SENDER"],
+    note: "The app registration needs the application permission Mail.Send, with admin consent. It sends over HTTPS, so it works where a mail server is blocked.",
+  },
+  {
+    id: "webhook",
+    name: "Webhook",
+    when: "Send to a chat channel, a paging service or your own program instead of email.",
+    keys: ["PLENUM_ALERT_WEBHOOK_URL"],
+  },
+];
+const WAY = "PLENUM_ALERT_SEND_BY";
 
 function Field({ f, typed, onType }: { f: AlertField; typed: string | undefined; onType: (v: string) => void }) {
   const meta = LABEL[f.key] ?? { label: f.key, hint: "" };
@@ -27,15 +65,17 @@ function Field({ f, typed, onType }: { f: AlertField; typed: string | undefined;
         {meta.label}
         {locked ? <em> · set by the server</em> : f.source === "app" ? <em> · saved</em> : null}
       </span>
-      {f.key === "PLENUM_SMTP_SECURITY" ? (
-        <select aria-label={meta.label} disabled={locked} value={typed ?? (kept || "starttls")} onChange={(e) => onType(e.target.value)}>
-          <option value="starttls">STARTTLS (the usual)</option>
-          <option value="ssl">SSL</option>
-          <option value="none">None</option>
+      {meta.options ? (
+        <select aria-label={meta.label} disabled={locked} value={typed ?? (kept || meta.options[0][0])} onChange={(e) => onType(e.target.value)}>
+          {meta.options.map(([v, name]) => (
+            <option key={v} value={v}>
+              {name}
+            </option>
+          ))}
         </select>
       ) : (
         <input
-          type={f.key === "PLENUM_SMTP_PASSWORD" ? "password" : "text"}
+          type={f.secret && f.key !== "PLENUM_ALERT_WEBHOOK_URL" ? "password" : "text"}
           aria-label={meta.label}
           disabled={locked}
           autoComplete="off"
@@ -61,96 +101,121 @@ export default function Alerts() {
       .catch((e) => setMsg({ ok: false, text: e.message }));
   }, []);
   if (!doc) return msg ? <div className="err">{msg.text}</div> : null;
-  const changed = Object.keys(draft).length > 0;
-  const going = doc.webhook !== null || (doc.email_to.length > 0 && doc.mail_server !== null);
-  const save = () => {
-    setBusy(true);
-    alertsApi
-      .save(draft)
-      .then((got) => {
-        setDoc(got);
-        setDraft({});
-        setMsg(got.problems.length ? { ok: false, text: `Saved, but ${got.problems.join("; ")}.` } : { ok: true, text: "Saved." });
-      })
-      .catch((e) => setMsg({ ok: false, text: e.message }))
-      .finally(() => setBusy(false));
-  };
-  const clear = (key: string) => {
-    setBusy(true);
-    alertsApi
-      .save({ [key]: null })
-      .then((got) => {
-        setDoc(got);
-        setMsg({ ok: true, text: "Removed." });
-      })
-      .catch((e) => setMsg({ ok: false, text: e.message }))
-      .finally(() => setBusy(false));
-  };
-  const test = () => {
-    setBusy(true);
-    setMsg({ ok: true, text: "Sending a test…" });
-    alertsApi
-      .test()
-      .then((t) => {
-        const sent = t.sent_to.length ? `Test sent by ${t.sent_to.join(" and ")}.` : "";
-        setMsg({ ok: t.ok, text: [sent, ...t.problems].filter(Boolean).join(" ") });
-      })
-      .catch((e) => setMsg({ ok: false, text: e.message }))
-      .finally(() => setBusy(false));
-  };
   const field = (key: string) => doc.fields.find((f) => f.key === key);
+  const way = draft[WAY] ?? doc.way;
+  const picked = WAYS.find((w) => w.id === way);
+  const wayLocked = field(WAY)?.source === "server";
+  const webhookOn = field("PLENUM_ALERT_WEBHOOK_URL")?.source === "app" && doc.webhook !== null;
+  const going = [doc.email_by ? `${doc.email_to.join(", ")}, through ${doc.email_by}` : null, doc.webhook ? `a webhook at ${doc.webhook}` : null].filter(Boolean);
+  // this page's own address is the usual answer, so it is filled in until one is saved
+  const origin = field("PLENUM_PUBLIC_URL")?.source || !window.location.protocol.startsWith("https") ? undefined : window.location.origin;
+  const typed = (key: string) => draft[key] ?? (key === "PLENUM_PUBLIC_URL" ? origin : undefined);
+  const type = (key: string, v: string) => {
+    setDraft((d) => ({ ...d, [key]: v }));
+    setMsg(null);
+  };
+  const run = (work: Promise<{ ok: boolean; text: string }>) => {
+    setBusy(true);
+    work
+      .then(setMsg)
+      .catch((e) => setMsg({ ok: false, text: e.message }))
+      .finally(() => setBusy(false));
+  };
+  const say = (text: string) => text.charAt(0).toUpperCase() + text.slice(1) + (/[.?!]$/.test(text) ? "" : ".");
+  const save = async () => {
+    const changes: Record<string, string> = { ...draft };
+    if (!wayLocked) changes[WAY] = way;
+    if (draft.PLENUM_PUBLIC_URL === undefined && origin) changes.PLENUM_PUBLIC_URL = origin;
+    const got = await alertsApi.save(changes);
+    setDoc(got);
+    setDraft({});
+    return got.problems.length ? { ok: false, text: `Saved, but not ready to send. ${got.problems.map(say).join(" ")}` } : { ok: true, text: "Saved." };
+  };
+  const saveAndTest = async () => {
+    setMsg({ ok: true, text: "Saving and sending a test…" });
+    const saved = await save();
+    if (!saved.ok) return saved;
+    const t = await alertsApi.test();
+    const sent = [
+      t.sent_to.includes("email") ? "Test email sent. Look in the inbox; it can take a minute." : null,
+      t.sent_to.includes("webhook") ? "The webhook took the test." : null,
+    ].filter(Boolean);
+    return { ok: t.ok, text: [...sent, ...(t.problems.length ? ["The test did not go through.", ...t.problems.map(say)] : [])].join(" ") };
+  };
+  const stopWebhook = async () => {
+    setDoc(await alertsApi.save({ PLENUM_ALERT_WEBHOOK_URL: null }));
+    return { ok: true, text: "Alerts no longer go to the webhook." };
+  };
   const group = (keys: string[]) =>
     keys.map((k) => {
       const f = field(k);
-      return f ? <Field key={k} f={f} typed={draft[k]} onType={(v) => setDraft((d) => ({ ...d, [k]: v }))} /> : null;
+      return f ? <Field key={k} f={f} typed={typed(k)} onType={(v) => type(k, v)} /> : null;
     });
-  const secretSet = (key: string) => {
-    const f = field(key);
-    return f && f.source === "app" && f.length > 0;
-  };
   return (
     <section className="panel diag-section" id="alerts">
       <h2>Alerts</h2>
-      <p className="muted small">
-        A warning that has stood for {doc.hold_minutes} minutes is sent out of Plenum, and sent once more when it has been gone for {doc.hold_minutes} minutes. Nothing is repeated in between. Plenum sends while its web service runs; if the whole host is down, nothing can.
-      </p>
-      <div className={going ? "diag-fine" : "diag-notice"} role="status">
-        {going ? (
-          <>
-            Alerts go to{" "}
-            {[doc.webhook ? `a webhook at ${doc.webhook}` : null, doc.email_to.length && doc.mail_server ? doc.email_to.join(", ") : null].filter(Boolean).join(" and ")}.
-          </>
-        ) : (
-          "Alerts are not sent anywhere yet. Set a webhook, email, or both."
-        )}
+      <p className="muted small">When something on this page needs attention for {doc.hold_minutes} minutes, Plenum sends one message, and one more when it is over.</p>
+      <div className={going.length ? "diag-fine" : "diag-notice"} role="status">
+        {going.length ? `Alerts go to ${going.join(", and to ")}.` : "Alerts are not sent anywhere yet. Fill in the steps below."}
       </div>
-      <div className="alert-form">
-        <fieldset>
-          <legend>Webhook</legend>
-          {group(["PLENUM_ALERT_WEBHOOK_URL"])}
-          {secretSet("PLENUM_ALERT_WEBHOOK_URL") ? (
-            <button className="small" disabled={busy} onClick={() => clear("PLENUM_ALERT_WEBHOOK_URL")}>
-              Remove the webhook
-            </button>
+      <div className="alert-steps">
+        <section>
+          <h3>1. Who gets the alerts?</h3>
+          {way === "webhook" ? (
+            <p className="muted small">Whoever sees the webhook&apos;s channel. No email addresses are needed.</p>
+          ) : (
+            <div className="alert-boxes">{group(["PLENUM_ALERT_EMAIL_TO"])}</div>
+          )}
+        </section>
+        <section>
+          <h3>2. How does your organization send email?</h3>
+          <div className="alert-ways" role="radiogroup" aria-label="How does your organization send email?">
+            {WAYS.map((w) => (
+              <label key={w.id} className={w.id === way ? "on" : undefined}>
+                <input type="radio" name="alert-way" checked={w.id === way} disabled={wayLocked || busy} onChange={() => type(WAY, w.id)} />
+                <span>
+                  <strong>{w.name}</strong>
+                  <small className="muted">{w.when}</small>
+                </span>
+              </label>
+            ))}
+          </div>
+          {picked ? (
+            <>
+              {picked.note ? <p className="muted small">{picked.note}</p> : null}
+              <div className="alert-boxes">{group(picked.keys)}</div>
+            </>
           ) : null}
-        </fieldset>
-        <fieldset>
-          <legend>Email</legend>
-          {group(["PLENUM_ALERT_EMAIL_TO", "PLENUM_SMTP_HOST", "PLENUM_SMTP_PORT", "PLENUM_SMTP_SECURITY", "PLENUM_SMTP_USER", "PLENUM_SMTP_PASSWORD", "PLENUM_SMTP_FROM"])}
-        </fieldset>
-        <fieldset>
-          <legend>In every alert</legend>
-          {group(["PLENUM_PUBLIC_URL"])}
-        </fieldset>
-      </div>
-      <div className="alert-actions">
-        <button className="primary small" disabled={busy || !changed} onClick={save}>
-          Save
-        </button>
-        <button className="small" disabled={busy || changed || !going} onClick={test} title={changed ? "Save first" : undefined}>
-          Send a test
-        </button>
-        {msg ? <span className={msg.ok ? "muted small" : "err"}>{msg.text}</span> : null}
+          {webhookOn ? (
+            <p className="small">
+              {way === "webhook" ? "The webhook is on. " : `Alerts also go to the webhook at ${doc.webhook}. `}
+              <button className="small" disabled={busy} onClick={() => run(stopWebhook())}>
+                Stop sending to the webhook
+              </button>
+            </p>
+          ) : null}
+        </section>
+        {picked ? (
+          <section>
+            <h3>3. Try it</h3>
+            <div className="alert-boxes">{group(["PLENUM_PUBLIC_URL"])}</div>
+            <div className="alert-actions">
+              <button className="primary small" disabled={busy} onClick={() => run(saveAndTest())}>
+                Save and send me a test
+              </button>
+              <button className="small" disabled={busy} onClick={() => run(save())}>
+                Save only
+              </button>
+            </div>
+            {msg ? (
+              <div className={msg.ok ? "diag-fine" : "diag-notice"} role="status">
+                {msg.text}
+              </div>
+            ) : null}
+          </section>
+        ) : msg ? (
+          <div className="diag-notice">{msg.text}</div>
+        ) : null}
       </div>
       <h3>The last alerts</h3>
       {doc.recent.length ? (

@@ -521,19 +521,27 @@ vctl status          # historian HEALTH GOOD; the driver shows no health column
 
 `vctl stop`/`restart` of an agent often reports "operation timed out" and
 still works; check `vctl status`. The BACnet proxy is a subprocess the
-driver launches per local interface (`python -m protocol_proxy.proxy …`);
-it **outlives a driver restart**, and two proxies on one port split the
-replies — after `vctl restart` of the driver, `pkill -f "protocol_proxy[.]proxy"`
-(the bracket keeps pkill from matching its own command line; the new driver
-relaunches the proxy).
+driver launches per local interface (`python -m protocol_proxy.proxy …`).
+It **outlives a driver restart**, and two proxies on one port split the
+replies; and the driver starts it **once**, so a proxy stopped while the
+driver runs is not started again and no BACnet device is read. So restart
+the driver in this order, always: stop the driver, stop the proxy, start
+the driver.
+
+```bash
+vctl stop --tag driver; pkill -f "protocol_proxy[.]proxy"; sleep 2; vctl start --tag driver
+```
+
+(The bracket keeps pkill from matching its own command line. Before 0.47.0
+this section, and `plenum-node-sync`, stopped the proxy after the driver
+had started, which sometimes left BACnet silent.)
 
 Now the fork (8.5), on top of the stock package the platform pinned.
 
 ```bash
 pip install --force-reinstall --no-deps \
     "git+https://github.com/plenum-project/plenum-node-bacnet@plenum-2.0.0rc4.post3"
-vctl restart --tag driver
-pkill -f "protocol_proxy[.]proxy"
+vctl stop --tag driver; pkill -f "protocol_proxy[.]proxy"; sleep 2; vctl start --tag driver
 ```
 
 ### 8.4 From Plenum: register the node, devices, learn, bind, export
@@ -570,7 +578,7 @@ node and, as the volttron user with `vctl` on PATH:
 
 ```bash
 sh volttron-config/push.sh        # vctl config store … for each device; installs bacnet-routes.json
-vctl restart --tag driver && pkill -f "protocol_proxy[.]proxy"
+vctl stop --tag driver; pkill -f "protocol_proxy[.]proxy"; sleep 2; vctl start --tag driver
 vctl config list platform.driver
 ```
 
@@ -1787,18 +1795,23 @@ a schedule and alerting on its exit code.
 **Alerts (0.25.0, `alerts.md`).** Plenum itself sends a warning that has
 stood for five minutes, and its end, to a webhook, by email, or both. An
 admin sets where on the Diagnostics page, under **Alerts** at the foot,
-and clicks **Send a test**. Nothing is sent until that is done. The same
+and clicks **Save and send me a test**. Nothing is sent until that is done. The same
 can be set in `plenum.env`, where it wins over the page:
 
 ```bash
 PLENUM_ALERT_WEBHOOK_URL=https://…           # Plenum posts JSON here
 PLENUM_ALERT_EMAIL_TO=ops@example.org,me@example.org
+PLENUM_ALERT_SEND_BY=mail-server             # or microsoft365, or webhook (no email)
 PLENUM_SMTP_HOST=smtp.example.org
 PLENUM_SMTP_PORT=587
 PLENUM_SMTP_SECURITY=starttls                # or ssl, or none
 PLENUM_SMTP_USER=…
 PLENUM_SMTP_PASSWORD=…
 PLENUM_SMTP_FROM=plenum@example.org
+PLENUM_M365_TENANT=…                         # with microsoft365: alerts.md, Email
+PLENUM_M365_CLIENT_ID=…
+PLENUM_M365_CLIENT_SECRET=…
+PLENUM_M365_SENDER=plenum@example.org
 PLENUM_PUBLIC_URL=https://PLENUM-HOST        # the link in each alert
 ```
 
@@ -1807,8 +1820,10 @@ PLENUM_PUBLIC_URL=https://PLENUM-HOST        # the link in each alert
 /opt/plenum/venv/bin/plenum diagnostics alerts --test   # send a test to each place
 ```
 
-The Plenum host must be able to reach the webhook's address and the mail
-server; on a closed network that is a firewall rule to ask for. Set from
+The Plenum host must be able to reach the webhook's address, the mail
+server, or `login.microsoftonline.com` and `graph.microsoft.com` over
+HTTPS. A mail server is often open to some hosts and closed to others:
+where this one is closed out, Microsoft 365 or a webhook needs HTTPS only. Set from
 the page, the values go to the secrets file of the user that runs
 `plenum-web` (`~/.plenum/secrets.env`), so `--test` from a shell finds
 them only when run as that user. Plenum cannot send when it is itself
@@ -2156,6 +2171,7 @@ A fresh install needs none of this table.
 | 0.45.4 | 0090 | **Steps:** install the Plenum wheel with the release's `constraints.txt`, `plenum migrate`, then load Brick once more so each class's quantity is kept: `plenum brick-load --file <the Brick.ttl you loaded before>` (§4), or `plenum brick-load` if you use the packaged copy. Restart `plenum-web`, reconnect AI clients. Nothing needs publishing again. Without the Brick load everything works; only the unit suggested from the same quantity waits for it. **Data integration, Needs attention** is one list of plain sentences for the building chosen, each with its fix and the suggestion chosen, and an **Undo**: **Wrong type** (was Point class vs. name), **Setpoint not matched** (was Setpoints and their sensors; the page says match and unmatch), and **No unit**, new on the list, with a unit suggested only from units the model already carries. Alike lines are one line with **Match all N like this** and the like. **Leave it** keeps a wrong-type line off the list (migration 0090, `point_check_left`). **Points that rightly have no unit:** **It has none** on a line (`set_points` `no_unit`, `plenum points set ID… --has-no-unit --commit`) takes it off the list and out of the No unit count for good; it is not published and holds nothing. Counts by the Brick ontology (occupancy count, cycle counts) are never asked; migration 0090 marks them; an owner's class can be added with `no_unit` (MCP `add_point_class`). A heating or cooling request is not in Brick: answer **It has none** on its points, or add its class saying it has none. MCP: new `needs_attention`; `no_unit` on `set_point`, `set_points`, `add_point_class`. CLI: `plenum points attention`. The Ontology check's two lines read "N points may be the wrong type" and "N setpoints are not matched to a sensor". Node wheels unchanged but for the version. |
 | 0.46.0 | none | **Steps (by hand, the last time):** install the Plenum wheel with the release's `constraints.txt`, `plenum migrate` (no new migration, but it works Brick out again from the copy kept in the database: the quantities 0.45.4 asked a `brick-load --file` for, with no file; it says "Brick worked out again"), restart `plenum-web`, reconnect AI clients (two new tools; `brick_load` takes `packaged`). Nothing needs publishing again. Where a node package is installed on this host, its 0.46.0 wheel can wait: the node packages are unchanged but for the version number. **`plenum upgrade`**: from here, an upgrade is `plenum upgrade` (a dry run) and `plenum upgrade --commit` (Upgrading, above): download, check, install with the constraints file, migrate, restart; `--from FOLDER` for a host without GitHub. **Brick with no file:** `plenum brick-load` with no `--file` works out again from the Brick already loaded (§4); `--packaged` loads the packaged copy in its place (what no `--file` did before). **Fix:** `plenum virtual missing gap` no longer skips a point whose inputs' owner has two spaces in its name; names in `[..]` match whatever their spaces. **Checks that learn:** "Unusual for this point" compares an hour with the same time of day (the hour either side) of the two weeks before, so a daily routine is not flagged; "at least N" is counted from the nearest edge of the usual range, not its middle: a check with N set finds less. **Ask**, a new page for every signed-in user, answers questions from the analytics store with an agent that only reads: it uses the model connection the agent panel uses, and the store set under Settings, Analytics store. Its queries run in the store's read-only mode with a time limit of 30 seconds, at most 1,000 rows returned and 100 million read; `PLENUM_ASK_MAX_SECONDS`, `PLENUM_ASK_MAX_ROWS` and `PLENUM_ASK_MAX_ROWS_TO_READ` in `plenum.env` move them (`docs/ask.md`). Nothing to grant the store's account: it reads the store's own `system.tables` and `system.columns` for its database, and if the account may not, Plenum's own list of tables is used. New MCP tools `list_store_tables` and `query_store`; new commands `plenum store-tables` and `plenum store-query`. Each question and query is kept in Activity (area Ask). The agent panel's conversations are now tied to the person and dropped after an hour without use. **Docker first look:** `docker compose up` now starts the analytics store and the made-up values by itself; `docker compose up postgres plenum` starts without it. The node packages are unchanged but for the version number. |
 | 0.46.1 | none | **Steps:** `plenum upgrade 0.46.1` (a dry run), then `plenum upgrade 0.46.1 --commit`; or by hand: install the Plenum wheel with the release's `constraints.txt`, restart `plenum-web`. No migration; nothing needs publishing again. The node packages are unchanged but for the version number. **Point check**, a new page under Point data below Trends, is the list that was Needs attention above Data integration's Points table (wrong type, setpoint not matched, no unit), with the same buttons. **Ontology check** is named **Model check**, and no longer shows the two point counts. Old links open the new pages. An AI client sees the same tools; their descriptions name Point check. |
+| 0.47.0 | none | **Steps:** where `plenum upgrade` of 0.46.0 or 0.46.1 stops with a `PermissionError` on a node's venv, install this one by hand: the Plenum wheel with the release's `constraints.txt`, restart `plenum-web`. Otherwise `plenum upgrade 0.47.0`, then `--commit`. **On each node, do this one:** install the 0.47.0 `plenum_node_credentials` wheel in the node's venv and `sudo systemctl restart plenum-node-sync`. Before it, each time a node took new device settings it stopped the driver's BACnet proxy just after starting the driver, and the driver never starts a proxy again: sometimes every BACnet device went quiet until the next restart. The Distech package is unchanged but for the version number. No migration; nothing needs publishing again. **Alerts** are set up in three steps, and email can go through **Microsoft 365** as well as a mail server (`alerts.md`); an install that sends already goes on as it is. **New warnings:** a group of devices that goes quiet while its building still sends, and a device that does not come back after its node takes new settings; a device long dead does not warn by itself. `plenum upgrade` no longer stops at a node's venv it may not read: it gives the commands for that venv instead. |
 
 **Swapping the node packages at 0.16.0.** The old and the new Distech
 package hold the same files, so take the old one out first. On the Plenum

@@ -246,6 +246,15 @@ class NodeEnv:
 
 
 @dataclass
+class ClosedEnv:
+    """A node's venv this user may not read. It may hold node packages."""
+
+    prefix: str
+    owner: str | None = None
+    named: bool = False  # an operator named it, so it is there
+
+
+@dataclass
 class Host:
     python: str
     prefix: str
@@ -258,6 +267,8 @@ class Host:
     systemd: bool = True
     root: bool = False
     node_envs: list[NodeEnv] = field(default_factory=list)
+    # a node's venv this user may not look into: what is in it is not known
+    closed: list[ClosedEnv] = field(default_factory=list)
 
 
 def _owner(path: Path) -> str | None:
@@ -294,8 +305,27 @@ def installed_extras(dist: metadata.Distribution) -> list[str]:
 
 
 def _site(prefix: Path) -> Path | None:
-    for site in sorted(prefix.glob("lib/python3*/site-packages")):
-        return site
+    """A venv's site-packages; None when there is none. Raises PermissionError
+    for a venv this user may not look into: that is not "nothing there"."""
+    try:
+        with os.scandir(prefix / "lib") as found:
+            names = sorted(e.name for e in found if e.name.startswith("python3"))
+        for name in names:
+            site = prefix / "lib" / name / "site-packages"
+            with os.scandir(site):
+                return site
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    return None
+
+
+def _closed_owner(prefix: Path) -> str | None:
+    """Whose a venv is that cannot be read: its own owner, or the owner of the
+    folder that closes it off."""
+    for p in (prefix, *prefix.parents):
+        owner = _owner(p)
+        if owner:
+            return owner if owner != "root" else None
     return None
 
 
@@ -337,9 +367,13 @@ def probe(node_venvs: list[str] | None = None, database_url: str | None = None) 
     named = node_venvs if node_venvs is not None else list(NODE_VENVS)
     for v in named:
         prefix = Path(v)
-        if prefix.resolve() == Path(sys.prefix).resolve():
+        if os.path.realpath(prefix) == os.path.realpath(sys.prefix):
             continue
-        site = _site(prefix)
+        try:
+            site = _site(prefix)
+        except PermissionError:
+            host.closed.append(ClosedEnv(str(prefix), _closed_owner(prefix), bool(node_venvs)))
+            continue
         if site is None:
             if node_venvs:  # one named that is not there is said, not passed over
                 raise UpgradeError(f"{prefix} is not a Python venv")
@@ -517,11 +551,17 @@ def upgrade(
     )
 
     nodes = [e for e in h.node_envs if e.packages]
+    # a closed venv is worth a step when this host runs a node, or was said to
+    closed = [
+        c for c in h.closed if c.named or not h.systemd or _service_exists(runner, node_service)
+    ]
     wanted = [wheel_name("plenum", rel.version), CONSTRAINTS]
     for e in nodes:
         for p in e.packages:
             if wheel_name(p, rel.version) not in wanted:
                 wanted.append(wheel_name(p, rel.version))
+    if closed:  # which of them it holds is not known: have both at hand
+        wanted += [n for p in NODE_PACKAGES if (n := wheel_name(p, rel.version)) not in wanted]
     missing = [n for n in wanted if n not in rel.assets]
     if missing:
         what = ", ".join(missing)
@@ -543,6 +583,13 @@ def upgrade(
 
     def path_of(name: str) -> Path:
         return (rel.assets[name].path if from_dir else None) or shown_dir / name
+
+    # the node wheels another user installs, where that user can read them: the
+    # folder of the download is this user's alone, and so is a home folder
+    shared = Path(tempfile.gettempdir()) / f"plenum-{rel.version}-node"
+
+    def shared_path_of(name: str) -> Path:
+        return shared / name
 
     wheel = path_of(wheel_name("plenum", rel.version))
     constraints = path_of(CONSTRAINTS)
@@ -585,8 +632,11 @@ def upgrade(
         _restart_web(h, r, step, runner, web_service, restart, dry=True)
         for e in nodes:
             if not e.plenum_env:
-                _node_env(h, r, step, runner, e, rel.version, path_of, node_service, restart, True)
-        if not nodes:
+                where = path_of if e.writable else shared_path_of
+                _node_env(h, r, step, runner, e, rel.version, where, node_service, restart, True)
+        for c in closed:
+            _closed_env(h, r, step, runner, c, rel.version, shared_path_of, node_service)
+        if not nodes and not closed:
             r.notes.append(
                 "no node package is installed on this host: a node on another host is "
                 "upgraded there, when the release's notes say the node packages changed"
@@ -616,6 +666,11 @@ def upgrade(
         "done",
         f"{len(wanted)} files in {r.folder}; {checked} checked",
     )
+
+    others = [e for e in nodes if not e.writable and not e.plenum_env]
+    if others or closed:
+        names = [n for n in wanted if n not in (wheel.name, CONSTRAINTS)]
+        shared = _shared_copy([path_of(n) for n in names], rel.version)
 
     # 3. install
     if not h.writable:
@@ -681,13 +736,17 @@ def upgrade(
             return r
     _restart_web(h, r, step, runner, web_service, restart, dry=False)
     for e in nodes:
+        where = path_of if e.writable else shared_path_of
         if not e.plenum_env and not _node_env(
-            h, r, step, runner, e, rel.version, path_of, node_service, restart
+            h, r, step, runner, e, rel.version, where, node_service, restart
         ):
             return r
+    for c in closed:
+        _closed_env(h, r, step, runner, c, rel.version, shared_path_of, node_service)
     r.committed = True
     if r.by_hand:
-        r.notes.append(f"the files stay in {r.folder} for the steps left to do by hand")
+        kept = str(shared) if others or closed else r.folder
+        r.notes.append(f"the files stay in {kept} for the steps left to do by hand")
     elif not from_dir:
         shutil.rmtree(work, ignore_errors=True)
         r.folder = None
@@ -697,6 +756,17 @@ def upgrade(
         "(publishing again, a node step)" + (f": {rel.page}" if rel.page else "")
     )
     return r
+
+
+def _shared_copy(wheels: list[Path], version: str) -> Path:
+    """The node wheels in a folder every user of this host can read -> it."""
+    out = Path(tempfile.mkdtemp(prefix=f"plenum-{version}-node-"))
+    out.chmod(0o755)
+    for w in wheels:
+        to = out / w.name
+        shutil.copyfile(w, to)
+        to.chmod(0o644)
+    return out
 
 
 def _check(path: Path, asset: Asset, name: str, version: str) -> None:
@@ -819,6 +889,41 @@ def _node_env(
     return True
 
 
+def _closed_env(
+    h: Host, r: UpgradeResult, step, runner: Runner, c: ClosedEnv, version, path_of, service: str
+) -> None:
+    """A node's venv this user cannot read: the commands to run by hand."""
+    who = c.owner or "volttron"
+    python = f"sudo -u {shlex.quote(who)} {shlex.quote(c.prefix + '/bin/python')} -m pip"
+    look = f"{python} list | grep plenum-node"
+    step(
+        f"see which node packages are in {c.prefix}",
+        "by hand",
+        f"this user may not read it (it is {c.owner or 'another user'}'s). Install below only "
+        "the ones this lists",
+        look,
+    )
+    for p in NODE_PACKAGES:
+        wheel = shlex.quote(str(path_of(wheel_name(p, version))))
+        step(
+            f"update {p}",
+            "by hand",
+            "if it is listed",
+            f"{python} install --disable-pip-version-check --no-deps {wheel}",
+        )
+    if not h.systemd or _service_exists(runner, service):
+        step(
+            f"restart {service}",
+            "by hand",
+            "after the packages",
+            f"sudo systemctl restart {service}",
+        )
+    r.notes.append(
+        f"{c.prefix} could not be looked into, so its node packages were not upgraded here: "
+        "the commands above do it"
+    )
+
+
 def _node_restart(h, r, step, runner, e: NodeEnv, service, restart, dry, after_hand=False):
     if e.plenum_env:
         # the Distech client in Plenum's venv is used by the web app: restarted with it
@@ -842,5 +947,5 @@ def _node_restart(h, r, step, runner, e: NodeEnv, service, restart, dry, after_h
         r.notes.append(
             "the node's driver keeps the Distech code it started with: when the release's notes "
             "say the node packages changed, restart it as the volttron user "
-            "(`vctl restart --tag driver`, then stop the BACnet proxy as runbook 8.3 says)"
+            "as runbook 8.3 says (stop the driver, stop the BACnet proxy, start the driver)"
         )
