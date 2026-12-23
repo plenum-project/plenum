@@ -782,3 +782,75 @@ def test_home_judges_synced_points_by_their_source_not_as_sampling(source):
     assert failing is None or failing.count == len(
         [c for c in ops.connections(db).connections if c.kind != "sync" and c.status == "fail"]
     )
+
+
+def test_an_assistant_reads_a_sources_points_a_page_at_a_time(source):
+    """0.47.1: over MCP, a list that grows with the install comes in pages,
+    with `total` and `truncated`, and can be narrowed."""
+    import json
+
+    import anyio
+    from mcp import Client
+
+    from plenum.mcp_server import build_server
+    from tests.conftest import TEST_URL
+
+    _bind(source)
+
+    async def go():
+        async with Client(build_server(TEST_URL)) as c:
+
+            async def call(tool, **arguments):
+                r = await c.call_tool(tool, arguments)
+                assert not r.is_error, r.content
+                return r.structured_content or json.loads(r.content[0].text)
+
+            every = await call("learned_points", connection="North Site")
+            assert every["total"] == len(every["points"]) >= 2 and not every["truncated"]
+            one = await call("learned_points", connection="North Site", limit=1)
+            assert len(one["points"]) == 1 and one["truncated"] and one["total"] == every["total"]
+            rest = await call("learned_points", connection="North Site", offset=1)
+            assert [p["id"] for p in one["points"] + rest["points"]] == [
+                p["id"] for p in every["points"]
+            ]
+            found = await call("learned_points", connection="North Site", find="KWH")
+            assert [p["name"] for p in found["points"]] == ["Main kWh"]
+            free = await call("learned_points", connection="North Site", unbound=True)
+            assert free["total"] == every["total"] - 1
+            assert all(p["bound_to"] is None for p in free["points"])
+
+            bound = await call("sync_points", source="hist")
+            assert bound["total"] == 1 and not bound["truncated"]
+            assert (await call("sync_points", source="hist", find="north"))["total"] == 1
+            assert (await call("sync_points", source="hist", find="no such"))["total"] == 0
+
+            asked = await call("past_data")
+            assert asked["requests"] == [] and asked["total"] == 0 and not asked["truncated"]
+
+    anyio.run(go)
+
+
+def test_what_an_assistant_asks_for_is_under_its_users_name(source):
+    """0.47.1: a request made over MCP carries the person whose token made
+    it, not "agent", so one person's request is not taken for another's."""
+    from fastapi.testclient import TestClient
+
+    from plenum.web import build_app
+    from tests.conftest import TEST_URL
+    from tests.test_access_tokens import _call, _token
+
+    db = source["db"]
+    ops.set_mcp_builds(db, True)
+    secret = _token(db, "sam", "operator").secret
+    with db.cursor() as cur:
+        cur.execute("update sync_contact set points_at = now() - interval '1 hour'")
+    db.commit()
+    with TestClient(build_app(TEST_URL)) as client:
+        status, answer, said = _call(
+            client, secret, "learn_sync_source", {"source": "hist", "commit": True}
+        )
+    assert status == 200 and said is None and answer["committed"], said
+    with db.cursor() as cur:
+        cur.execute("select points_asked_by from sync_setting")
+        assert cur.fetchone()[0] == "sam (MCP)"
+    db.rollback()

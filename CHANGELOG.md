@@ -5,8 +5,32 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
-## Unreleased
+## 0.47.1
 
+A sturdier MCP server: an assistant is told truly which tools take
+something away, long lists come in pages, and what it asks for is under its
+person's name.
+
+- **Tools that take something away say so.** The 24 tools that remove,
+  clear, unbind, cancel, undo or replace something whole are now marked
+  destructive, which is what an assistant's client goes by when it decides
+  whether to ask you first. Until now every writing tool said it was not,
+  and every one said it was safe to send twice; none says that now. A dry
+  run is still the default, and the switch for builds over MCP is as it was.
+- **Long lists come in pages.** `learned_points` and `sync_points` return
+  200 rows at a time (`limit`, `offset`, `find`; `unbound` on
+  `learned_points`), and `past_data` the ten newest requests without their
+  month lists (`months=true` adds them). Each says `total` and
+  `truncated`, so an assistant knows when it has only part. One call to
+  any of these could fill an assistant's whole context before.
+- **A request made by an assistant carries its person's name.** Bring in
+  past data, Learn on a sync source and the other requests made over MCP
+  were recorded as asked by "agent", so one person's request could be
+  taken for another's. They are now recorded as the token's user, as model
+  changes already were.
+- **Diagnostics times MCP calls.** Pages lists a slow tool beside the slow
+  routes, as `MCP <tool>`. A result over 100,000 bytes is written to the
+  web app's log with the tool and the caller.
 - **The analytics store is now called the data foundation** in the app,
   the docs, the help and what an assistant reads: it is the ClickHouse
   database Plenum publishes to, and what an install is there to build.

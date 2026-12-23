@@ -1107,13 +1107,17 @@ def build_app(
 ) -> FastAPI:
     """`agent` and `ask_agent` let a test inject one with a fake model
     client; otherwise each is built from the environment on first use."""
-    # The MCP server over HTTP, at /mcp, behind an access token (0.13.0).
-    mcp_app, mcp_server = mcp_http_app(database_url, file_root=upload_dir())
-
     # Diagnostics (0.24.0): this process takes the install's figures once a
     # minute, on a thread of its own, and adds up how long its routes take.
     # No other service does it, so there is nothing more to install.
     page_times = diagnostics_ops.PageTimes()
+    # The MCP server over HTTP, at /mcp, behind an access token (0.13.0). Each
+    # tool call is timed with the routes, as "MCP <tool>" (0.47.1).
+    mcp_app, mcp_server = mcp_http_app(
+        database_url,
+        file_root=upload_dir(),
+        on_call=lambda tool, ms: page_times.add(f"MCP {tool}", ms),
+    )
     stop_collecting = threading.Event()
 
     def collect_forever() -> None:

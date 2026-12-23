@@ -5371,3 +5371,27 @@ got there.
   the Docker profile is still `analytics`, and tools and commands keep
   "store" in their names. Earlier entries here and in the changelog are
   left as written.
+
+- **0.47.1: the MCP server says truly what its tools do, and cuts long
+  lists (2026-12-22).** From a review of the server against the current
+  MCP revision (2026-07-28), asked for by the owner:
+  - **Three labels, not two.** Every writing tool said it was not
+    destructive and was safe to repeat. A client decides by these whether
+    to ask the person. Tools that take something away, or replace it
+    whole, are `REMOVE` (destructive); the rest of the writes are `WRITE`;
+    no write claims to be idempotent, since some add a row each call. A
+    test holds each tool's label to the words in its name, so a new
+    `remove_` tool cannot go in unlabelled.
+  - **Paging is done in the MCP front** (`_page`), not in `ops`: the
+    screens and the shell read whole lists and page for themselves, and it
+    is the assistant that pays by the byte. `past_data` leaves the month
+    lists out unless asked, which is where its size was.
+  - **Who asked is the token's user everywhere.** The tools passed
+    `by="agent"` and each operation was left to swap in the person; the
+    ones that did not (past data, Learn on a sync source) stored "agent".
+    The front now passes the person itself (`_who`).
+  - **No new table for timing.** A tool call is added to `page_time` as
+    `MCP <tool>`, so Diagnostics shows a slow tool with the slow routes.
+  - **Not done here, on purpose:** the tool list itself (209 tools, about
+    250 KB) is the larger cost for a client without tool search. Cutting
+    it is a design choice with its own plan.

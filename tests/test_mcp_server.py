@@ -273,3 +273,76 @@ def test_load_attributes_takes_rows_over_mcp(db):
         if a["source_system"] == "real-estate"
     }
     assert got == {"gross_area": (182800.0, "real-estate"), "year_built": (2024, "real-estate")}
+
+
+# --- 0.47.1: what a client is told about each tool, and how much one call returns ---
+
+
+def test_every_tool_says_truly_what_it_does():
+    """A client asks the person first, or not, by these labels: a tool that
+    takes something away says so, no write claims it is safe to repeat, and
+    the list comes in the same order each time (a client keeps it)."""
+    from plenum.mcp_server import REMOVE_ALSO, REMOVE_WORDS
+
+    async def listed():
+        server = build_server("postgresql://nowhere/none")
+        return await server.list_tools(), await server.list_tools()
+
+    tools, again = _run(listed)
+    assert [t.name for t in tools] == [t.name for t in again]
+    assert len({t.name for t in tools}) == len(tools) > 200
+    removing = set()
+    for t in tools:
+        a = t.annotations
+        assert a is not None, t.name
+        assert t.description and len(t.description) > 20, t.name
+        assert a.open_world_hint is False, t.name
+        if a.read_only_hint:
+            assert not a.destructive_hint, t.name
+            continue
+        assert a.idempotent_hint is False, t.name
+        takes_away = t.name in REMOVE_ALSO or any(w in t.name.split("_") for w in REMOVE_WORDS)
+        assert bool(a.destructive_hint) is takes_away, t.name
+        if takes_away:
+            removing.add(t.name)
+    assert {"remove_equipment", "clear_history", "unbind_point", "set_wiki"} <= removing
+
+
+def test_a_long_list_is_cut_and_says_so():
+    from plenum.mcp_server import _page
+
+    rows = [{"n": i} for i in range(25)]
+    out = _page({"points": list(rows)}, "points", 0, 10)
+    assert out["points"] == rows[:10]
+    assert (out["total"], out["offset"], out["truncated"]) == (25, 0, True)
+    out = _page({"points": list(rows)}, "points", 20, 10)
+    assert out["points"] == rows[20:] and out["truncated"] is False
+    out = _page({"points": list(rows)}, "points", -5, 5000, most=20)
+    assert len(out["points"]) == 20 and out["offset"] == 0 and out["truncated"] is True
+    assert _page({}, "points", 0, 10) == {
+        "points": [],
+        "total": 0,
+        "offset": 0,
+        "truncated": False,
+    }
+
+
+def test_a_call_is_timed_and_a_big_result_is_logged(db, caplog, monkeypatch):
+    import plenum.mcp_server as mcp_server
+
+    timed = []
+    monkeypatch.setattr(mcp_server, "BIG_RESULT", 10)
+
+    async def go():
+        server = build_server(TEST_URL, on_call=lambda tool, ms: timed.append((tool, ms)))
+        from mcp import Client
+
+        async with Client(server) as c:
+            assert not (await c.call_tool("status", {})).is_error
+            assert (await c.call_tool("tree", {"root": "NO-SUCH-SITE"})).is_error
+
+    with caplog.at_level("WARNING", logger="plenum.mcp"):
+        _run(go)
+    assert [tool for tool, _ in timed] == ["status", "tree"]  # a refused call is timed too
+    assert all(ms >= 0 for _, ms in timed)
+    assert any("status returned" in r.message and "agent" in r.message for r in caplog.records)
