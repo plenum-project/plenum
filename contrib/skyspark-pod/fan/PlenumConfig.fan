@@ -37,7 +37,7 @@ const class PlenumConfig
   ** Samples in one call (Plenum takes 50,000)
   const Int samplesPerCall
 
-  ** The analytics store's HTTP address, such as http://clickhouse.example.org:8123
+  ** The data foundation's HTTP address, such as http://clickhouse.example.org:8123
   ** (past data only; empty when past data is not sent from here)
   const Str storeUri
 

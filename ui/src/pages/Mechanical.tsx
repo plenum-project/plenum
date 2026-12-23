@@ -122,7 +122,7 @@ export type Pts = {
   onSelect: (p: MechPoint, space?: MechRef) => void; // `space`: the owner, when it is one
   rooms?: Map<string, MechRef[]>; // zone id -> its rooms, listed under the zone
   // Trends (0.22.0): the same lists with a tick box on each point, and nothing
-  // else to select. `stored`: the points with samples in the analytics store.
+  // else to select. `stored`: the points with samples in the data foundation.
   tick?: { on: Set<string>; stored: Set<string> | null; toggle: (p: MechPoint) => void };
 };
 
@@ -140,7 +140,7 @@ export function PointRows({ points, depth, pts, space }: { points: MechPoint[]; 
           style={{ paddingLeft: 8 + depth * 16 }}
           data-tip={
             pts.tick?.stored && !pts.tick.stored.has(p.id)
-              ? "no samples in the analytics store: its building's point data is not published yet"
+              ? "no samples in the data foundation: its building's point data is not published yet"
               : [p.connection, p.source_name].filter(Boolean).join(" · ") || undefined
           }
           onClick={() => (pts.tick ? pts.tick.toggle(p) : pts.onSelect(p, space))}

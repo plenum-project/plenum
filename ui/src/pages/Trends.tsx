@@ -24,7 +24,7 @@ import { EquipmentRow, OffLoop, OwnerRow, PlaceRow, SpaceLeaf, TypeGroup, ZoneRo
 
 // Trends (0.22.0, docs/trends.md). A plain viewer: tick points on the left,
 // see them over time on the right, as charts or as a table. It reads the
-// analytics store and changes nothing. No saved views: the address carries
+// data foundation and changes nothing. No saved views: the address carries
 // the points and the range, so a bookmark is the saving there is.
 //
 // The left is the left of Mechanical (the same rows, the same options) with

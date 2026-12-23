@@ -28,7 +28,7 @@ From 0.41.0 the sender also takes a request for past data (Data sources,
 Sync sources, **Past data** on the source; `docs/data-integration.md`, Bring
 in past data). Each run that finds one sends one month: the samples in
 `samples.csv` of the ids Plenum names, written to the landing table in the
-analytics store, and then a report to Plenum, which copies the month to the
+data foundation, and then a report to Plenum, which copies the month to the
 points. This needs the store's address and an account that may insert into
 `history_landing`:
 

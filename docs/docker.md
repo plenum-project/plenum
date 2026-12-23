@@ -1,7 +1,7 @@
 # A first look in one command: `docker compose up`
 
 For someone who wants to see Plenum before installing anything. One command
-starts Plenum, its database, its analytics store and a sample building with
+starts Plenum, its database, its data foundation (ClickHouse) and a sample building with
 made-up values on your own computer. It needs
 [Docker](https://docs.docker.com/get-started/get-docker/) and nothing else:
 no Python, no Postgres, no Node.
@@ -54,7 +54,7 @@ What you see is the sample building `plenum demo` builds
 ([`demo.md`](demo.md)): a campus, a building, two levels and nine rooms, an
 air handler and its four boxes, a meter, five devices and thirty bound
 points. Nothing is polled, so its values are made up, and about a minute
-after the start they are in the analytics store ([below](#the-analytics-store-and-the-made-up-values)).
+after the start they are in the data foundation ([below](#the-data-foundation-and-the-made-up-values)).
 
 ## Then give it an assistant
 
@@ -127,20 +127,20 @@ MCP**. Keep your assistant's own approval prompt on.
 ### Ask: questions answered from the store
 
 **Ask**, in the menu, is a second agent with one job: it answers questions
-from the analytics store, and it can only read. Click a sample question
+from the data foundation, and it can only read. Click a sample question
 ("What does AHU-1 serve?", "Show AHU-1's supply air temperature by hour
 over the last day.") or type your own. Under each answer it shows the
 query it ran, the rows as a table and, when they are numbers over time or
 by name, a chart. It uses the same model connection as the agent, so it
 too needs your key. [`ask.md`](ask.md) says how it is kept to reading.
 
-## The analytics store and the made-up values
+## The data foundation and the made-up values
 
-Publish, Trends, Data quality and Ask need an analytics store, and
+Publish, Trends, Data quality and Ask need a data foundation (ClickHouse), and
 `docker compose up` starts one (from 0.46.0; before, it took
 `--profile analytics`, which still works and now changes nothing). A
 ClickHouse runs beside Plenum and, if no store is set yet, Settings,
-**Analytics store** is filled in for you. It then gives the sample
+**Data foundation** is filled in for you. It then gives the sample
 building values, publishes it and keeps its samples going to the store.
 About a minute after the start the output says so:
 
@@ -176,8 +176,8 @@ quality and Ask then say there is no store.
 | Run it in the background | `docker compose up -d`, then `docker compose logs plenum` to read the sign-in |
 | Take a newer release | `docker compose pull`, then `docker compose up` |
 | Throw it all away | `docker compose down -v` |
-| Have the analytics store and no made-up values | `PLENUM_TRY_VALUES=no docker compose up` |
-| Start without the analytics store | `docker compose up postgres plenum` |
+| Have the data foundation and no made-up values | `PLENUM_TRY_VALUES=no docker compose up` |
+| Start without the data foundation | `docker compose up postgres plenum` |
 | Use another port | `PLENUM_TRY_PORT=8421 docker compose up` |
 | Use one release, not the newest | `PLENUM_VERSION=0.35.0 docker compose up` (0.35.0 is the first with an image) |
 | Run a Plenum command | `docker compose exec plenum plenum status` |
@@ -185,7 +185,7 @@ quality and Ask then say there is no store.
 
 Everything is kept in three Docker volumes: the database, Plenum's own
 folder (the key that stored passwords are encrypted with, anything typed on
-Settings, uploads, backups) and the analytics store. `down -v` deletes
+Settings, uploads, backups) and the data foundation. `down -v` deletes
 them, and the next `docker compose up` is a first start again, with a new
 password.
 

@@ -39,6 +39,21 @@ claude mcp add --transport http plenum https://<your-plenum-host>/mcp \
   --header "Authorization: Bearer plm_…"
 ```
 
+## Which address
+
+Plenum has two addresses for an assistant, with the same token:
+
+| Address | What the assistant is given | Use it when |
+|---|---|---|
+| `https://<your-plenum-host>/mcp` | All of Plenum's tools by name, about 200 of them | Your client finds tools as it needs them (tool search), or you are not sure. Try this one first. |
+| `https://<your-plenum-host>/mcp/lite` | Three tools that find and call all the others | The assistant is slow to start, runs out of room in long conversations, or the client says there are too many tools (some take no more than 128). |
+
+Both reach every tool, and both hold a call to your role, to a dry run
+unless told to commit, and to the switch for builds. On the light address
+the assistant takes one more step, finding a tool before it calls it, and
+your client's approval prompt names `use_tool` for every change, with the
+tool's own name in the arguments: read what it is about to call.
+
 ## If the form looks different
 
 - **A field for a token and no headers row:** paste **Token only** there.
@@ -126,9 +141,20 @@ the client cannot find `npx`, give it the full path (`which npx`).
   MCP**, a connected assistant reads and shows what it would build, and
   changes nothing. With it on, your client's own approval prompt is the only
   check before a change: leave that prompt on for tools that write.
+- **It is told which tools take something away.** A tool that removes,
+  clears, unbinds, cancels, undoes or replaces something whole is marked
+  destructive; a tool that only reads is marked read-only. A client that
+  asks before destructive tools can be left to run the others.
+- **Long lists come in pages.** A list that grows with the install
+  (`points`, `learned_points`, `sync_points`, `past_data`, `find_equipment`)
+  returns a part with `total` and `truncated`; the assistant reads on with
+  `offset`.
+- **What it changes or asks for is under your name,** with a note that it
+  came by an assistant: in Activity, and on a request such as Bring in
+  past data.
 - **It asks Plenum how.** The `help` tool returns the same pages as the Help
   button.
-- **It can query the analytics store.** `list_store_tables` lists the
+- **It can query the data foundation.** `list_store_tables` lists the
   published tables and their columns; `query_store` runs one read-only
   query on them, with the same guard and limits as the Ask page
   ([`ask.md`](ask.md)). Every role may use them.

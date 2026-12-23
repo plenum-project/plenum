@@ -17,6 +17,8 @@ import datetime as dt
 import functools
 import inspect
 import json
+import logging
+import time
 from collections import deque
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -43,6 +45,7 @@ from plenum.ops import quality_checks as quality_checks_ops
 from plenum.ops import quality_fix as quality_fix_ops
 from plenum.ops import quality_rules as quality_rules_ops
 from plenum.ops import sampling as sampling_ops
+from plenum.ops.edit import ACTOR
 from plenum.ops.users import RANK, TOKEN_PREFIX
 from plenum.publish import design as publish_design
 
@@ -79,17 +82,21 @@ Rules of the road:
   guessed parents): name the gap and its source, and stop.
 - Problems in a load result (unknown classes, unresolved parents, unmatched
   rows) are part of the answer, not noise.
+- A list with `truncated: true` is only part of what there is (`total` says
+  how many): read on with `offset`, or narrow it, before saying what is or
+  is not there.
 - Read the resources (status, tree, completeness, load runs) before acting
   when the question is about what is already in the model.
 - `overview` is the home page: every building's model and point data side
   by side, and what wants a person. Start there when asked where things
   stand or what to do next.
-- The analytics store can be read directly: list_store_tables, then
+- The data foundation (the ClickHouse database Plenum publishes to) can be
+  read directly: list_store_tables, then
   query_store with one read-only ClickHouse query (Plenum's own database
   only, with a time and row limit). Use it for what was published and for
   values over time across many points; what is being built now, before it
   is published, is read with the other tools.
-- You do not publish. What readers of the analytics store see changes only
+- You do not publish. What readers of the data foundation see changes only
   when a person publishes a building's area on the Publish page, after
   looking it over. `publish_status` says what is published and what has
   changed since; when the operator's work on a building is done, say what
@@ -377,7 +384,7 @@ an alias, so the two join; never make one up.
 Out of service (0.45.0): an equipment decommissioned or shut down for works
 stays in the model. set_service(target, 'out_of_service', date, note) says
 so (its parts follow; the dry run lists them with their points); its points
-stop being read and stop going to the analytics store from that day, data
+stop being read and stop going to the data foundation from that day, data
 quality and Home stop asking about them, and the published rows say so.
 History stays readable in Trends. equipment, find_equipment and mechanical
 give `in_service: false` with `service_changed_on`; leave such equipment
@@ -511,6 +518,39 @@ def confine(args: dict[str, Any], root: Path) -> str | None:
     return None
 
 
+log = logging.getLogger("plenum.mcp")
+
+# A result past this many bytes is written to the log as a warning, with the
+# tool and the caller (0.48.0): an assistant pays for every byte it is sent,
+# and a read that grows with the install is the one to give a limit next.
+BIG_RESULT = 100_000
+
+
+def _who() -> str:
+    """Who a change is recorded under: the signed-in person the call came
+    from (their name, and that it came by an assistant), or "agent" when
+    there is none (stdio on the host)."""
+    return ACTOR.get() or "agent"
+
+
+def _page(
+    out: dict[str, Any], key: str, offset: int, limit: int, most: int = 1000
+) -> dict[str, Any]:
+    """Cut the list `out[key]` to `limit` rows from `offset`, and say so:
+    `total` is how many there are, `truncated` whether rows after these are
+    left out. A read that lists every row of something that grows with the
+    install goes through this, so one call cannot fill an assistant's
+    context."""
+    rows = out.get(key) or []
+    offset = max(0, offset)
+    limit = max(1, min(limit, most))
+    out[key] = rows[offset : offset + limit]
+    out["total"] = len(rows)
+    out["offset"] = offset
+    out["truncated"] = offset + limit < len(rows)
+    return out
+
+
 def needed_role(tool: str, read_only: bool) -> str:
     if tool in ADMIN_TOOLS:
         return "admin"
@@ -523,13 +563,18 @@ def _guard(
     allowed: Callable[[], bool] | None = None,
     direct: bool = False,
     read_only: Callable[[str], bool] | None = None,
+    on_call: Callable[[str, float], None] | None = None,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Wrap a tool. `allowed` is the gate on changing the model: when given
     and it answers no, a call with commit=true is refused — and so is any call
     to a `direct` tool, one that writes with no dry run to show first.
 
     A call that comes with a sign-in (`CALLER`, over HTTP) is first held to
-    the caller's role; `read_only` says whether a tool only reads."""
+    the caller's role; `read_only` says whether a tool only reads.
+
+    `on_call` is told each call's tool and how long it took (the web app
+    adds it to Diagnostics, Pages). A result over `BIG_RESULT` bytes is
+    written to the log."""
 
     def decorate(fn: Callable[..., Any]) -> Callable[..., Any]:
         signature = inspect.signature(fn)
@@ -561,25 +606,56 @@ def _guard(
                 )
                 if wants and not allowed():
                     raise ToolError(MCP_BUILDS_OFF)
+            began = time.monotonic()
             try:
-                return fn(*args, **kwargs)
+                result = fn(*args, **kwargs)
             except ToolError:
                 raise
             except _ANTICIPATED as exc:
                 raise ToolError(f"{type(exc).__name__}: {exc}") from exc
+            finally:
+                if on_call is not None:
+                    on_call(name, (time.monotonic() - began) * 1000)
+            _note_size(name, result)
+            return result
 
         return wrapper
 
     return decorate
 
 
+def _note_size(tool: str, result: Any) -> None:
+    try:
+        size = len(json.dumps(result, default=str))
+    except (TypeError, ValueError):
+        return
+    if size > BIG_RESULT:
+        log.warning("%s returned %s bytes to %s", tool, f"{size:,}", _who())
+
+
+# What a client is told about each tool, which is what it goes by when it
+# decides whether to ask the person first. Three kinds (0.48.0):
+# READ changes nothing. WRITE adds or changes, and takes nothing away.
+# REMOVE takes something away or replaces it whole (remove_, clear_, unbind,
+# cancel, undo, discard). No write says it is safe to repeat: some add a row
+# each time, and a client that believes it may send a call twice.
 READ = ToolAnnotations(read_only_hint=True, idempotent_hint=True, open_world_hint=False)
 WRITE = ToolAnnotations(
-    read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+    read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False
 )
+REMOVE = ToolAnnotations(
+    read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False
+)
+# The words in a tool's name that make it a REMOVE: a test holds every tool to it.
+REMOVE_WORDS = ("remove", "clear", "unbind", "cancel", "undo", "discard", "detach", "revoke")
+REMOVE_ALSO = frozenset({"set_wiki"})  # replaces the whole page
 
 
-def build_server(database_url: str | None = None, gate_builds: bool = False) -> MCPServer:
+def build_server(
+    database_url: str | None = None,
+    gate_builds: bool = False,
+    on_call: Callable[[str, float], None] | None = None,
+) -> MCPServer:
     """Build the server. `database_url` overrides PLENUM_DATABASE_URL.
 
     `gate_builds` is for a client connected over MCP (`serve`): a change to
@@ -609,8 +685,9 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     def is_read(tool: str) -> bool:
         return tool in reads
 
-    guard = _guard(gate, read_only=is_read)
-    guard_direct = _guard(gate, direct=True, read_only=is_read)  # writes with no dry run
+    guard = _guard(gate, read_only=is_read, on_call=on_call)
+    # writes with no dry run
+    guard_direct = _guard(gate, direct=True, read_only=is_read, on_call=on_call)
 
     register = server.tool
 
@@ -786,7 +863,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         with db() as conn:
             return ops.load_attributes(
                 conn, file, mapping, commit=commit, rows=rows, spec=spec, name=name, plan=plan,
-                by="agent",
+                by=_who(),
             ).to_dict()  # fmt: skip
 
     @server.tool(
@@ -902,7 +979,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def s223_load(file: str | None = None, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.s223_load(conn, file=file, by="agent", commit=commit).to_dict()
+            return ops.s223_load(conn, file=file, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -940,7 +1017,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.set_s223_class(
-                conn, brick_class, s223_class, clear=clear, by="agent", note=note, commit=commit
+                conn, brick_class, s223_class, clear=clear, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -978,7 +1055,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         with db() as conn:
             if building is None:
                 return ops.s223_checks(conn).to_dict()
-            return ops.s223_check(conn, building, by="agent", keep=commit).to_dict()
+            return ops.s223_check(conn, building, by=_who(), keep=commit).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -1041,7 +1118,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 file=file,
                 raw=text.encode() if text else None,
                 source="model.ttl" if text else None,
-                by="agent",
+                by=_who(),
                 commit=commit,
                 check=check,
                 sample=sample,
@@ -1060,7 +1137,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             return ops.s223_imports(conn, building).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Take one 223 import out again, by its id (s223_imports): everything it made and "
             "kept. A thing it only matched stays, and so does a space it made that something "
@@ -1071,7 +1148,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def s223_import_remove(import_id: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.s223_import_remove(conn, import_id, by="agent", commit=commit).to_dict()
+            return ops.s223_import_remove(conn, import_id, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -1127,7 +1204,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Withdraw an approved deviation by its id (brick_deviations): the finding is a "
             "violation again. `revoked_by`: the person's name. Dry run unless commit=true."
@@ -1180,7 +1257,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         description=(
             "Data quality: what Plenum's checks found in one building's samples (for which "
             "buildings have something waiting, use data_quality_buildings first) in the "
-            "analytics store, grouped by device and then by what happened together (a "
+            "data foundation, grouped by device and then by what happened together (a "
             "controller that dropped for two minutes is one group, not one finding a point). "
             "The checks ask whether a sample is a faithful record, not whether the equipment "
             "behaved: `missing` (a sample that was due did not arrive), `flatline` (a sensor "
@@ -1282,7 +1359,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "source: the sensor, controller or network is at fault; the finding stays "
             "listed while it goes on and closes by itself when the data comes back good), "
             "`exclude` (the data is wrong and is not to be estimated: the samples in the "
-            "analytics store lose their value and are marked `excluded`, what was measured "
+            "data foundation lose their value and are marked `excluded`, what was measured "
             "is kept in `point_data_measured`, and it can be undone; only for a finding "
             "that is over, and not a missing one, which has no samples), `dismiss` (not a "
             "problem: the reading is real), or `open` to take a decision back, which also "
@@ -1307,7 +1384,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return quality_ops.decide(
-                conn, ids, outcome, note=note, again=again, by="agent", commit=commit
+                conn, ids, outcome, note=note, again=again, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
@@ -1368,7 +1445,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "similar (with `other`, the other point's id from the preview's `others`) or "
             "file (with `series` as in the preview, `time_zone` when its times have no "
             "zone, and `source`, the file's name, for the record). This "
-            "changes the analytics store: the samples are written to `point_data` with "
+            "changes the data foundation: the samples are written to `point_data` with "
             "`quality` = `estimated` and `source` = `generated`; measured samples they "
             "replace are first copied to `point_data_measured`, which is never deleted "
             "from. Every fill can be undone (undo_data_quality_correction, with the "
@@ -1395,7 +1472,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 method,
                 value=value,
                 note=note,
-                by="agent",
+                by=_who(),
                 commit=commit,
                 other=other,
                 series=series,
@@ -1446,13 +1523,13 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 until=until,
                 kind=kind,
                 note=note,
-                by="agent",
+                by=_who(),
                 commit=commit,
                 include_critical=include_critical,
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Undo a fill or an exclusion, when the operator asks: the measured samples go "
             "back into `point_data`, samples a fill added to a gap are taken out, and the "
@@ -1477,7 +1554,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 correction_id=correction,
                 finding_id=finding,
                 batch=batch,
-                by="agent",
+                by=_who(),
                 commit=commit,
             ).to_dict()
 
@@ -1644,7 +1721,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 minutes=minutes,
                 unit=unit,
                 off=off,
-                by="agent",
+                by=_who(),
                 commit=commit,
                 time_zone=time_zone,
                 method=method,
@@ -1653,7 +1730,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Take a saved custom data quality check away, by its name, when the operator "
             "asks. What it found stays listed; a finding of it still going on ends at the "
@@ -1664,7 +1741,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     def remove_data_quality_check(name: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
             return quality_checks_ops.remove_quality_check(
-                conn, name, by="agent", commit=commit
+                conn, name, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
@@ -1745,12 +1822,12 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 zero_ok=zero_ok,
                 intervals=intervals,
                 unit=unit,
-                by="agent",
+                by=_who(),
                 commit=commit,
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Take a group's data quality rule for one check away, when the operator asks: "
             "its points go back to the next rule that covers them, or to the default. "
@@ -1819,7 +1896,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 point=point,
                 critical=critical,
                 remove=remove,
-                by="agent",
+                by=_who(),
                 commit=commit,
             ).to_dict()
 
@@ -1896,14 +1973,14 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 short_minutes=short_minutes,
                 long_minutes=long_minutes,
                 per_day=per_day,
-                by="agent",
+                by=_who(),
                 commit=commit,
             ).to_dict()
 
     @server.tool(
         annotations=READ,
         description=(
-            "Device health: for every device with points in the analytics store (one "
+            "Device health: for every device with points in the data foundation (one "
             "building's when `building` is given), two measured numbers over the last 7 "
             "days. `delivery` is the percentage of the samples that were due that arrived; "
             "`data` is the percentage of the samples that arrived with no finding against "
@@ -1928,7 +2005,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "running. `warnings` is what is over its warning line now, in words: say those "
             "first, and say so plainly when there are none. `sections` are System (the "
             "version of Plenum and of each node's packages), Machines (processor, memory "
-            "and disks of the Plenum host, each node and the analytics store's host), "
+            "and disks of the Plenum host, each node and the data foundation's host), "
             "Stores, Size of the model, Freshness (how far behind the newest sample is, how "
             "many of the devices nodes poll are sending, and whether each came back after its "
             "node last took new settings), "
@@ -2018,7 +2095,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         annotations=READ,
         description=(
             "The sampling rules in force: which of a point's samples are kept in the "
-            "analytics store. Every point is read at its device's rate and Plenum holds every "
+            "data foundation. Every point is read at its device's rate and Plenum holds every "
             "sample for its window; a rule keeps fewer in the store for a group of points. "
             "Each rule names its group (a kind of value such as `kind:bool`; a Brick point "
             "class, which covers every class under it; or `all`, for any point nothing else "
@@ -2040,7 +2117,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=WRITE,
         description=(
-            "Set how often a group of points is kept in the analytics store, when the "
+            "Set how often a group of points is kept in the data foundation, when the "
             "operator asks for it ('keep energy sensors every 15 minutes', 'binary points on "
             "change'). `group` is a kind of value (`number` for analog points, `bool` for "
             "binary, `enum` for multi-state, `string`), a Brick point class by name "
@@ -2073,12 +2150,12 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 every_minutes=every_minutes,
                 on_change=on_change,
                 heartbeat_minutes=heartbeat_minutes,
-                by="agent",
+                by=_who(),
                 commit=commit,
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Take a group's sampling rule away, when the operator asks: its points go back "
             "to the next rule that fits them (a class further up, the default for their kind "
@@ -2091,13 +2168,13 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     def remove_sampling_rule(group: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
             return sampling_ops.remove_sampling_rule(
-                conn, group, by="agent", commit=commit
+                conn, group, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
         annotations=READ,
         description=(
-            "What of the model is published to the analytics store, where the people and "
+            "What of the model is published to the data foundation, where the people and "
             "agents who ask questions read it: each building's spatial, mechanical and "
             "utilities areas — `never`, `current` (the store holds what the model holds) or "
             "`changed` (edited since; readers still see the earlier publish), with who "
@@ -2197,7 +2274,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         target: str, name: str, note: str | None = None, commit: bool = False
     ) -> dict[str, Any]:
         with db() as conn:
-            return ops.rename(conn, target, name, by="agent", note=note, commit=commit).to_dict()
+            return ops.rename(conn, target, name, by=_who(), note=note, commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -2211,7 +2288,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         target: str, parent: str | None, note: str | None = None, commit: bool = False
     ) -> dict[str, Any]:
         with db() as conn:
-            return ops.move(conn, target, parent, by="agent", note=note, commit=commit).to_dict()
+            return ops.move(conn, target, parent, by=_who(), note=note, commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -2231,11 +2308,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.create(
-                conn, name, brick_class, parent, space_type, by="agent", note=note, commit=commit
+                conn, name, brick_class, parent, space_type, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Remove a location and its subtree from the tree. A source-derived one is hidden "
             "and kept (restore_location brings it back; the source cannot propose it back); an "
@@ -2247,7 +2324,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         target: str, note: str | None = None, commit: bool = False
     ) -> dict[str, Any]:
         with db() as conn:
-            return ops.remove(conn, target, by="agent", note=note, commit=commit).to_dict()
+            return ops.remove(conn, target, by=_who(), note=note, commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -2258,7 +2335,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         target: str, note: str | None = None, commit: bool = False
     ) -> dict[str, Any]:
         with db() as conn:
-            return ops.restore(conn, target, by="agent", note=note, commit=commit).to_dict()
+            return ops.restore(conn, target, by=_who(), note=note, commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -2276,7 +2353,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.set_hidden(
-                conn, target, hidden, by="agent", note=note, commit=commit
+                conn, target, hidden, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -2305,12 +2382,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         target: str, alias: str, note: str | None = None, commit: bool = False
     ) -> dict[str, Any]:
         with db() as conn:
-            return ops.add_alias(
-                conn, target, alias, by="agent", note=note, commit=commit
-            ).to_dict()
+            return ops.add_alias(conn, target, alias, by=_who(), note=note, commit=commit).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Take one of the other names off a building, an equipment or a meter. Dry run "
             "unless commit=true."
@@ -2322,7 +2397,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.remove_alias(
-                conn, target, alias, by="agent", note=note, commit=commit
+                conn, target, alias, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -2339,7 +2414,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.link(
-                conn, target, source, external_id, by="agent", note=note, commit=commit
+                conn, target, source, external_id, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -2351,7 +2426,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         target: str, source: str, note: str | None = None, commit: bool = False
     ) -> dict[str, Any]:
         with db() as conn:
-            return ops.unlink(conn, target, source, by="agent", note=note, commit=commit).to_dict()
+            return ops.unlink(conn, target, source, by=_who(), note=note, commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -2378,7 +2453,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.set_attribute(
-                conn, target, key, value, unit, by="agent", note=note, commit=commit
+                conn, target, key, value, unit, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -2416,7 +2491,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 datatype,
                 unit,
                 haystack_tag,
-                by="agent",
+                by=_who(),
                 note=note,
                 commit=commit,
             ).to_dict()
@@ -2453,7 +2528,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             return ops.site_facts(conn).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Remove a fact the site defined by mistake: remove_attribute_def(key). It stops being "
             "a field of its classes. Values already recorded are kept as facts nobody defined "
@@ -2467,7 +2542,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.remove_attribute_def(
-                conn, key, by="agent", note=note, commit=commit
+                conn, key, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -2488,7 +2563,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             return ops.wiki(conn, building, revision=revision).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Save a building's wiki page: `text` (Markdown, at most 20,000 characters) becomes "
             "the WHOLE page, so read the page with `wiki` first and send it back with the "
@@ -2503,9 +2578,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         building: str, text: str, note: str | None = None, commit: bool = False
     ) -> dict[str, Any]:
         with db() as conn:
-            return ops.set_wiki(
-                conn, building, text, by="agent", note=note, commit=commit
-            ).to_dict()
+            return ops.set_wiki(conn, building, text, by=_who(), note=note, commit=commit).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -2672,7 +2745,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.bind_points(
-                conn, target, points, by="agent", note=note, commit=commit
+                conn, target, points, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -2713,7 +2786,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.bind_table(
-                conn, file, rows, under, columns, by="agent", note=note, commit=commit,
+                conn, file, rows, under, columns, by=_who(), note=note, commit=commit,
                 plan=plan, show=show, offset=offset,
             ).to_dict()  # fmt: skip
 
@@ -2744,7 +2817,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.add_point_class(
-                conn, label, parent, by="agent", commit=commit, no_unit=no_unit
+                conn, label, parent, by=_who(), commit=commit, no_unit=no_unit
             ).to_dict()
 
     @server.tool(
@@ -2790,7 +2863,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.meter_link(
-                conn, meter, predicate, object, remove=remove, by="agent", commit=commit
+                conn, meter, predicate, object, remove=remove, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
@@ -2809,7 +2882,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.duplicate_meter(
-                conn, meter, name, by="agent", note=note, commit=commit
+                conn, meter, name, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -2837,18 +2910,18 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 (
                     meter_id,
                     lambda v: ops.set_meter_identifier(
-                        conn, meter, "meter-id", v, by="agent", commit=commit
+                        conn, meter, "meter-id", v, by=_who(), commit=commit
                     ),
                 ),
                 (
                     account,
                     lambda v: ops.set_meter_identifier(
-                        conn, meter, "utility-account", v, by="agent", commit=commit
+                        conn, meter, "utility-account", v, by=_who(), commit=commit
                     ),
                 ),
                 (
                     virtual,
-                    lambda v: ops.set_meter_virtual(conn, meter, v, by="agent", commit=commit),
+                    lambda v: ops.set_meter_virtual(conn, meter, v, by=_who(), commit=commit),
                 ),
             ]
             for value, step in steps:
@@ -2879,7 +2952,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def set_historian_id(equipment: str, value: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.set_historian_id(conn, equipment, value, by="agent", commit=commit).to_dict()
+            return ops.set_historian_id(conn, equipment, value, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -2893,7 +2966,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def add_equipment_class(label: str, parent: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.add_equipment_class(conn, label, parent, by="agent", commit=commit).to_dict()
+            return ops.add_equipment_class(conn, label, parent, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -2926,7 +2999,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 qualifier=qualifier,
                 unit=unit,
                 no_unit=no_unit,
-                by="agent",
+                by=_who(),
                 commit=commit,
             ).to_dict()
 
@@ -2936,7 +3009,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "Every model point of a building in one list (Data integration, the Points tab): "
             "what each is, its unit, the equipment or space it belongs to, the device it is "
             "read from and its name there, how its number is adjusted, and whether it is "
-            "flowing to the analytics store, held (changed since it was published) or not "
+            "flowing to the data foundation, held (changed since it was published) or not "
             "published. `building` is a building's id or name; none is every building. "
             "`query` narrows by name, owner or device; missing='unit' lists the number "
             "points with no unit (an on/off or a state never has one; nor does a point "
@@ -2986,7 +3059,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 brick_class=brick_class,
                 unit=unit,
                 no_unit=no_unit,
-                by="agent",
+                by=_who(),
                 commit=commit,
             ).to_dict()
 
@@ -3025,7 +3098,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 add=add,
                 convert_from=convert_from,
                 convert_to=convert_to,
-                by="agent",
+                by=_who(),
                 commit=commit,
             ).to_dict()
 
@@ -3167,7 +3240,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 formula=formula,
                 step_s=step_s,
                 missing=missing,
-                by="agent",
+                by=_who(),
                 commit=commit,
             ).to_dict()
 
@@ -3193,11 +3266,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.set_virtual_missing(
-                conn, missing, building, usage=usage, by="agent", commit=commit
+                conn, missing, building, usage=usage, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Take a virtual point out of the model. Its samples stay in the store. Refused "
             "while another virtual point's formula reads it. Dry run unless commit=true."
@@ -3206,7 +3279,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def remove_virtual_point(point: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.remove_virtual_point(conn, point, by="agent", commit=commit).to_dict()
+            return ops.remove_virtual_point(conn, point, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -3274,7 +3347,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 formula=formula,
                 step_s=step_s,
                 missing=missing,
-                by="agent",
+                by=_who(),
                 commit=commit,
             ).to_dict()
 
@@ -3302,11 +3375,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.apply_virtual_template(
-                conn, template, building, only, by="agent", commit=commit
+                conn, template, building, only, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Make a point a template made an ordinary virtual point: the template no "
             "longer changes it and it can be changed with set_virtual_point. Dry run "
@@ -3316,10 +3389,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def detach_virtual_point(point: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.detach_virtual_point(conn, point, by="agent", commit=commit).to_dict()
+            return ops.detach_virtual_point(conn, point, by=_who(), commit=commit).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Remove a virtual point template. Its points stay, as ordinary virtual points, "
             "unless remove_points=true: then they leave the model too (their samples stay "
@@ -3333,7 +3406,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.remove_virtual_template(
-                conn, template, remove_points, by="agent", commit=commit
+                conn, template, remove_points, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
@@ -3353,7 +3426,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=READ,
         description=(
-            "Points over time, read from the analytics store: what the Trends page shows. "
+            "Points over time, read from the data foundation: what the Trends page shows. "
             "`points` are model point ids (at most 24; find them with mechanical, utilities "
             "or virtual_points). `start` and `end` are times (ISO, UTC unless they say "
             "otherwise). `interval` is 'auto' (the shortest that keeps it readable), a number "
@@ -3393,7 +3466,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         annotations=READ,
         description=(
             "History import: where it stands. A building's past samples, held by another "
-            "system, are sent to a landing table in the analytics store (history_landing) "
+            "system, are sent to a landing table in the data foundation (history_landing) "
             "and copied from there into point_data under the points that claim their source "
             "ids: a point's historian id, as last published. With `building`: how many of "
             "its published points carry a historian id, what waits in the landing table by "
@@ -3436,7 +3509,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def load_history(file: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.load_history(conn, file, by="agent", commit=commit).to_dict()
+            return ops.load_history(conn, file, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -3465,11 +3538,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.copy_history(
-                conn, building, month=month, again=again, by="agent", commit=commit
+                conn, building, month=month, again=again, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Delete a building's rows from the landing table once every month of them has "
             "been copied, so the store does not hold its history twice. What was copied "
@@ -3481,7 +3554,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def clear_history(building: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.clear_history(conn, building, by="agent", commit=commit).to_dict()
+            return ops.clear_history(conn, building, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -3502,12 +3575,12 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 conn,
                 point,
                 dt.datetime.fromisoformat(since) if since else None,
-                by="agent",
+                by=_who(),
                 commit=commit,
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Take a point's imported samples (source = historian) out of point_data: for a "
             "point that was matched to the wrong historian id. Its own samples, and any a "
@@ -3520,7 +3593,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def remove_history(point: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.remove_history(conn, point, by="agent", commit=commit).to_dict()
+            return ops.remove_history(conn, point, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -3579,15 +3652,28 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "The points of a sync source that are in the model: each with its name there and "
             "what it is on, what the source calls it, its site and equipment at the source, "
             "the time of its newest sample received (received_through) and how many samples "
-            "it has taken. missing: the source no longer lists it."
+            "it has taken. missing: the source no longer lists it. Up to `limit` (200, at "
+            "most 1000) from `offset`; `find` keeps the points whose name, here or at the "
+            "source, or whose site or equipment holds that text. `total` counts what "
+            "matched and `truncated` says more are left."
         ),
     )
     @guard
-    def sync_points(source: str) -> dict[str, Any]:
+    def sync_points(
+        source: str, find: str | None = None, offset: int = 0, limit: int = 200
+    ) -> dict[str, Any]:
         from plenum.ops import sync
 
         with db() as conn:
-            return sync.sync_points(conn, source).to_dict()
+            out = sync.sync_points(conn, source).to_dict()
+        if find and find.strip():
+            text = find.strip().lower()
+            out["points"] = [
+                row
+                for row in out.get("points") or []
+                if any(text in str(v).lower() for v in row.values() if isinstance(v, str))
+            ]
+        return _page(out, "points", offset, limit)
 
     @server.tool(
         annotations=READ,
@@ -3650,7 +3736,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         with db() as conn:
             return mqtt.add_mqtt_source(
                 conn, code, host, label, port, tls, topics, layout, credential, None,
-                client_id, by="agent", commit=commit,
+                client_id, by=_who(), commit=commit,
             ).to_dict()  # fmt: skip
 
     @server.tool(
@@ -3683,7 +3769,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         with db() as conn:
             return mqtt.set_mqtt_source(
                 conn, source, label, host, port, tls, topics, layout, credential, None,
-                client_id, discover, enabled, by="agent", commit=commit,
+                client_id, discover, enabled, by=_who(), commit=commit,
             ).to_dict()  # fmt: skip
 
     @server.tool(
@@ -3754,7 +3840,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         with db() as conn:
             return haystack.add_haystack_source(
                 conn, code, uri, label, credential, sign_in, None, learn_filter, group_tag,
-                every_s, pause_ms, by="agent", commit=commit,
+                every_s, pause_ms, by=_who(), commit=commit,
             ).to_dict()  # fmt: skip
 
     @server.tool(
@@ -3785,7 +3871,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         with db() as conn:
             return haystack.set_haystack_source(
                 conn, source, label, uri, credential, sign_in, None, learn_filter, group_tag,
-                every_s, pause_ms, enabled, by="agent", commit=commit,
+                every_s, pause_ms, enabled, by=_who(), commit=commit,
             ).to_dict()  # fmt: skip
 
     @server.tool(
@@ -3846,7 +3932,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
 
         with db() as conn:
             return broker.set_broker(
-                conn, enabled, port, local_port, by="agent", commit=commit
+                conn, enabled, port, local_port, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
@@ -3871,7 +3957,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
 
         with db() as conn:
             return broker.add_broker_login(
-                conn, name, topics, note, by="agent", commit=commit
+                conn, name, topics, note, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
@@ -3896,11 +3982,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
 
         with db() as conn:
             return broker.set_broker_login(
-                conn, name, topics, enabled, note, new_password, by="agent", commit=commit
+                conn, name, topics, enabled, note, new_password, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Take a login of Plenum's own MQTT broker away: the broker turns it away from then "
             "on and closes its connections. What it sent stays. An admin's. Dry run unless "
@@ -3912,7 +3998,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         from plenum.ops import broker
 
         with db() as conn:
-            return broker.remove_broker_login(conn, name, by="agent", commit=commit).to_dict()
+            return broker.remove_broker_login(conn, name, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -3937,7 +4023,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
 
         with db() as conn:
             return broker.add_broker_source(
-                conn, code, label, topics, layout, by="agent", commit=commit
+                conn, code, label, topics, layout, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
@@ -3958,7 +4044,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         from plenum.ops import sync
 
         with db() as conn:
-            return sync.add_sync_source(conn, code, label, by="agent", commit=commit).to_dict()
+            return sync.add_sync_source(conn, code, label, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -3978,7 +4064,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         from plenum.ops import sync
 
         with db() as conn:
-            return sync.set_sync_source(conn, source, scope, by="agent", commit=commit).to_dict()
+            return sync.set_sync_source(conn, source, scope, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -3997,7 +4083,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         from plenum.ops import sync
 
         with db() as conn:
-            return sync.ask_points(conn, source, by="agent", commit=commit).to_dict()
+            return sync.ask_points(conn, source, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -4011,15 +4097,27 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "sending; done; stopped: an error, see `error`, retry_past_data takes it up; "
             "cancelled), its months newest first (waiting, sending, sent: in the landing "
             "table and waiting for the copy, copied, skipped, failed), the rows the sender "
-            "wrote and the samples added to point data. Read this before bring_in_past_data."
+            "wrote and the samples added to point data. Read this before bring_in_past_data. "
+            "Lists the newest `limit` requests (10, at most 100) from `offset`, each with its "
+            "counts (`months_all`, `months_done`) and no month list; `months=true` adds each "
+            "request's months, which is long for years of history, so ask for it with a "
+            "small `limit` when a request has stopped. `total` counts the requests and "
+            "`truncated` says older ones are left."
         ),
     )
     @guard
-    def past_data(source: str | None = None) -> dict[str, Any]:
+    def past_data(
+        source: str | None = None, months: bool = False, offset: int = 0, limit: int = 10
+    ) -> dict[str, Any]:
         from plenum.ops import past
 
         with db() as conn:
-            return past.past_data(conn, source).to_dict()
+            out = past.past_data(conn, source).to_dict()
+        _page(out, "requests", offset, limit, most=100)
+        if not months:
+            for request in out["requests"]:
+                request.pop("months", None)
+        return out
 
     @server.tool(
         annotations=WRITE,
@@ -4052,11 +4150,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
 
         with db() as conn:
             return past.ask_past(
-                conn, source, site, since, again, by="agent", commit=commit
+                conn, source, site, since, again, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Stop a request for past data (`request`: its id in past_data). Months not yet "
             "sent are not sent; what was copied into point data stays, and a month the "
@@ -4069,7 +4167,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         from plenum.ops import past
 
         with db() as conn:
-            return past.cancel_past(conn, request, by="agent", commit=commit).to_dict()
+            return past.cancel_past(conn, request, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -4086,7 +4184,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         from plenum.ops import past
 
         with db() as conn:
-            return past.retry_past(conn, request, by="agent", commit=commit).to_dict()
+            return past.retry_past(conn, request, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -4102,12 +4200,12 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         from plenum.ops import sync
 
         with db() as conn:
-            return sync.renew_sync_token(conn, source, by="agent", commit=commit).to_dict()
+            return sync.renew_sync_token(conn, source, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=READ,
         description=(
-            "Which adjustment each stretch of a point's samples in the analytics store was "
+            "Which adjustment each stretch of a point's samples in the data foundation was "
             "sent under, the corrections made to them, and whether there is anything to "
             "correct (can_correct, why_not). Read this after adjust_point and a publish, "
             "before correct_point_history. `point` is the model point's id."
@@ -4121,7 +4219,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.tool(
         annotations=WRITE,
         description=(
-            "Rewrite a point's samples already in the analytics store to its present "
+            "Rewrite a point's samples already in the data foundation to its present "
             "adjustment: every stretch that was sent under another setting, from `since` "
             "(a UTC time) or from the first sample. Use it after adjust_point and a publish "
             "of the building's points, when the earlier samples were wrong too (a meter a "
@@ -4140,12 +4238,12 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 conn,
                 point,
                 since=dt.datetime.fromisoformat(since) if since else None,
-                by="agent",
+                by=_who(),
                 commit=commit,
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Take a correct_point_history back: the samples read again as they were sent. "
             "Only a point's newest correction can be undone; its id is in point_history. "
@@ -4155,7 +4253,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def undo_point_history(correction: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.undo_history(conn, correction, by="agent", commit=commit).to_dict()
+            return ops.undo_history(conn, correction, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -4173,7 +4271,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.set_point_location(
-                conn, point, located_in, by="agent", commit=commit
+                conn, point, located_in, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
@@ -4211,7 +4309,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def move_points(moves: list[dict[str, Any]], commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.move_points(conn, moves, by="agent", commit=commit).to_dict()
+            return ops.move_points(conn, moves, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -4273,7 +4371,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         pairs: list[dict[str, str]], commit: bool = False, detail: bool = False
     ) -> dict[str, Any]:
         with db() as conn:
-            r = ops.link_setpoints(conn, pairs, by="agent", commit=commit)
+            r = ops.link_setpoints(conn, pairs, by=_who(), commit=commit)
             return r.to_dict() if detail else r.compact()
 
     @server.tool(
@@ -4286,7 +4384,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def unlink_setpoint(setpoint: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.unlink_setpoint(conn, setpoint, by="agent", commit=commit).to_dict()
+            return ops.unlink_setpoint(conn, setpoint, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -4359,7 +4457,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.add_collection(
-                conn, name, brick_class, part_of, located_in, by="agent", note=note, commit=commit
+                conn, name, brick_class, part_of, located_in, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -4393,7 +4491,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         with db() as conn:
             return ops.add_equipment(
                 conn, name, brick_class, part_of, fed_by, located_in, on,
-                by="agent", note=note, commit=commit, metered_only=metered_only,
+                by=_who(), note=note, commit=commit, metered_only=metered_only,
             ).to_dict()  # fmt: skip
 
     @server.tool(
@@ -4450,7 +4548,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         with db() as conn:
             return ops.import_equipment(
                 conn, file, rows, columns, types, defaults, exhaust_prefixes,
-                by="agent", note=note, commit=commit, show=show, offset=offset, plan=plan,
+                by=_who(), note=note, commit=commit, show=show, offset=offset, plan=plan,
                 source=source,
             ).to_dict()  # fmt: skip
 
@@ -4466,7 +4564,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         return ops.equipment_table_template()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Remove an equipment, a loop or a system ('Building/Name' or an id). An equipment's "
             "points go with it; its parts, what it fed and what was on the loop stay, without "
@@ -4480,7 +4578,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.remove_mechanical(
-                conn, target, by="agent", note=note, commit=commit
+                conn, target, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -4502,7 +4600,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         with db() as conn:
             return ops.set_equipment(
                 conn, target, brick_class, located_in, clear_location,
-                by="agent", note=note, commit=commit,
+                by=_who(), note=note, commit=commit,
             ).to_dict()  # fmt: skip
 
     @server.tool(
@@ -4535,7 +4633,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 subject,
                 predicate,
                 object,
-                by="agent",
+                by=_who(),
                 note=note,
                 commit=commit,
                 medium=medium,
@@ -4574,7 +4672,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 loop,
                 supplied_by,
                 via,
-                by="agent",
+                by=_who(),
                 note=note,
                 commit=commit,
                 direction=direction,
@@ -4587,7 +4685,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             "'out_of_service'|'in_service', date='YYYY-MM-DD' (today when left out), note). Its "
             "parts follow unless include_parts=false; a meter takes it too. Out of service, its "
             "points are no longer read from their devices (the device stays, for other "
-            "equipment), nothing they send from that day goes to the analytics store, data "
+            "equipment), nothing they send from that day goes to the data foundation, data "
             "quality and Home stop asking about it, Mechanical hides it unless shown, and the "
             "published equipment and point rows say so with the day. History already stored "
             "stays readable. The dry run lists every equipment that changes and its points. "
@@ -4605,7 +4703,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.set_service(
-                conn, target, status, date, note, include_parts, by="agent", commit=commit
+                conn, target, status, date, note, include_parts, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
@@ -4631,7 +4729,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.set_loop_direction(
-                conn, loop, other, direction, by="agent", note=note, commit=commit
+                conn, loop, other, direction, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -4655,7 +4753,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.set_medium(
-                conn, subject, object, medium, by="agent", note=note, commit=commit
+                conn, subject, object, medium, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -4682,7 +4780,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.add_zone(
-                conn, name, supply, exhaust, rooms, on, by="agent", note=note, commit=commit
+                conn, name, supply, exhaust, rooms, on, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -4702,10 +4800,10 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         rows: list[dict[str, Any]], note: str | None = None, commit: bool = False
     ) -> dict[str, Any]:
         with db() as conn:
-            return ops.add_zones(conn, rows, by="agent", note=note, commit=commit).to_dict()
+            return ops.add_zones(conn, rows, by=_who(), note=note, commit=commit).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Take an HVAC zone away. Its supply boxes feed its rooms directly again and its "
             "rooms feed its exhaust boxes, with the medium the zone's links had: no link is "
@@ -4715,7 +4813,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def remove_zone(zone: str, note: str | None = None, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.remove_zone(conn, zone, by="agent", note=note, commit=commit).to_dict()
+            return ops.remove_zone(conn, zone, by=_who(), note=note, commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -4732,7 +4830,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.unrelate(
-                conn, subject, predicate, object, by="agent", note=note, commit=commit
+                conn, subject, predicate, object, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(annotations=READ, description="Locations the operator removed, for restore.")
@@ -4800,7 +4898,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
                 ids=ids,
                 under=under,
                 source=source,
-                by="agent",
+                by=_who(),
                 note=note,
                 commit=commit,
             ).to_dict()
@@ -4869,7 +4967,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         confidence: float = 0.75,
     ) -> dict[str, Any]:
         with db() as conn:
-            return ops.propose(conn, scope, kind, subject, proposed, "agent", evidence, confidence)
+            return ops.propose(conn, scope, kind, subject, proposed, _who(), evidence, confidence)
 
     @server.tool(
         annotations=READ,
@@ -4893,7 +4991,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             return ops.proposals(conn, scope, status, kind).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Close a mapping draft that will not be built (the file was loaded another way, or "
             "given up): the draft's pending proposals are marked superseded. Not a rejection — "
@@ -4906,7 +5004,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def discard_draft(scope: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.discard_draft(conn, scope, by="agent", commit=commit).to_dict()
+            return ops.discard_draft(conn, scope, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=WRITE,
@@ -5120,7 +5218,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Remove a device (connection, by id, device path or label) and its learned points. "
             "Bound points stay in the model but stop sampling; history is kept. Dry run unless "
@@ -5289,7 +5387,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def map_unit(raw: str, unit: str, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.map_unit(conn, raw, unit, by="agent", commit=commit).to_dict()
+            return ops.map_unit(conn, raw, unit, by=_who(), commit=commit).to_dict()
 
     @server.tool(
         annotations=READ,
@@ -5397,7 +5495,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Delete a point from a Modbus device (by point id). A point bound into the model "
             "is refused: unbind it first. Dry run unless commit=true."
@@ -5437,7 +5535,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.save_modbus_template(
-                conn, connection, name, description, replace, by="agent", commit=commit
+                conn, connection, name, description, replace, by=_who(), commit=commit
             ).to_dict()
 
     @server.tool(
@@ -5497,13 +5595,35 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
         annotations=READ,
         description=(
             "What a learn found on a device: its points with ids (to bind), kind, unit, and "
-            "whether each is already bound to a model point."
+            "whether each is already bound to a model point. Up to `limit` (200, at most "
+            "1000) from `offset`; `find` keeps the points whose name or description holds "
+            "that text, and unbound=true the ones not yet in the model. `total` counts what "
+            "matched and `truncated` says more are left: read on with `offset` before "
+            "saying what a device has."
         ),
     )
     @guard
-    def learned_points(connection: str) -> dict[str, Any]:
+    def learned_points(
+        connection: str,
+        find: str | None = None,
+        unbound: bool = False,
+        offset: int = 0,
+        limit: int = 200,
+    ) -> dict[str, Any]:
         with db() as conn:
-            return ops.learned_points(conn, connection).to_dict()
+            out = ops.learned_points(conn, connection).to_dict()
+        rows = out.get("points") or []
+        if unbound:
+            rows = [row for row in rows if not row.get("bound_to")]
+        if find and find.strip():
+            text = find.strip().lower()
+            rows = [
+                row
+                for row in rows
+                if text in f"{row.get('name') or ''} {row.get('description') or ''}".lower()
+            ]
+        out["points"] = rows
+        return _page(out, "points", offset, limit)
 
     @server.tool(
         annotations=WRITE,
@@ -5524,7 +5644,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.create_equipment(
-                conn, name, brick_class, location, connection, by="agent", note=note, commit=commit
+                conn, name, brick_class, location, connection, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -5546,7 +5666,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.bind(
-                conn, point, target, name, brick_class, by="agent", note=note, commit=commit
+                conn, point, target, name, brick_class, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
@@ -5566,11 +5686,11 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     ) -> dict[str, Any]:
         with db() as conn:
             return ops.bind_connection(
-                conn, connection, target, brick_class, by="agent", note=note, commit=commit
+                conn, connection, target, brick_class, by=_who(), note=note, commit=commit
             ).to_dict()
 
     @server.tool(
-        annotations=WRITE,
+        annotations=REMOVE,
         description=(
             "Take a point out of the model; the learned point and its history stay. "
             "The Unbind button on Data integration does this. Dry run unless commit=true."
@@ -5579,7 +5699,7 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @guard
     def unbind_point(point: str, note: str | None = None, commit: bool = False) -> dict[str, Any]:
         with db() as conn:
-            return ops.unbind(conn, point, by="agent", note=note, commit=commit).to_dict()
+            return ops.unbind(conn, point, by=_who(), note=note, commit=commit).to_dict()
 
     # --- resources: the model, for reading before acting ------------------
 
@@ -5622,6 +5742,159 @@ def build_server(database_url: str | None = None, gate_builds: bool = False) -> 
     @server.resource("plenum://load-runs", mime_type="application/json")
     def load_runs_resource() -> dict[str, Any]:
         return load_runs()
+
+    # The title the SDK writes for every argument repeats its name ("Limit" for
+    # `limit`): 15 KB of the tool list that says nothing (0.48.0).
+    for info in server._tool_manager.list_tools():
+        _untitle(info.parameters)
+    return server
+
+
+def _untitle(schema: Any) -> None:
+    if isinstance(schema, dict):
+        if isinstance(schema.get("title"), str):
+            del schema["title"]
+        for value in schema.values():
+            _untitle(value)
+    elif isinstance(schema, list):
+        for value in schema:
+            _untitle(value)
+
+
+# --- the light way in (0.48.0) ------------------------------------------------------
+#
+# The whole tool list is about 240 KB. A client with tool search loads what it
+# needs from it; any other client sends all of it to its model in every
+# conversation, and some take no more than 128 tools. For those there is a
+# second server with three tools: one finds a tool and says how it is called,
+# two call it. Every call goes through the tool's own guard, so the role, the
+# switch for builds, the uploads folder and the dry run hold as they do on the
+# whole list. The agent docked in the web app has reached its tools this way
+# since it had more than a provider would take (`agent.general_tools`).
+
+LITE_PATH = "/mcp/lite"
+FIND_LIMIT = 6
+
+LITE_INSTRUCTIONS = """\
+This is Plenum's light connection: three tools that reach all of Plenum's
+tools. find_tool finds a tool by its name or by a few words for what you want
+to do, and returns its description and arguments. read_tool calls a tool that
+only reads; use_tool calls any tool, and is the one for a tool that changes
+something. Where the text below names a tool (overview, help, completeness,
+points and so on), look it up with find_tool once and call it with read_tool
+or use_tool. Start with read_tool name=overview.
+
+"""
+
+
+def match_tools(tools: list[dict[str, Any]], query: str, limit: int = FIND_LIMIT) -> list[Any]:
+    """The tools (each a dict with `name` and `description`) that match
+    `query`, best first: a tool's exact name, or words found in names and
+    descriptions, a word of the name counting most."""
+    words = [w for w in query.lower().replace("-", "_").split() if w]
+    scored = []
+    for t in tools:
+        name, desc = t["name"].lower(), (t.get("description") or "").lower()
+        if query.strip().lower() == name:
+            score = 1000
+        else:
+            score = sum(5 * (w in name) + (w in desc) for w in words)
+            score += sum(3 for w in words if w in name.split("_"))
+        if score:
+            scored.append((score, t))
+    scored.sort(key=lambda p: -p[0])
+    return [t for _, t in scored[:limit]]
+
+
+def _kind(annotations: ToolAnnotations | None) -> str:
+    if annotations is not None and annotations.read_only_hint:
+        return "reads"
+    if annotations is not None and annotations.destructive_hint:
+        return "removes"
+    return "changes"
+
+
+def build_lite_server(full: MCPServer) -> MCPServer:
+    """The light server on `full`: find_tool, read_tool and use_tool."""
+    catalog = [
+        {
+            "name": info.name,
+            "kind": _kind(info.annotations),
+            "description": info.description or "",
+            "arguments": info.parameters,
+        }
+        for info in full._tool_manager.list_tools()
+    ]
+    by_name = {t["name"]: t for t in catalog}
+    names = ", ".join(sorted(by_name))
+    server = MCPServer(
+        name="plenum",
+        title="Plenum (light)",
+        instructions=LITE_INSTRUCTIONS + INSTRUCTIONS,
+        version=__version__,
+    )
+
+    def known(name: str) -> dict[str, Any]:
+        tool = by_name.get(name.strip())
+        if tool is None:
+            near = [t["name"] for t in match_tools(catalog, name, 3)]
+            hint = f" Did you mean {', '.join(near)}?" if near else ""
+            raise ToolError(f"no tool {name!r}.{hint} Find a tool with find_tool.")
+        return tool
+
+    async def call(name: str, arguments: dict[str, Any] | None) -> Any:
+        result = await full.call_tool(name, arguments or {})
+        text = "\n".join(c.text for c in result.content if getattr(c, "type", "") == "text")
+        if result.is_error:
+            raise ToolError(text or f"{name} failed")
+        if result.structured_content is not None:
+            return result.structured_content
+        return json.loads(text) if text else {}
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Find one of Plenum's tools: give its name, or a few words for what you want to "
+            f"do. Returns up to {FIND_LIMIT} matches, each with its description, its arguments "
+            "and its kind (reads: call it with read_tool; changes or removes: use_tool). The "
+            f"tools are: {names}."
+        ),
+    )
+    def find_tool(query: str) -> dict[str, Any]:
+        found = match_tools(catalog, query)
+        if not found:
+            return {"found": [], "note": "No tool matches. Try other words, or a name."}
+        return {
+            "found": found,
+            "note": "Call one that reads with read_tool, another with use_tool: its name, "
+            "and its arguments as an object.",
+        }
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Call a tool that only reads (kind `reads` in find_tool): its name, and its "
+            "arguments as an object. Changes nothing. A tool that changes something is "
+            "refused here: call it with use_tool."
+        ),
+    )
+    async def read_tool(name: str, arguments: dict[str, Any] | None = None) -> Any:
+        if known(name)["kind"] != "reads":
+            raise ToolError(f"{name.strip()} changes something: call it with use_tool")
+        return await call(name.strip(), arguments)
+
+    @server.tool(
+        annotations=REMOVE,
+        description=(
+            "Call any tool found with find_tool: its name, and its arguments as an object. "
+            "Read its arguments with find_tool first. A tool that changes something is a dry "
+            "run unless its arguments hold commit: true: show the person the dry run, and "
+            "commit on their go. Some tools remove (kind `removes`): say so before the go."
+        ),
+    )
+    async def use_tool(name: str, arguments: dict[str, Any] | None = None) -> Any:
+        known(name)
+        return await call(name.strip(), arguments)
 
     return server
 
@@ -5701,8 +5974,6 @@ class TokenGate:
             return
         import anyio.to_thread
 
-        from plenum.ops.edit import ACTOR
-
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
         scheme, _, secret = headers.get("authorization", "").partition(" ")
         forwarded = headers.get("x-forwarded-for", "").split(",")[0].strip()
@@ -5755,7 +6026,9 @@ class TokenGate:
 
 
 def http_app(
-    database_url: str | None = None, file_root: Path | None = None
+    database_url: str | None = None,
+    file_root: Path | None = None,
+    on_call: Callable[[str, float], None] | None = None,
 ) -> tuple[Any, MCPServer]:
     """The MCP server as an ASGI app behind the token gate, and the server
     (its `session_manager.run()` must be entered by whoever serves the app).
@@ -5768,7 +6041,7 @@ def http_app(
     is off — the token, which no web page can send, is what guards it."""
     from mcp.server.transport_security import TransportSecuritySettings
 
-    server = build_server(database_url, gate_builds=True)
+    server = build_server(database_url, gate_builds=True, on_call=on_call)
     inner = server.streamable_http_app(
         streamable_http_path=MCP_PATH,
         json_response=True,
@@ -5778,8 +6051,26 @@ def http_app(
     return TokenGate(inner, database_url, file_root), server
 
 
-def serve(database_url: str | None = None) -> None:
+def lite_http_app(
+    full: MCPServer, database_url: str | None = None, file_root: Path | None = None
+) -> tuple[Any, MCPServer]:
+    """The light server over HTTP, at `LITE_PATH`, behind the same token gate
+    as `http_app`, whose server it is given."""
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    server = build_lite_server(full)
+    inner = server.streamable_http_app(
+        streamable_http_path=LITE_PATH,
+        json_response=True,
+        stateless_http=True,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    return TokenGate(inner, database_url, file_root), server
+
+
+def serve(database_url: str | None = None, lite: bool = False) -> None:
     """Over stdio, for a client on the host (or reaching it over SSH): the
     caller is whoever may run this command. Over the network it is `plenum
-    web`'s /mcp, with an access token."""
-    build_server(database_url, gate_builds=True).run(transport="stdio")
+    web`'s /mcp, with an access token. `lite`: the light server."""
+    server = build_server(database_url, gate_builds=True)
+    (build_lite_server(server) if lite else server).run(transport="stdio")

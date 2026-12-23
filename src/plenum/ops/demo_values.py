@@ -5,7 +5,7 @@ The sample building has points and no node behind them, so Trends, Data
 quality and the point data on Publish had nothing to show. This writes
 values for its thirty points where a node's historian would have: a week
 back the first time, and from where it stopped up to now each time after.
-From there they are ordinary samples: sent to the analytics store by the
+From there they are ordinary samples: sent to the data foundation by the
 same job, put through the same checks, cleaned the same way.
 
 Nothing here is measured. The values come from a small model of an air

@@ -75,7 +75,7 @@ else
 fi
 
 # `docker compose up` starts a ClickHouse beside Plenum (0.46.0; before,
-# only with --profile analytics). When it is there and no analytics store is
+# only with --profile analytics). When it is there and no data foundation is
 # set yet, point Plenum at it. `docker compose up postgres plenum` leaves it
 # out: its name then never answers, and Plenum starts without a store.
 store_here() {
@@ -87,7 +87,7 @@ store_here() {
   return 1
 }
 if store_here; then
-  python3 - <<'PY' || say "The analytics store was not set; set it under Settings > Analytics store."
+  python3 - <<'PY' || say "The data foundation was not set; set it under Settings > Data foundation."
 import os
 
 from plenum.db import connect
@@ -104,7 +104,7 @@ with connect(os.environ["PLENUM_DATABASE_URL"]) as conn:
         )
         if s.problems:
             raise SystemExit("; ".join(s.problems))
-        print("Analytics store set: the ClickHouse started beside Plenum.")
+        print("Data foundation set: the ClickHouse started beside Plenum.")
 PY
   # and give the sample building values to show there, unless told not to
   if [ "${PLENUM_TRY_VALUES:-yes}" != "no" ]; then

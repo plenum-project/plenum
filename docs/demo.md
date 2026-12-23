@@ -86,18 +86,18 @@ section, then runbook 9.1). With Docker, `docker compose up` does all of
 it (0.46.0; before, it took `--profile analytics`) ([`docker.md`](docker.md)).
 
 Until 0.40.0 made-up samples were left out, for two reasons: they need the
-analytics store, and data that looks real in a product about trustworthy
+data foundation, and data that looks real in a product about trustworthy
 data is the wrong first impression. The first no longer holds where the
 store is one option away, and the second is answered by saying what they
 are on every page.
 
 ## Publishing the sample building
 
-Publish sends the model to an analytics store, so it needs one. A
+Publish sends the model to a data foundation, so it needs one. A
 five-minute look does not; to see Publish work on the sample:
 
 1. Set up ClickHouse and an account for Plenum, as runbook section 9 says.
-2. In Plenum, **Settings**, **Analytics store**: enter the host, the
+2. In Plenum, **Settings**, **Data foundation**: enter the host, the
    account and its password, and **Test connection**.
 3. Open **Publish**. Demo Building is listed as built and never published.
    **Publish all** lists what will go out (the building's record, its

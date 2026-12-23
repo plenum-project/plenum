@@ -34,7 +34,7 @@ max(a, b).
 
 A formula is parsed here once into a tree, checked (a condition must come
 out true or false; arithmetic is on numbers), and turned into an
-expression the analytics store runs. Nothing a person typed reaches the
+expression the data foundation runs. Nothing a person typed reaches the
 store as text: names become columns Plenum chose, numbers are written out
 again from their parsed value, and a `[name]` is looked up in the model.
 Saved custom checks use it first; generated points will use the same.

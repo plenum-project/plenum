@@ -36,6 +36,7 @@ from plenum.mcp_server import (  # noqa: F401 - PATH_ARGS is read from here too
     PATH_ARGS,
     build_server,
     confine,
+    match_tools,
 )
 from plenum.ops import ask as ask_ops
 
@@ -376,20 +377,7 @@ class Agent:
 
     async def find_tool(self, query: str) -> str:
         """The tools that match, each with how it is called."""
-        tools = await self.tools()
-        words = [w for w in query.lower().replace("-", "_").split() if w]
-        scored = []
-        for t in tools:
-            name, desc = t["name"].lower(), (t.get("description") or "").lower()
-            if query.strip().lower() == name:
-                score = 1000
-            else:
-                score = sum(5 * (w in name) + (w in desc) for w in words)
-                score += sum(3 for w in words if w in name.split("_"))
-            if score:
-                scored.append((score, t))
-        scored.sort(key=lambda p: -p[0])
-        found = [t for _, t in scored[:FIND_LIMIT]]
+        found = match_tools(await self.tools(), query, FIND_LIMIT)
         if not found:
             return json.dumps({"found": [], "note": "No tool matches. Try other words."})
         return json.dumps(
@@ -515,7 +503,7 @@ class Agent:
         yield {"type": "done", "stop": "max_steps"}
 
 
-# --- Ask: an agent that reads the analytics store (0.46.0) ---------------------
+# --- Ask: an agent that reads the data foundation (0.46.0) ---------------------
 
 
 class AskAgent(Agent):

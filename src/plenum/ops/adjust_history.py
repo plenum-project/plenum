@@ -1,4 +1,4 @@
-"""Samples already in the analytics store, put right after a point's
+"""Samples already in the data foundation, put right after a point's
 adjustment changed (0.21.0, migration 0059; docs/data-integration.md,
 Scaling and unit conversion).
 
@@ -396,7 +396,7 @@ def _point(cur: psycopg.Cursor, point: str, problems: list[str]) -> _Point | Non
 
 def _why_not(p: _Point, pieces: list[_Piece]) -> str | None:
     if not p.published:
-        return "none of its samples are in the analytics store"
+        return "none of its samples are in the data foundation"
     if p.held:
         return (
             "its adjustment changed since the building's points were published: "
@@ -542,7 +542,7 @@ def correct_history(
     commit: bool = False,
     store: Store | None = None,
 ) -> CorrectResult:
-    """Rewrite a point's samples already in the analytics store to its
+    """Rewrite a point's samples already in the data foundation to its
     present adjustment: every stretch sent under another setting, from
     `since` (UTC) or from the first sample. What was first sent is kept in
     `point_data_measured`, and the correction can be undone.

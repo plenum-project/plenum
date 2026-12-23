@@ -95,7 +95,7 @@ def test_a_publish_records_which_setting_samples_are_sent_under(bound):  # noqa:
 def test_what_cannot_be_corrected_says_why(bound):  # noqa: F811
     db, store = bound["db"], bound["store"]
     r = ops.correct_history(db, bound["zat"], store=store)
-    assert r.problems == ["none of its samples are in the analytics store"]
+    assert r.problems == ["none of its samples are in the data foundation"]
     assert ops.correct_history(db, "no such point", store=store).problems
     r = ops.undo_history(db, "00000000-0000-0000-0000-000000000000", store=store)
     assert r.problems == ["there is no such correction"]

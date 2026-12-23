@@ -52,7 +52,7 @@ Everyone who signs in can read a page. An admin or an operator can write and cha
 
 ## Publish
 
-Saving a page does not send it anywhere. Readers of the analytics store see a page only after you publish it:
+Saving a page does not send it anywhere. Readers of the data foundation see a page only after you publish it:
 
 1. Open **Publish**.
 2. On the building's row, under **Wiki**, click **Publish…**, then **Publish**, then **Yes, publish**.

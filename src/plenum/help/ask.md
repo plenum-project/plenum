@@ -1,13 +1,13 @@
 # Ask
 
-Ask answers questions about the buildings from the analytics store, the database Plenum publishes the model and the point data to. Type a question in plain words. An agent reads the list of the store's tables, writes a query, runs it, and answers in a few sentences. It only reads: it cannot change the model, the store or any setting.
+Ask answers questions about the buildings from the data foundation, the database Plenum publishes the model and the point data to. Type a question in plain words. An agent reads the list of the store's tables, writes a query, runs it, and answers in a few sentences. It only reads: it cannot change the model, the store or any setting.
 
 Use it to try an AI agent on your own data: what serves what, which rooms are where, which points ran high, how many of something there are. Anyone who can sign in can use it, viewers included.
 
 ## What it needs
 
 - A model. Ask uses the same model connection as the agent panel: a model and its API key from any provider Plenum supports. An admin sets it in Settings, under Model connection. Without one the page says so and nothing can be asked.
-- An analytics store with something published in it. Ask reads only what has been published, on the Publish page. A change to the model shows up in Ask once its building is published again. Without a store the page says so.
+- A data foundation with something published in it. Ask reads only what has been published, on the Publish page. A change to the model shows up in Ask once its building is published again. Without a store the page says so.
 
 ## Asking
 

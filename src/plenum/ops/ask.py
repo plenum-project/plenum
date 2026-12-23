@@ -1,4 +1,4 @@
-"""Ask (0.46.0, docs/ask.md): questions answered from the analytics store.
+"""Ask (0.46.0, docs/ask.md): questions answered from the data foundation.
 
 Two operations, and nothing else, for an agent that reads the store:
 
@@ -587,13 +587,13 @@ QUERY_TOOL = "query_store"
 TOOLS = (LIST_TOOL, QUERY_TOOL)
 
 LIST_DESCRIPTION = (
-    "The tables of Plenum's analytics store (ClickHouse) and their columns, read from the "
+    "The tables of Plenum's data foundation (ClickHouse) and their columns, read from the "
     "store itself, with the description Plenum writes on each table. Call it first with no "
     "arguments for every table, then with `tables` (names) for just those tables with each "
     "column described: what it holds and how tables join. Reads only."
 )
 QUERY_DESCRIPTION = (
-    "Run one read-only ClickHouse SQL query on Plenum's analytics store. One SELECT (or "
+    "Run one read-only ClickHouse SQL query on Plenum's data foundation. One SELECT (or "
     "WITH ... SELECT, or DESCRIBE); unqualified table names are Plenum's database. No other "
     "database, no table functions that reach outside the store, no SETTINGS or FORMAT. It "
     f"stops after {MAX_SECONDS} seconds, returns at most {MAX_ROWS:,} rows (truncated says "
@@ -604,7 +604,7 @@ QUERY_DESCRIPTION = (
 )
 
 INSTRUCTIONS = f"""\
-You answer questions about buildings from Plenum's analytics store, a
+You answer questions about buildings from Plenum's data foundation, a
 ClickHouse database that Plenum publishes its building model and point data
 to. You have two tools: {LIST_TOOL} and {QUERY_TOOL}. You read only; you
 change nothing and there is nothing else you can reach.

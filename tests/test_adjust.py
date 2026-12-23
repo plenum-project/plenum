@@ -162,7 +162,7 @@ def test_an_adjustment_holds_the_point_until_it_is_published_again(bound):  # no
     assert _run(bound).rows == 2
     assert _sent(store, bound["zat"]) == [723.0, 724.0]
     r = ops.adjust_point(db, bound["zat"], divide=10, by="sam", commit=True)
-    assert "held from the analytics store" in r.notes[0]
+    assert "held from the data foundation" in r.notes[0]
     _samples(db, zat, [725], start=T0 + dt.timedelta(minutes=10))
     s = _state(db, b)
     assert (s.status, s.flowing, s.waiting) == ("changed", 1, 1)

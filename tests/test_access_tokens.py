@@ -359,3 +359,35 @@ def test_cli(db, capsys):
     token_id = users.tokens(db, "sam").tokens[0].id
     assert main([*base, "revoke", token_id]) == 0
     assert users.token_user(db, secret) is None
+
+
+def test_the_light_address_is_held_to_the_same_sign_in_and_roles(served, db):
+    """0.48.0: /mcp/lite reaches every tool through three; the token, the
+    role, the switch for builds and whose name a change is under are the
+    tool's own, as on /mcp."""
+    lite = "/mcp/lite"
+    assert served.post(lite, json={}).status_code == 401
+    viewer = _token(db, "vera", "viewer").secret
+    operator = _token(db, "sam", "operator").secret
+    ahu = {"name": "AHU-1", "brick_class": "brick:Equipment"}
+
+    status, answer, _ = _call(served, viewer, "read_tool", {"name": "status"}, path=lite)
+    assert status == 200 and "by_class" in answer
+    _, answer, _ = _call(served, viewer, "find_tool", {"query": "add_equipment"}, path=lite)
+    assert answer["found"][0]["name"] == "add_equipment"
+    add = {"name": "add_equipment", "arguments": ahu}
+    assert "cannot use add_equipment" in _call(served, viewer, "use_tool", add, path=lite)[2]
+    assert "needs admin" in _call(served, operator, "use_tool", {"name": "migrate"}, path=lite)[2]
+
+    assert _call(served, operator, "use_tool", add, path=lite)[1]["committed"] is False
+    go = {"name": "add_equipment", "arguments": {**ahu, "commit": True}}
+    assert "builds over MCP are turned off" in _call(served, operator, "use_tool", go, path=lite)[2]
+    ops.set_mcp_builds(db, True)
+    assert _call(served, operator, "use_tool", go, path=lite)[1]["committed"] is True
+    with db.cursor() as cur:
+        cur.execute("select edited_by from operator_edit where action = 'create'")
+        assert [r[0] for r in cur.fetchall()] == ["sam (MCP)"]
+    db.rollback()
+    # a path on the host is refused through the light address too
+    load = {"name": "load_locations", "arguments": {"file": "/etc/passwd"}}
+    assert "refused" in _call(served, operator, "use_tool", load, path=lite)[2]

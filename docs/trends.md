@@ -2,7 +2,7 @@
 
 Decided 2026-12-05 with the owner, built in 0.22.0. A page for looking at
 points over time: pick points from the model, pick a range, see them as
-charts or as a table. It reads the analytics store and changes nothing.
+charts or as a table. It reads the data foundation and changes nothing.
 
 ## What it is, and what it is not
 
@@ -12,7 +12,7 @@ is made, or when a reading looks odd.
 
 It is not a dashboard builder. There are no saved views, no layouts and no
 calculations on the page. More than looking belongs in whatever is built on
-the data foundation: the analytics store is there for that. The page's
+the data foundation: that is what it is there for. The page's
 address carries the points and the range, so a view can be bookmarked or
 sent to someone, and that is all the saving there is.
 

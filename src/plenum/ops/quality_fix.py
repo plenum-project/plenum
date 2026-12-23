@@ -3,7 +3,7 @@ Ways to fill, and What a reader of the store gets).
 
 A person fills a finding's range with values worked out by a method they
 chose, or excludes it. Either is a **correction**, and it is the one thing
-in Plenum that changes samples in the analytics store:
+in Plenum that changes samples in the data foundation:
 
     fill      the range gets values, marked `estimated`
     exclude   the range's rows lose their value, marked `excluded`

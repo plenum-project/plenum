@@ -230,7 +230,7 @@ def test_what_cannot_be_asked_says_why(src):
     assert r.ok and r.sites[0]["months"] == 25
     # past data lands in the store, so a Plenum with no store set up says so before asking
     r = past.ask_past(db, "hist", commit=True)
-    assert not r.committed and "analytics store" in r.problems[0]
+    assert not r.committed and "data foundation" in r.problems[0]
     assert past.past_data(db, "hist").requests == []
 
 

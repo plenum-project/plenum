@@ -14,7 +14,7 @@ An AI assistant reading the repository starts at
    [`ashrae-223.md`](ashrae-223.md) — ASHRAE Standard 223 beside Brick:
    what Plenum does with it today, what it does not hold yet, and how a
    later release of the standard is taken.
-3. [`publish.md`](publish.md) — what a reader of the analytics store gets:
+3. [`publish.md`](publish.md) — what a reader of the data foundation gets:
    every published table and why it is shaped that way.
    [`data-quality.md`](data-quality.md) is the design for finding and
    fixing bad point data, and says how much of it is built.
@@ -32,7 +32,7 @@ An AI assistant reading the repository starts at
    [`demo.md`](demo.md) is `plenum demo`: a made-up building for a first
    look at a new install.
    [`docker.md`](docker.md) is the one-command first look: Plenum, its
-   database, its analytics store and that building in containers, with
+   database, its data foundation and that building in containers, with
    `docker compose up`.
    [`backup.md`](backup.md) is `plenum backup` and `plenum restore`: what
    is in the file, what is not, and how it is put back.

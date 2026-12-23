@@ -17,7 +17,7 @@ plenumCertFile =
 # it is read (it has hisFunc) stores none and is left out.
 pointFilter = point and his
 
-# --- The analytics store (past data only) ---
+# --- The data foundation (past data only) ---
 # The ClickHouse that Plenum publishes to, its HTTP address, and a user that
 # may INSERT into (and SELECT from) the landing table.  Leave storeUri empty
 # when past data is not sent from this SkySpark.

@@ -103,7 +103,7 @@ An equipment that is decommissioned, or shut down for works, stays in the model:
 What changes from that day:
 
 - Its points are no longer read from their devices. The device is not switched off: a controller that also serves other equipment is read for them.
-- A source that sends data on its own (a sync source, an MQTT broker) keeps sending; what arrives is kept in Plenum but not sent to the analytics store.
+- A source that sends data on its own (a sync source, an MQTT broker) keeps sending; what arrives is kept in Plenum but not sent to the data foundation.
 - Data quality stops looking at its points, and what it found before no longer waits for you. Home and the device list no longer count its points, so a device whose only points are these is not shown as gone quiet.
 - Mechanical hides it. Tick **Show out of service** to see it, greyed, with the day it went out.
 - The published model says it, on the equipment and on each of its points, with the day, so analytics can leave it out from then.

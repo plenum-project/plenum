@@ -4122,7 +4122,7 @@ p.check-line {
   margin: 0 0 12px;
 }
 
-/* Ask (0.46.0): questions answered from the analytics store. The log
+/* Ask (0.46.0): questions answered from the data foundation. The log
    scrolls; the question box stays at the foot of the page. */
 .ask {
   gap: 12px;

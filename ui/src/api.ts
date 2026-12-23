@@ -309,7 +309,7 @@ export type NodePoint = {
   interval_s: number | null;
   first_ts: string | null; // the oldest sample still kept
   object: string | null; // the object on the device, short: AV1, BI3
-  // which of its samples go to the analytics store, and the rule that says so (0.19.1)
+  // which of its samples go to the data foundation, and the rule that says so (0.19.1)
   kept: string | null;
   kept_by: string | null;
   kept_default: boolean | null; // the rule is a default (by kind of value), not one for a class
@@ -1222,7 +1222,7 @@ export const api = {
     body: { multiply?: number; divide?: number; add?: number; convert_from?: string; convert_to?: string },
     commit: boolean,
   ) => call<EditResult>(`/api/points/${point}/adjust`, { method: "PUT", body: JSON.stringify({ ...body, commit }) }),
-  // Trends (0.22.0): points over time, read from the analytics store
+  // Trends (0.22.0): points over time, read from the data foundation
   trend: (points: string[], start: string, end: string, interval: string, tz: string) =>
     call<TrendResult>(
       `/api/trends?points=${points.join(",")}&start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}` +
@@ -1742,7 +1742,7 @@ async function streamEvents<E>(path: string, body: unknown, onEvent: (e: E) => v
   }
 }
 
-// Ask (0.46.0): questions answered from the analytics store. Mirrors
+// Ask (0.46.0): questions answered from the data foundation. Mirrors
 // /api/ask/status and the events of /api/ask/chat.
 export type AskStatus = {
   model: AgentConfig;
@@ -1968,7 +1968,7 @@ export const credentialsApi = {
     call<CredentialWrite>(`/api/nodes/${encodeURIComponent(node)}/tokens`, { method: "DELETE" }),
 };
 
-// Publish (0.14.0): what of the model is in the analytics store.
+// Publish (0.14.0): what of the model is in the data foundation.
 export type PublishArea = "buildings" | "spatial" | "mechanical" | "utilities" | "wiki" | "points";
 export type AreaState = {
   status: "never" | "changed" | "current";
@@ -1997,7 +1997,7 @@ export type PointsState = AreaState & {
   removed: number; // published points gone from the model; their samples stay
 };
 // A sampling rule (0.19.1): which samples of a group of points are kept in the
-// analytics store. Set by asking the agent; read here.
+// data foundation. Set by asking the agent; read here.
 export type SamplingRule = {
   id: string;
   target: "all" | "kind" | "class";

@@ -384,7 +384,7 @@ def test_refusals(model):
     # with no store set up, a real publish says so and changes nothing
     r = pub.publish(model, "spatial", "B1", commit=True)
     assert r.problems == [
-        "nothing was published: the analytics store is not set up yet (Settings, Analytics store)"
+        "nothing was published: the data foundation is not set up yet (Settings, Data foundation)"
     ]
 
 

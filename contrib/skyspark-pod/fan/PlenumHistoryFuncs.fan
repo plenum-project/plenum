@@ -163,7 +163,7 @@ const class PlenumHistoryFuncs
   }
 
   **
-  ** Send past data to Plenum's landing table in the analytics store.
+  ** Send past data to Plenum's landing table in the data foundation.
   **
   **   plenumHistoryPast(null, 2024-01-01, 2025-01-01)            every point of pointFilter
   **   plenumHistoryPast(@siteId, 2024-01-01, 2025-01-01)         one site's points

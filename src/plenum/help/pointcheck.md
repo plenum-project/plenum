@@ -23,7 +23,7 @@ A setpoint is listed when no match says which sensor it is for and more than one
 - A sensor is suggested when the names pair them (the same qualifier after the type, 1A and 1A). A zone's temperature setpoint is never offered a discharge or supply air temperature sensor; when its owner, or the spaces it feeds, has exactly one zone air temperature sensor, that one is suggested. This goes by the points' Brick types, not their names.
 - Tick several setpoints and click **Match N ticked**, or **Match every suggested one** for every line that has a suggestion. **Undo** takes them all back.
 
-**Matched**, at the top right, lists the matches made. **Unmatch** takes one away; both points stay. A match reaches the analytics store at the building's next publish of point data: the setpoint's row in `point` carries `setpoint_for_id` and `setpoint_for_name`, and the ASHRAE 223 export writes it as `s223:hasSetpoint`.
+**Matched**, at the top right, lists the matches made. **Unmatch** takes one away; both points stay. A match reaches the data foundation at the building's next publish of point data: the setpoint's row in `point` carries `setpoint_for_id` and `setpoint_for_name`, and the ASHRAE 223 export writes it as `s223:hasSetpoint`.
 
 ## No unit
 

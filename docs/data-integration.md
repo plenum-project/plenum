@@ -878,7 +878,7 @@ of its groups (How often: 15 minutes unless changed), given to the sender as
   counted and dropped. Nothing unapproved lands.
 - **Nothing older than Postgres keeps** (Settings, "Keep samples in Plenum").
   Years of history do not go through the web service: they go to the
-  landing table in the analytics store (`publish.md`, History import). The
+  landing table in the data foundation (`publish.md`, History import). The
   sender is told `keep_from` and sends the rest there, when a person asks
   for it (Bring in past data, below).
 - **Nothing from the future.** A sample more than five minutes ahead of

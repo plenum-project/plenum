@@ -1,5 +1,5 @@
 #!/bin/sh
-# Started by the entrypoint when the analytics store runs beside Plenum
+# Started by the entrypoint when the data foundation runs beside Plenum
 # (docker compose up; 0.46.0). Gives the sample building made-up
 # values, a week back and then one a minute, publishes the building and
 # keeps its samples going to the store, so that Trends and Data quality
@@ -21,7 +21,7 @@ tries=0
 until plenum publish test >/dev/null 2>&1; do
   tries=$((tries + 1))
   if [ "$tries" -ge 36 ]; then
-    say "Simulated values: the analytics store did not answer; none were written."
+    say "Simulated values: the data foundation did not answer; none were written."
     exit 0
   fi
   sleep 5

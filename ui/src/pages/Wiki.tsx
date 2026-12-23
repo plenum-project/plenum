@@ -10,8 +10,8 @@ import { BuildingCode } from "../BuildingCode";
 
 // Wiki (0.15.0, decisions 2026-11-17): one page per building for what the
 // model cannot hold — the building's naming conventions, its history, its
-// quirks. Never structure. Saved here; sent to readers of the analytics
-// store only when a person publishes the building's Wiki area. Explanations
+// quirks. Never structure. Saved here; sent to readers of the data
+// foundation only when a person publishes the building's Wiki area. Explanations
 // are in the Help topic (`plenum/help/wiki.md`), not on the screen.
 
 function when(at: string | null, by: string | null) {

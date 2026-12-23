@@ -598,7 +598,7 @@ class Expired:
     dropped: int = 0  # days dropped whole: every sample in them was in the store
     trimmed: int = 0  # days that still hold samples not sent: only the sent ones were deleted
     rows_deleted: int = 0  # samples deleted from the trimmed days
-    by_age: bool = False  # no analytics store is set up: days are dropped by age alone
+    by_age: bool = False  # no data foundation is set up: days are dropped by age alone
 
 
 # every topic a point's samples are filed under (its own, and its status
@@ -646,7 +646,7 @@ def expire(conn: psycopg.Connection, keep_days: int | None = None) -> Expired:
     never be sent, and goes with the days it is in. A sample a sampling rule
     did not keep was dealt with, and goes like one that was sent.
 
-    Where no analytics store is set up there is nowhere to send a sample,
+    Where no data foundation is set up there is nowhere to send a sample,
     and a day is dropped when it is older than `keep_days`, as before 0.19.0.
 
     The caller commits."""

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Checks the analytics store that `docker compose up` starts (0.46.0): the
+# Checks the data foundation that `docker compose up` starts (0.46.0): the
 # sample building gets its made-up values, they reach the store, Data
 # quality finds what was planted in them, and Ask's read-only query answers
 # from them. CI runs it on every pull request; run it by hand after

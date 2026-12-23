@@ -20,8 +20,9 @@ the repository are all `plenum`.
 A plenum is the chamber where air from many sources is gathered before it is
 distributed. Plenum does that for building data: spaces from a space-management
 system, points from BMS controllers, meters, documents — gathered into one
-Brick-modeled store in Postgres, cleaned and related, then published to an
-analytics database where an agent or an analyst can query everything in one place.
+Brick-modeled store in Postgres, cleaned and related, then published to the
+data foundation: a ClickHouse database where an agent or an analyst can query
+everything in one place.
 An AI assistant does the gathering, modeling and checking with you; you
 review what it proposes and say go.
 
@@ -187,7 +188,7 @@ in what order. An AI assistant reading the repository starts at
 ## Quick start
 
 **The five-minute look, with Docker.** One command starts Plenum, its
-database, its analytics store and a made-up building with a week of
+database, its data foundation (ClickHouse) and a made-up building with a week of
 simulated values on your own computer. It needs
 [Docker](https://docs.docker.com/get-started/get-docker/) and nothing else
 ([`docs/docker.md`](docs/docker.md)):
@@ -239,7 +240,7 @@ plenum web                                     # http://127.0.0.1:8420
 
 It has spaces, an air handler and its boxes, a meter, devices and bound
 points, and no values: nothing is polled. `plenum demo values --commit`
-writes simulated ones, for an install that has an analytics store.
+writes simulated ones, for an install that has a data foundation.
 
 Then connect an assistant, as above: Settings › Model connection for the
 agent in the web app, or your own assistant

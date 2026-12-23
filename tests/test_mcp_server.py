@@ -142,9 +142,11 @@ def test_serve_is_wired_in_cli(monkeypatch):
     from plenum.cli import main
 
     called = {}
-    monkeypatch.setattr(m, "serve", lambda url: called.update(url=url))
+    monkeypatch.setattr(m, "serve", lambda url, lite=False: called.update(url=url, lite=lite))
     assert main(["--database-url", TEST_URL, "serve"]) == 0
-    assert called == {"url": TEST_URL}  # stdio; over HTTP it is the web app's /mcp
+    assert called == {"url": TEST_URL, "lite": False}  # stdio; over HTTP it is the web app's /mcp
+    assert main(["--database-url", TEST_URL, "serve", "--lite"]) == 0
+    assert called == {"url": TEST_URL, "lite": True}
 
 
 # --- 0.11.2: builds over MCP are off until an admin allows them ------------------
@@ -273,3 +275,130 @@ def test_load_attributes_takes_rows_over_mcp(db):
         if a["source_system"] == "real-estate"
     }
     assert got == {"gross_area": (182800.0, "real-estate"), "year_built": (2024, "real-estate")}
+
+
+# --- 0.48.0: what a client is told about each tool, and how much one call returns ---
+
+
+def test_every_tool_says_truly_what_it_does():
+    """A client asks the person first, or not, by these labels: a tool that
+    takes something away says so, no write claims it is safe to repeat, and
+    the list comes in the same order each time (a client keeps it)."""
+    from plenum.mcp_server import REMOVE_ALSO, REMOVE_WORDS
+
+    async def listed():
+        server = build_server("postgresql://nowhere/none")
+        return await server.list_tools(), await server.list_tools()
+
+    tools, again = _run(listed)
+    assert [t.name for t in tools] == [t.name for t in again]
+    assert len({t.name for t in tools}) == len(tools) > 200
+    removing = set()
+    for t in tools:
+        a = t.annotations
+        assert a is not None, t.name
+        assert t.description and len(t.description) > 20, t.name
+        assert a.open_world_hint is False, t.name
+        if a.read_only_hint:
+            assert not a.destructive_hint, t.name
+            continue
+        assert a.idempotent_hint is False, t.name
+        takes_away = t.name in REMOVE_ALSO or any(w in t.name.split("_") for w in REMOVE_WORDS)
+        assert bool(a.destructive_hint) is takes_away, t.name
+        if takes_away:
+            removing.add(t.name)
+    assert {"remove_equipment", "clear_history", "unbind_point", "set_wiki"} <= removing
+
+
+def test_a_long_list_is_cut_and_says_so():
+    from plenum.mcp_server import _page
+
+    rows = [{"n": i} for i in range(25)]
+    out = _page({"points": list(rows)}, "points", 0, 10)
+    assert out["points"] == rows[:10]
+    assert (out["total"], out["offset"], out["truncated"]) == (25, 0, True)
+    out = _page({"points": list(rows)}, "points", 20, 10)
+    assert out["points"] == rows[20:] and out["truncated"] is False
+    out = _page({"points": list(rows)}, "points", -5, 5000, most=20)
+    assert len(out["points"]) == 20 and out["offset"] == 0 and out["truncated"] is True
+    assert _page({}, "points", 0, 10) == {
+        "points": [],
+        "total": 0,
+        "offset": 0,
+        "truncated": False,
+    }
+
+
+def test_a_call_is_timed_and_a_big_result_is_logged(db, caplog, monkeypatch):
+    import plenum.mcp_server as mcp_server
+
+    timed = []
+    monkeypatch.setattr(mcp_server, "BIG_RESULT", 10)
+
+    async def go():
+        server = build_server(TEST_URL, on_call=lambda tool, ms: timed.append((tool, ms)))
+        from mcp import Client
+
+        async with Client(server) as c:
+            assert not (await c.call_tool("status", {})).is_error
+            assert (await c.call_tool("tree", {"root": "NO-SUCH-SITE"})).is_error
+
+    with caplog.at_level("WARNING", logger="plenum.mcp"):
+        _run(go)
+    assert [tool for tool, _ in timed] == ["status", "tree"]  # a refused call is timed too
+    assert all(ms >= 0 for _, ms in timed)
+    assert any("status returned" in r.message and "agent" in r.message for r in caplog.records)
+
+
+# --- 0.48.0: the light server, and a tool list with nothing repeated ---------------
+
+
+def test_the_light_server_reaches_every_tool_with_three(db):
+    """A client that sends its whole tool list to its model gets three tools
+    and a few KB in place of 209 and 230 KB; what they reach is the same."""
+    from mcp import Client
+
+    from plenum.mcp_server import build_lite_server
+
+    async def go():
+        full = build_server(TEST_URL, gate_builds=True)
+        whole = await full.list_tools()
+        assert '"title"' not in json.dumps([t.input_schema for t in whole])
+        async with Client(build_lite_server(full)) as c:
+            tools = (await c.list_tools()).tools
+            assert [t.name for t in tools] == ["find_tool", "read_tool", "use_tool"]
+            sent = json.dumps([t.model_dump(by_alias=True, exclude_none=True) for t in tools])
+            assert len(sent) < 10_000
+            assert all(t.name in tools[0].description for t in whole)  # every name is findable
+            assert tools[1].annotations.read_only_hint is True
+            assert tools[2].annotations.destructive_hint is True
+            assert "three tools" in c.instructions and "dry run" in c.instructions
+
+            found = _payload(await c.call_tool("find_tool", {"query": "remove_equipment"}))
+            first = found["found"][0]
+            assert first["name"] == "remove_equipment" and first["kind"] == "removes"
+            assert "commit" in first["arguments"]["properties"]
+            found = _payload(await c.call_tool("find_tool", {"query": "where things stand"}))
+            assert found["found"] and len(found["found"]) <= 6
+            assert _payload(await c.call_tool("find_tool", {"query": "zzzz"}))["found"] == []
+
+            status = _payload(await c.call_tool("read_tool", {"name": "status"}))
+            assert "by_class" in status
+            r = await c.call_tool("read_tool", {"name": "add_equipment", "arguments": {}})
+            assert r.is_error and "use_tool" in r.content[0].text
+            r = await c.call_tool("read_tool", {"name": "statuss"})
+            assert r.is_error and "status" in r.content[0].text  # says what is near
+            r = await c.call_tool("read_tool", {"name": "tree", "arguments": {"root": "NOPE"}})
+            assert r.is_error and "NOPE" in r.content[0].text  # the tool's own refusal
+
+            ahu = {"name": "AHU-9", "brick_class": "brick:Equipment"}
+            dry = _payload(
+                await c.call_tool("use_tool", {"name": "add_equipment", "arguments": ahu})
+            )
+            assert dry["committed"] is False
+            r = await c.call_tool(
+                "use_tool", {"name": "add_equipment", "arguments": {**ahu, "commit": True}}
+            )
+            assert r.is_error and "builds over MCP are turned off" in r.content[0].text
+
+    _run(go)

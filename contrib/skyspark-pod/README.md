@@ -8,7 +8,7 @@ records and history in place, and does three things:
 |---|---|---|
 | The project's **point list** | Plenum (`/api/sync/points`) | `plenumHistoryPoints()` |
 | **New data** of the points a person bound in Plenum | Plenum (`/api/sync/samples`) | `plenumHistorySync()` |
-| **Past data**, years of it | The landing table in the analytics store | Asked for in Plenum and sent by the scheduled `plenumHistorySync()` (0.41.0); by hand, `plenumHistoryPast(points, start, end)` |
+| **Past data**, years of it | The landing table in the data foundation | Asked for in Plenum and sent by the scheduled `plenumHistorySync()` (0.41.0); by hand, `plenumHistoryPast(points, start, end)` |
 
 It keeps no state. Plenum holds how far each point has been received, so
 the pod can be stopped, moved or reinstalled without losing or repeating a
@@ -25,7 +25,7 @@ their history in one.
 - For the point list and new data: Plenum 0.30.2 or later, reachable from
   the SkySpark server over HTTP(S), and a sync source's token.
 - For past data asked for in Plenum: Plenum 0.41.0 or later.
-- For past data only: the analytics store (ClickHouse) Plenum publishes to,
+- For past data only: the data foundation (ClickHouse) Plenum publishes to,
   reachable from the SkySpark server on its HTTP port, and a user that may
   `INSERT` into and `SELECT` from `history_landing`.
 

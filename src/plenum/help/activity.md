@@ -15,7 +15,7 @@ What an assistant does is listed under the person whose access token it used, wi
 ## Narrowing it
 
 - **Who**: one person's changes.
-- **What**: one kind of thing, such as Equipment, Points, Devices or Virtual points. Ask lists the questions asked on the Ask page and the queries run against the analytics store; what came back is not kept.
+- **What**: one kind of thing, such as Equipment, Points, Devices or Virtual points. Ask lists the questions asked on the Ask page and the queries run against the data foundation; what came back is not kept.
 - **Find a name**: type part of a name and click **Find**. It looks in the names an entry shows, so in a change of more than five things only the first five are found by name.
 - **Show everything** takes the three away again.
 - **Refresh** reads the list again. The page does not refresh by itself.

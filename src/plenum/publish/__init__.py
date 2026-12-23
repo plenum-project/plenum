@@ -1,4 +1,4 @@
-"""The publish of the model to an analytics store (docs/publish.md).
+"""The publish of the model to a data foundation (docs/publish.md).
 
 `design` is the tables, their columns and what each means: the contract a
 reader sees, the same for any store. `clickhouse` is the only module that

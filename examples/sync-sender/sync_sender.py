@@ -26,7 +26,7 @@ What it does on each run:
 3. sends each bound point's samples that are newer than its mark
    (`POST /api/sync/samples`), oldest first, in parts. A sample older than
    `keep_from` is not sent: Plenum does not take it here. Years of history
-   go to the landing table in the analytics store (docs/publish.md,
+   go to the landing table in the data foundation (docs/publish.md,
    History import);
 4. when a person has asked Plenum for past data (the answer of step 2 has
    `past`), asks which month to send (`GET /api/sync/past`), writes that
@@ -168,7 +168,7 @@ def send_samples(path: str) -> tuple[int, bool]:
 
 
 def to_store(statement: str, rows: str = "") -> None:
-    """One statement to the analytics store over HTTP, with rows after it."""
+    """One statement to the data foundation over HTTP, with rows after it."""
     request = urllib.request.Request(  # noqa: S310 - the address is the operator's own
         os.environ["PLENUM_STORE_URL"].rstrip("/") + "/",
         method="POST",

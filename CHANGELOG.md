@@ -5,6 +5,50 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.48.0
+
+A light way in for any assistant, and a sturdier MCP server: an assistant
+is told truly which tools take something away, long lists come in pages,
+and what it asks for is under its person's name.
+
+- **A light address: `/mcp/lite`.** Plenum has 209 tools, and their list is
+  about 230 KB. An assistant whose client has tool search loads what it
+  needs; any other sends the whole list to its model in every conversation,
+  and some take no more than 128 tools. The light address offers three
+  tools, about 5 KB: `find_tool` finds a tool and says how it is called,
+  `read_tool` calls one that only reads, `use_tool` calls any. They reach
+  every tool, and each call is held to the same sign-in, role, dry run and
+  switch for builds as on `/mcp`. Settings, Access tokens, shows both
+  addresses; on the host it is `plenum serve --lite`.
+  `docs/connect-an-assistant.md` says which to pick.
+- **The whole list is a tenth smaller,** with nothing taken out of it: the
+  title repeated for every argument is gone.
+- **Tools that take something away say so.** The 24 tools that remove,
+  clear, unbind, cancel, undo or replace something whole are now marked
+  destructive, which is what an assistant's client goes by when it decides
+  whether to ask you first. Until now every writing tool said it was not,
+  and every one said it was safe to send twice; none says that now. A dry
+  run is still the default, and the switch for builds over MCP is as it was.
+- **Long lists come in pages.** `learned_points` and `sync_points` return
+  200 rows at a time (`limit`, `offset`, `find`; `unbound` on
+  `learned_points`), and `past_data` the ten newest requests without their
+  month lists (`months=true` adds them). Each says `total` and
+  `truncated`, so an assistant knows when it has only part. One call to
+  any of these could fill an assistant's whole context before.
+- **A request made by an assistant carries its person's name.** Bring in
+  past data, Learn on a sync source and the other requests made over MCP
+  were recorded as asked by "agent", so one person's request could be
+  taken for another's. They are now recorded as the token's user, as model
+  changes already were.
+- **Diagnostics times MCP calls.** Pages lists a slow tool beside the slow
+  routes, as `MCP <tool>`. A result over 100,000 bytes is written to the
+  web app's log with the tool and the caller.
+- **The analytics store is now called the data foundation** in the app,
+  the docs, the help and what an assistant reads: it is the ClickHouse
+  database Plenum publishes to, and what an install is there to build.
+  Settings has it under **Data foundation**. Wording only; nothing to do
+  on upgrade.
+
 ## 0.47.0
 
 Alerts that anyone can set up, email through Microsoft 365, and a warning

@@ -7,7 +7,7 @@ const when = (t: string) =>
   utc(t).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const count = (n: number) => `${n.toLocaleString()} sample${n === 1 ? "" : "s"}`;
 
-// The samples of a point that are already in the analytics store: which
+// The samples of a point that are already in the data foundation: which
 // adjustment each stretch was sent under, and the offer to rewrite the
 // earlier ones to the present adjustment (0.21.0). Shown only when there is
 // something to say: an adjustment was ever published, or a correction made.
@@ -74,7 +74,7 @@ export default function PointHistory({ id, canEdit }: { id: string; canEdit: boo
   const now = h.now ?? "as the device sends it";
   return (
     <div className="point-history">
-      <h3 data-tip="the samples already in the analytics store, and the adjustment each stretch was sent under">Samples already stored</h3>
+      <h3 data-tip="the samples already in the data foundation, and the adjustment each stretch was sent under">Samples already stored</h3>
       {h.stretches.length > 1 ? (
         <ul className="plain">
           {h.stretches.map((s, i) => (

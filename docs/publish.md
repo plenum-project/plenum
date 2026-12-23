@@ -94,7 +94,7 @@ System, shows when the model last changed and which table it was.
 
 ## Where it goes, and who makes the tables
 
-- One database in the analytics store, named `plenum` by default. Beside
+- One database in the data foundation, named `plenum` by default. Beside
   whatever is there already, never into it: an owner replacing an older
   reference schema runs both until the new one is proven, then drops the
   old.
@@ -636,14 +636,14 @@ swapped, and that keeps every row: no row is deleted by age.
 Every sample lands in Postgres first, and Postgres is not where years of
 them live. Samples older than a set number of days are deleted there once
 they are in the store: 90 days by default, a setting an admin changes
-(Settings, Analytics store). A sample that has not been sent (its point is
+(Settings, Data foundation). A sample that has not been sent (its point is
 waiting for a person, or the switch is off) is never deleted by age. A day
 whose samples were all sent is dropped whole; a day that still holds
 samples not sent loses only the sent ones. Two edges:
 
 - A sample filed under a topic no point has (its point was unbound) can
   never be sent. It goes when its day passes the window.
-- Where no analytics store is set up there is nowhere to send a sample, and
+- Where no data foundation is set up there is nowhere to send a sample, and
   a day is dropped when it passes the window, sent or not.
  Inside the window Postgres still
 holds every sample as the device sent it, whatever a sampling rule kept;

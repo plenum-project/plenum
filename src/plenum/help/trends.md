@@ -1,6 +1,6 @@
 # Trends
 
-Trends is for looking at points over time: tick points on the left, see them on the right as charts or as a table. It reads the analytics store and changes nothing. Use it to see what a point did, to check a fill or a correction, or to look at a virtual point beside the points it is worked out from.
+Trends is for looking at points over time: tick points on the left, see them on the right as charts or as a table. It reads the data foundation and changes nothing. Use it to see what a point did, to check a fill or a correction, or to look at a virtual point beside the points it is worked out from.
 
 There are no saved views. The page's address holds the points and the range, so a bookmark or a link sent to someone opens the same view.
 
@@ -17,7 +17,7 @@ Open a row to get to its points and tick the ones to see. Only points take a tic
 
 **Building**, beside the page's name, narrows the lists to one building. Ticks are kept when it changes, so one view can hold points of several buildings.
 
-A point shown greyed has no samples in the analytics store: its building's point data has not been published. It can be ticked, and says so above the charts.
+A point shown greyed has no samples in the data foundation: its building's point data has not been published. It can be ticked, and says so above the charts.
 
 ## The range and the interval
 

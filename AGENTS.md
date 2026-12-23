@@ -3,7 +3,7 @@
 Plenum GDF ("Plenum") is open software an owner of buildings runs on their
 own host. It gathers building data (spaces, equipment, meters, the points
 of BMS controllers), models it in Brick in Postgres, cleans it, and
-publishes it to an analytics store (ClickHouse) that analysts and agents
+publishes it to a data foundation (ClickHouse) that analysts and agents
 read. The command, the Python package and the repository are all `plenum`.
 
 This file says where things are, so you do not have to guess. Read what
@@ -19,8 +19,8 @@ your task needs; you do not need all of it.
 | Upgrade an install | `CHANGELOG.md`, then the Upgrading section at the end of `docs/runbook.md`: `plenum upgrade` (from 0.46.0; a dry run unless `--commit`), and one row per release with what it needs |
 | Back up or restore an install | `docs/runbook.md` section 11, then `docs/backup.md` for what the file does not hold |
 | Add live data (devices, points) | `docs/runbook.md` section 8; `node/credentials/README.md` and `node/distech/README.md` for what is installed on a node |
-| Publish to the analytics store | `docs/runbook.md` section 9, `docs/publish.md` |
-| Read the analytics store | `docs/ask.md`: the `list_store_tables` and `query_store` tools (read-only, with limits), the Ask page, `plenum store-query` |
+| Publish to the data foundation | `docs/runbook.md` section 9, `docs/publish.md` |
+| Read the data foundation | `docs/ask.md`: the `list_store_tables` and `query_store` tools (read-only, with limits), the Ask page, `plenum store-query` |
 | Work in a running Plenum as its user's assistant | `docs/connect-an-assistant.md`, then call the `help` tool once connected |
 | Use one screen | `src/plenum/help/<screen>.md`: the same text as the app's Help button |
 | Change the code | `CONTRIBUTING.md`, then the "What's here" table in `docs/tour.md` |
@@ -63,6 +63,10 @@ web app's API (`web.py`), the command line (`cli.py`), the MCP server
 (`mcp_server.py`) and the agent docked in the web app (`agent.py`). What
 one can do, the others can.
 
+- If your client sends every tool to the model and Plenum's list (about 200
+  tools) is too much for it, connect to `https://<host>/mcp/lite` instead:
+  three tools, `find_tool`, `read_tool` and `use_tool`, reach all the others
+  under the same rules.
 - Connect over HTTP at `https://<host>/mcp` with a user's access token, or
   on the host itself with `plenum serve` (stdio).
 - Tools that write are **dry runs unless you pass `commit: true`**, and a

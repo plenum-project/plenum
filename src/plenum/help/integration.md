@@ -72,12 +72,12 @@ The value is multiplied or divided first, then added to, then converted: the fir
 Under the form Plenum shows the point's latest sample three ways: what the device sent, what it reads now, and what it would read. Check it there, then click **Save**. Number points only.
 
 - What the device sent is kept as it was. **Last sample** shows the finished value, and beside it what was sent.
-- If the building's point data is streaming, the point is held from the analytics store until the building's points are published again (Publish). Its samples wait in Plenum meanwhile, and none is lost.
+- If the building's point data is streaming, the point is held from the data foundation until the building's points are published again (Publish). Its samples wait in Plenum meanwhile, and none is lost.
 - Samples already in the store stay as they were sent, until you correct them: see the next section.
 
 ## Samples already stored, after a value was adjusted
 
-A meter that was a factor of ten out since it was bound is still a factor of ten out in the analytics store for all that time. Changing the adjustment puts right what is sent from then on. The earlier samples are put right only when you ask.
+A meter that was a factor of ten out since it was bound is still a factor of ten out in the data foundation for all that time. Changing the adjustment puts right what is sent from then on. The earlier samples are put right only when you ask.
 
 After you save an adjustment and publish the building's points, the point shows **Samples already stored**: each stretch of its samples, with the adjustment it was sent under.
 
@@ -94,11 +94,11 @@ After you save an adjustment and publish the building's points, the point shows 
 
 ## Points: every point in one table
 
-One row a point: what it is, what it belongs to, its unit, how its value is made, its device and its name there, and whether it is going to the analytics store.
+One row a point: what it is, what it belongs to, its unit, how its value is made, its device and its name there, and whether it is going to the data foundation.
 
 - The find box, the device list and **No unit** narrow the table. **No unit** lists the number points with no unit, with how many there are. An on/off or a state point never has a unit, so it is not listed (0.45.0: it was). Nor is a point someone said has no unit, or a count whose type has none by nature (0.45.4): its Unit cell says *none*.
 - An assistant asks for the same list with `points` (`missing: "unit"`), and with `compact: true` gets each point's id, name, class and unit only, which is short enough to give units to hundreds of points with `set_points`. The command line is `plenum points list BUILDING --no-unit --compact`.
-- **Store** is *flowing* when the point's samples are going to the analytics store, *held* when the point changed since it was published and waits to be published again, and *not published* when its building's point data has not been started.
+- **Store** is *flowing* when the point's samples are going to the data foundation, *held* when the point changed since it was published and waits to be published again, and *not published* when its building's point data has not been started.
 - Click a point's name to open it beside the table. **Unbind** at the end of a row takes the point off what it is on; it stays on its device.
 - To change several at once, tick them (the box in the heading ticks every point shown). Then choose a class and click **Set class**, or choose a unit and click **Set unit**. Every ticked point is checked first: if one is refused, none is changed. **Set unit** sets a label and converts nothing. **Clear** unticks them.
 
@@ -108,7 +108,7 @@ What wants a person on the integrated points (a type that may be wrong, a setpoi
 
 ## Virtual points: a value worked out from other points
 
-A virtual point is a point like any other: it has a name, a unit and an equipment, meter or space it belongs to, and its samples are in the analytics store. Its samples do not come from a device. Plenum works them out from other points by a formula you write: a total of several meters, a difference, an average.
+A virtual point is a point like any other: it has a name, a unit and an equipment, meter or space it belongs to, and its samples are in the data foundation. Its samples do not come from a device. Plenum works them out from other points by a formula you write: a total of several meters, a difference, an average.
 
 It is not for a device value that reads wrong. That is **Adjust value…** on the point itself.
 
@@ -219,7 +219,7 @@ Some points are not on a device Plenum can read. They are held by another system
 - **Past data** on a source's row (Data sources, Sync sources, Sources) brings in what the source holds from before Plenum. Pick a site, or every site with points, pick how far back (**Back to**, or 1 year, 2 years, 4 years), and click **Bring in past data**. Plenum holds the request. The source's sender picks it up at its next call and sends a month at a time, newest first; Plenum adds each month to the points as it comes in. Nobody runs anything at the source. An admin asks.
 - The line under the form says how many points and months the ask covers before you click. A point takes past data once it is bound to one of the source's points (or carries the source's id as its Historian ID) and its building is published with its point data started. Points the source lists that nothing in Plenum claims are not asked for.
 - Each request shows a bar and *n of m months in*. **Months** lists them: *waiting*, *being sent*, *sent, being copied*, *in*, *nothing to send*, or *failed*, with the rows the sender sent and the samples added. Added can be less than sent: a point's past data stops at its first sample of its own, and a point whose unit cannot be converted is left out, which the month says.
-- *waiting for the sender* means the sender has not asked yet. It asks at its next scheduled call. A sender from before 0.41.0 does not take these requests: update it. The sender also needs its own settings for the analytics store, since it writes past data there directly.
+- *waiting for the sender* means the sender has not asked yet. It asks at its next scheduled call. A sender from before 0.41.0 does not take these requests: update it. The sender also needs its own settings for the data foundation, since it writes past data there directly.
 - *stopped* means a month could not be sent or copied; the reason is shown. Put it right, then **Try again**. **Cancel** stops a request: months not yet sent are not sent, and what was copied stays.
 - Asking again later sends only what is new: points bound since, or months further back. Tick **send again what was sent before** after putting a point's Historian ID right.
 - A point you bind from a sync source is given its Historian ID for you: the id the source keeps that point under. Import history uses it to put the source's past data on the point, so there is nothing to type. If something else already has that id, the point is left without one; set it on the point's panel.

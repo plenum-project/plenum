@@ -12,7 +12,7 @@ Three things happen here.
   over its line now is a warning; it goes away by itself.
 
 Nothing here changes the model or the store, and none of it needs the
-analytics store: an install with only Postgres has a page, and the page
+data foundation: an install with only Postgres has a page, and the page
 still answers when the store is the thing that is down.
 """
 
@@ -427,7 +427,7 @@ _ASYNC = (
 
 
 def store_figures(store: Store, database: str) -> tuple[list[Figure], dict[str, Any]]:
-    """What the analytics store says about its own host and about what Plenum
+    """What the data foundation says about its own host and about what Plenum
     keeps in it: figures to keep, and a few facts for the page (version).
     A store that will not show its system tables gives the sizes it can."""
     out: list[Figure] = []
@@ -622,7 +622,7 @@ def collect(
                 _keep_refusal(conn, facts)
             except StoreError as exc:
                 figures.append(("store", "up", 0.0))
-                result.problems.append(f"the analytics store: {exc}")
+                result.problems.append(f"the data foundation: {exc}")
             finally:
                 if opened is not None:
                     opened.close()
@@ -774,7 +774,7 @@ def _machine_name(m: str) -> str:
     if m == "host":
         return "the Plenum host"
     if m == "store":
-        return "the analytics store's host"
+        return "the data foundation's host"
     if m.startswith("node:"):
         return f"node {m[5:]}"
     return m
@@ -854,7 +854,7 @@ def _warnings(
                 )
             )
         elif m == "store" and key == "up" and n >= SUSTAINED_MIN_SAMPLES and high == 0:
-            out.append(Warning("store/up", "the analytics store has not answered for ten minutes"))
+            out.append(Warning("store/up", "the data foundation has not answered for ten minutes"))
         elif m == "postgres" and key == "connections" and latest > line["connections"]:
             out.append(
                 Warning(
@@ -869,7 +869,7 @@ def _warnings(
             out.append(
                 Warning(
                     "plenum/fresh_store",
-                    f"the newest sample in the analytics store for {name} is {_ago(latest)} old",
+                    f"the newest sample in the data foundation for {name} is {_ago(latest)} old",
                 )
             )
         elif m == "plenum" and key == "quiet_devices" and latest > 0:
@@ -1268,7 +1268,7 @@ def report(
                 Row("Host", f"{here.get('host', 'not known')} ({here.get('os', 'not known')})"),
                 Row("Postgres", pg_version),
                 Row(
-                    "Analytics store",
+                    "Data foundation",
                     f"ClickHouse at {store_set.host}" if store_set.configured else "not set up",
                 ),
                 Row("Database migration", str(migration) if migration is not None else "none"),
@@ -1321,7 +1321,7 @@ def report(
         refused = store_refusal(conn) if store_set.configured else {}
         if store_set.configured:
             g = Group(
-                "The analytics store's host", blocks=_machine_blocks(s, "store", line, warned)
+                "The data foundation's host", blocks=_machine_blocks(s, "store", line, warned)
             )
             up = s.get("store", "up")
             if up == 0:
@@ -1382,7 +1382,7 @@ def report(
         )
         stores.groups.append(pg)
         if store_set.configured:
-            ch = Group("The analytics store")
+            ch = Group("The data foundation")
             ch.blocks.append(
                 Block(
                     "Point data",
@@ -1455,7 +1455,7 @@ def report(
         worst = s.get("plenum", "fresh_store_worst_s")
         g.blocks.append(
             Block(
-                "The analytics store",
+                "The data foundation",
                 [
                     Row(
                         "Newest sample, the building furthest behind",

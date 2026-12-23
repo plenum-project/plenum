@@ -1,10 +1,10 @@
 # Publish
 
-Publishing copies the model to the analytics store, where the people and the agents who ask questions read it. Nothing you build in Plenum reaches them until you publish it here.
+Publishing copies the model to the data foundation, where the people and the agents who ask questions read it. Nothing you build in Plenum reaches them until you publish it here.
 
 ## What is on the screen
 
-- At the top, one line that says whether anything needs publishing, and how much: the areas, and the buildings they are in. Beside it, the store Plenum publishes to. An admin sets it in **Settings**, under **Analytics store**.
+- At the top, one line that says whether anything needs publishing, and how much: the areas, and the buildings they are in. Beside it, the store Plenum publishes to. An admin sets it in **Settings**, under **Data foundation**.
 - A yellow note when equipment, zones, loops or meters are in no building. They are in no publish until each has a location where it was built (**Mechanical** or **Utilities**). A meter also counts as placed when it measures a building or anything in one.
 - The buildings, grouped by site. A site that needs nothing is folded to one line that says how many of its buildings have each area published; click the line to open it. A site with something to publish is open.
 - **Needs publishing** shows only the buildings with something to publish, and the page opens on it while there are any. **All buildings** shows every building.
@@ -63,13 +63,13 @@ Every sample is sent unless a sampling rule says to keep fewer for a group of po
 
 **Start streaming all (n)…** starts every building whose point data is not streaming yet, in one step: each one's points are published and its samples start flowing, as **Start streaming…** does for one building. It lists the buildings first, with their point counts, and names the ones left out because an area their points are on is not published yet (run **Publish all** first, then this). Hidden buildings are left out; start one from its row. If one building fails, the others still start and the message names it. On the command line: `plenum publish start --all`.
 
-Plenum keeps a sample for 90 days after it is in the store, then deletes its own copy. A sample that was not sent is never deleted by age. An admin changes the number of days in **Settings**, under **Analytics store**.
+Plenum keeps a sample for 90 days after it is in the store, then deletes its own copy. A sample that was not sent is never deleted by age. An admin changes the number of days in **Settings**, under **Data foundation**.
 
 ## Import history
 
 A building that starts streaming has its samples from that day on. **Import history…**, in the Point data column of a building that has been started, brings in the years before, from the system that held them. It is done once per building.
 
-The history does not go straight into point data. It waits first in a **landing table** in the analytics store, under the ids of the system it came from. You then copy it across, and Plenum puts each row under the point that carries that id as its **historian id**.
+The history does not go straight into point data. It waits first in a **landing table** in the data foundation, under the ids of the system it came from. You then copy it across, and Plenum puts each row under the point that carries that id as its **historian id**.
 
 1. Check the first line: how many of the building's published points carry a historian id. A point with none takes no history. Give a point its id in the points table when you bind it, or ask the agent to set it, then publish the building's points again.
 2. **Send a file…** sends a CSV to the landing table: one row a sample, with columns `source_id`, `ts`, `value` and, where a number is not in the point's unit, `unit`. A time with no offset is read as UTC. Nothing is in point data yet. A large site's history is sent to the landing table by other means; the months then appear here the same way.

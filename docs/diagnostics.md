@@ -25,7 +25,7 @@ Two ways to find out were considered.
   warning for their own site, without anyone running a test for them.
 
 Rewriting parts of Plenum in a faster language was also raised and set
-aside. The heavy work is done by Postgres and the analytics store, not by
+aside. The heavy work is done by Postgres and the data foundation, not by
 Plenum's own code, and the nodes are VOLTTRON, which is Python either way.
 If this page ever shows a job whose time is spent in Plenum's own
 arithmetic, that one piece can be rewritten then, with a measurement to
@@ -59,7 +59,7 @@ then, so a time that is always minutes old on a quiet install names a
 table that is written all the time.
 
 **System.** Plenum's version, the host's name and operating system,
-Postgres's version, the analytics store, the database migration the
+Postgres's version, the data foundation, the database migration the
 install is on. The version is the first thing on the page, in full: before
 0.24.0 it was only in small print at the foot of Home, where the owner did
 not find it (it is still there, for everyone who is not an admin). Each
@@ -73,7 +73,7 @@ node packages is the one upgrade step that is easy to miss.
 |---|---|---|
 | The Plenum host | Processor in use, memory in use, each disk | `plenum-web` reads its own host (`plenum/machine.py`) |
 | Each node (a VOLTTRON node that reads devices; since 0.45.2 not a sync, MQTT or Haystack source, which has no machine of its own) | The same, and when it last reported | `plenum-node-sync` sends it to Plenum once a minute, with the node's token |
-| The analytics store's host | Processor, memory, each of the store's disks | From the store's own system tables, with Plenum's store account |
+| The data foundation's host | Processor, memory, each of the store's disks | From the store's own system tables, with Plenum's store account |
 | Postgres, when it is on another host | Not its machine: see below | — |
 
 Memory in use is what programs cannot have back: the page cache does not
@@ -85,7 +85,7 @@ and boot partitions are left out.
 - Postgres: the database's size, the size of the samples it holds and how
   old the oldest is, connections in use of the most allowed, the longest
   query running now.
-- The analytics store: the size of the point data and of everything Plenum
+- The data foundation: the size of the point data and of everything Plenum
   published, the samples in `point_data`, the most parts in one partition.
 
 **Size of the model.** Buildings (shown ones), equipment, points, bound
@@ -94,7 +94,7 @@ in 24 hours. These are the numbers every other chart is read against: a
 job that takes twice as long with twice the points is healthy, one that
 takes four times as long is not.
 
-**Freshness.** How old the newest sample in the analytics store is, for
+**Freshness.** How old the newest sample in the data foundation is, for
 the streaming building furthest behind and for the middle one. And how old
 the newest sample in Postgres is, so that a node that stopped and a send
 that stopped can be told apart.
@@ -178,7 +178,7 @@ or back to Plenum's own:
 | Memory | over the line for ten minutes | 90% |
 | Processor | over the line for ten minutes | 90% |
 | A node | has not reported for | 10 minutes |
-| The analytics store | has not answered for ten minutes | — |
+| The data foundation | has not answered for ten minutes | — |
 | Freshness | the newest sample in the store for a streaming building, from the points Plenum reads itself, is older than | 15 minutes |
 | Devices as a group (0.47.0) | half or more, and at least three, of the devices one node reads in one building over one protocol have sent nothing for this long, while other devices of the building still send | 15 minutes, the line above; three poll intervals for a device read less often |
 | Devices after a change (0.47.0) | a device that sent in the hour before its node last took new settings has sent nothing since | the same |
@@ -232,7 +232,7 @@ Author's calls, all of them.
   days), what each node last said (`node_report`), and one row a week per
   figure (`diag_week`, kept for good; each minute's figure is added to its
   week as it is written, so no job rolls anything up). A year of weekly
-  rows is a few thousand rows. The analytics store is not used: Diagnostics
+  rows is a few thousand rows. The data foundation is not used: Diagnostics
   works for an install that has no store, and is readable when the store is
   the thing that is down.
 - **Reading a machine needs no new dependency** on Linux: `/proc` and the
@@ -257,7 +257,7 @@ Author's calls, all of them.
 - **Another account's queries.** The longest query running is the longest
   Plenum's own Postgres role is shown; the historian's, under another
   role, are not.
-- **An analytics store that needs a grant, or a managed one,** may not
+- **A data foundation that needs a grant, or a managed one,** may not
   let Plenum's account read its system tables. The page then says so,
   with the store's own answer and the grant that settles it (0.24.1;
   runbook 10). Many ClickHouse servers need that grant: the first real
@@ -276,7 +276,7 @@ Author's calls, all of them.
   0.25.0, [`alerts.md`](alerts.md)).
 - A node's own VOLTTRON figures (the message bus's backlog is the likely
   one), once a node carries a whole building.
-- Publishing the weekly figures to the analytics store, for an owner who
+- Publishing the weekly figures to the data foundation, for an owner who
   wants them beside the data.
 - Long-term route times: the Pages table is the last 24 hours, or the last
   30 days on the long-term view.
