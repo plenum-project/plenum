@@ -521,7 +521,7 @@ def confine(args: dict[str, Any], root: Path) -> str | None:
 log = logging.getLogger("plenum.mcp")
 
 # A result past this many bytes is written to the log as a warning, with the
-# tool and the caller (0.47.1): an assistant pays for every byte it is sent,
+# tool and the caller (0.48.0): an assistant pays for every byte it is sent,
 # and a read that grows with the install is the one to give a limit next.
 BIG_RESULT = 100_000
 
@@ -634,7 +634,7 @@ def _note_size(tool: str, result: Any) -> None:
 
 
 # What a client is told about each tool, which is what it goes by when it
-# decides whether to ask the person first. Three kinds (0.47.1):
+# decides whether to ask the person first. Three kinds (0.48.0):
 # READ changes nothing. WRITE adds or changes, and takes nothing away.
 # REMOVE takes something away or replaces it whole (remove_, clear_, unbind,
 # cancel, undo, discard). No write says it is safe to repeat: some add a row
@@ -5743,6 +5743,159 @@ def build_server(
     def load_runs_resource() -> dict[str, Any]:
         return load_runs()
 
+    # The title the SDK writes for every argument repeats its name ("Limit" for
+    # `limit`): 15 KB of the tool list that says nothing (0.48.0).
+    for info in server._tool_manager.list_tools():
+        _untitle(info.parameters)
+    return server
+
+
+def _untitle(schema: Any) -> None:
+    if isinstance(schema, dict):
+        if isinstance(schema.get("title"), str):
+            del schema["title"]
+        for value in schema.values():
+            _untitle(value)
+    elif isinstance(schema, list):
+        for value in schema:
+            _untitle(value)
+
+
+# --- the light way in (0.48.0) ------------------------------------------------------
+#
+# The whole tool list is about 240 KB. A client with tool search loads what it
+# needs from it; any other client sends all of it to its model in every
+# conversation, and some take no more than 128 tools. For those there is a
+# second server with three tools: one finds a tool and says how it is called,
+# two call it. Every call goes through the tool's own guard, so the role, the
+# switch for builds, the uploads folder and the dry run hold as they do on the
+# whole list. The agent docked in the web app has reached its tools this way
+# since it had more than a provider would take (`agent.general_tools`).
+
+LITE_PATH = "/mcp/lite"
+FIND_LIMIT = 6
+
+LITE_INSTRUCTIONS = """\
+This is Plenum's light connection: three tools that reach all of Plenum's
+tools. find_tool finds a tool by its name or by a few words for what you want
+to do, and returns its description and arguments. read_tool calls a tool that
+only reads; use_tool calls any tool, and is the one for a tool that changes
+something. Where the text below names a tool (overview, help, completeness,
+points and so on), look it up with find_tool once and call it with read_tool
+or use_tool. Start with read_tool name=overview.
+
+"""
+
+
+def match_tools(tools: list[dict[str, Any]], query: str, limit: int = FIND_LIMIT) -> list[Any]:
+    """The tools (each a dict with `name` and `description`) that match
+    `query`, best first: a tool's exact name, or words found in names and
+    descriptions, a word of the name counting most."""
+    words = [w for w in query.lower().replace("-", "_").split() if w]
+    scored = []
+    for t in tools:
+        name, desc = t["name"].lower(), (t.get("description") or "").lower()
+        if query.strip().lower() == name:
+            score = 1000
+        else:
+            score = sum(5 * (w in name) + (w in desc) for w in words)
+            score += sum(3 for w in words if w in name.split("_"))
+        if score:
+            scored.append((score, t))
+    scored.sort(key=lambda p: -p[0])
+    return [t for _, t in scored[:limit]]
+
+
+def _kind(annotations: ToolAnnotations | None) -> str:
+    if annotations is not None and annotations.read_only_hint:
+        return "reads"
+    if annotations is not None and annotations.destructive_hint:
+        return "removes"
+    return "changes"
+
+
+def build_lite_server(full: MCPServer) -> MCPServer:
+    """The light server on `full`: find_tool, read_tool and use_tool."""
+    catalog = [
+        {
+            "name": info.name,
+            "kind": _kind(info.annotations),
+            "description": info.description or "",
+            "arguments": info.parameters,
+        }
+        for info in full._tool_manager.list_tools()
+    ]
+    by_name = {t["name"]: t for t in catalog}
+    names = ", ".join(sorted(by_name))
+    server = MCPServer(
+        name="plenum",
+        title="Plenum (light)",
+        instructions=LITE_INSTRUCTIONS + INSTRUCTIONS,
+        version=__version__,
+    )
+
+    def known(name: str) -> dict[str, Any]:
+        tool = by_name.get(name.strip())
+        if tool is None:
+            near = [t["name"] for t in match_tools(catalog, name, 3)]
+            hint = f" Did you mean {', '.join(near)}?" if near else ""
+            raise ToolError(f"no tool {name!r}.{hint} Find a tool with find_tool.")
+        return tool
+
+    async def call(name: str, arguments: dict[str, Any] | None) -> Any:
+        result = await full.call_tool(name, arguments or {})
+        text = "\n".join(c.text for c in result.content if getattr(c, "type", "") == "text")
+        if result.is_error:
+            raise ToolError(text or f"{name} failed")
+        if result.structured_content is not None:
+            return result.structured_content
+        return json.loads(text) if text else {}
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Find one of Plenum's tools: give its name, or a few words for what you want to "
+            f"do. Returns up to {FIND_LIMIT} matches, each with its description, its arguments "
+            "and its kind (reads: call it with read_tool; changes or removes: use_tool). The "
+            f"tools are: {names}."
+        ),
+    )
+    def find_tool(query: str) -> dict[str, Any]:
+        found = match_tools(catalog, query)
+        if not found:
+            return {"found": [], "note": "No tool matches. Try other words, or a name."}
+        return {
+            "found": found,
+            "note": "Call one that reads with read_tool, another with use_tool: its name, "
+            "and its arguments as an object.",
+        }
+
+    @server.tool(
+        annotations=READ,
+        description=(
+            "Call a tool that only reads (kind `reads` in find_tool): its name, and its "
+            "arguments as an object. Changes nothing. A tool that changes something is "
+            "refused here: call it with use_tool."
+        ),
+    )
+    async def read_tool(name: str, arguments: dict[str, Any] | None = None) -> Any:
+        if known(name)["kind"] != "reads":
+            raise ToolError(f"{name.strip()} changes something: call it with use_tool")
+        return await call(name.strip(), arguments)
+
+    @server.tool(
+        annotations=REMOVE,
+        description=(
+            "Call any tool found with find_tool: its name, and its arguments as an object. "
+            "Read its arguments with find_tool first. A tool that changes something is a dry "
+            "run unless its arguments hold commit: true: show the person the dry run, and "
+            "commit on their go. Some tools remove (kind `removes`): say so before the go."
+        ),
+    )
+    async def use_tool(name: str, arguments: dict[str, Any] | None = None) -> Any:
+        known(name)
+        return await call(name.strip(), arguments)
+
     return server
 
 
@@ -5898,8 +6051,26 @@ def http_app(
     return TokenGate(inner, database_url, file_root), server
 
 
-def serve(database_url: str | None = None) -> None:
+def lite_http_app(
+    full: MCPServer, database_url: str | None = None, file_root: Path | None = None
+) -> tuple[Any, MCPServer]:
+    """The light server over HTTP, at `LITE_PATH`, behind the same token gate
+    as `http_app`, whose server it is given."""
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    server = build_lite_server(full)
+    inner = server.streamable_http_app(
+        streamable_http_path=LITE_PATH,
+        json_response=True,
+        stateless_http=True,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    return TokenGate(inner, database_url, file_root), server
+
+
+def serve(database_url: str | None = None, lite: bool = False) -> None:
     """Over stdio, for a client on the host (or reaching it over SSH): the
     caller is whoever may run this command. Over the network it is `plenum
-    web`'s /mcp, with an access token."""
-    build_server(database_url, gate_builds=True).run(transport="stdio")
+    web`'s /mcp, with an access token. `lite`: the light server."""
+    server = build_server(database_url, gate_builds=True)
+    (build_lite_server(server) if lite else server).run(transport="stdio")

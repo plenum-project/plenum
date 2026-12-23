@@ -45,8 +45,9 @@ from plenum.agent import (
 from plenum.agent import _error_text as agent_error_text
 from plenum.db import acting, connect
 from plenum.keystore import MasterKeyError
-from plenum.mcp_server import MCP_PATH
+from plenum.mcp_server import LITE_PATH, MCP_PATH
 from plenum.mcp_server import http_app as mcp_http_app
+from plenum.mcp_server import lite_http_app as mcp_lite_http_app
 from plenum.mcp_server import recent_refusals as mcp_refusals
 from plenum.ops import activity as activity_ops
 from plenum.ops import alerts as alerts_ops
@@ -1112,12 +1113,14 @@ def build_app(
     # No other service does it, so there is nothing more to install.
     page_times = diagnostics_ops.PageTimes()
     # The MCP server over HTTP, at /mcp, behind an access token (0.13.0). Each
-    # tool call is timed with the routes, as "MCP <tool>" (0.47.1).
+    # tool call is timed with the routes, as "MCP <tool>" (0.48.0).
     mcp_app, mcp_server = mcp_http_app(
         database_url,
         file_root=upload_dir(),
         on_call=lambda tool, ms: page_times.add(f"MCP {tool}", ms),
     )
+    # The light way in, at /mcp/lite: three tools that reach the same ones (0.48.0).
+    lite_app, lite_server = mcp_lite_http_app(mcp_server, database_url, file_root=upload_dir())
     stop_collecting = threading.Event()
 
     def collect_forever() -> None:
@@ -1185,7 +1188,7 @@ def build_app(
 
             stop_reading = haystack_reader.start_in_background(database_url)
         try:
-            async with mcp_server.session_manager.run():
+            async with mcp_server.session_manager.run(), lite_server.session_manager.run():
                 yield
         finally:
             stop_collecting.set()
@@ -3937,22 +3940,22 @@ def build_app(
 
     # Added last, so it is outermost: /mcp never reaches the session
     # middleware or the routes above — its own gate signs the caller in.
-    app.add_middleware(_McpRoute, mcp=mcp_app)
+    app.add_middleware(_McpRoute, mcp={MCP_PATH: mcp_app, LITE_PATH: lite_app})
     return app
 
 
 class _McpRoute:
-    """ASGI: hand /mcp to the MCP app; everything else is the web app's."""
+    """ASGI: hand /mcp and /mcp/lite to their MCP apps (`mcp`, by path);
+    everything else is the web app's."""
 
-    def __init__(self, app: Any, mcp: Any) -> None:
+    def __init__(self, app: Any, mcp: dict[str, Any]) -> None:
         self.app = app
         self.mcp = mcp
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] == "http" and scope.get("path", "").rstrip("/") == MCP_PATH:
-            await self.mcp(
-                {**scope, "path": MCP_PATH, "raw_path": MCP_PATH.encode()}, receive, send
-            )
+        path = scope.get("path", "").rstrip("/") if scope["type"] == "http" else None
+        if path in self.mcp:
+            await self.mcp[path]({**scope, "path": path, "raw_path": path.encode()}, receive, send)
             return
         await self.app(scope, receive, send)
 

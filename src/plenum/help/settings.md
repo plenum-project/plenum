@@ -15,6 +15,7 @@ A token is the sign-in for an AI client that connects to Plenum. It is yours: th
 - **Create token**: name it for what will use it and choose how long it lasts. It is shown once, with a Copy button beside each value a client asks for.
 - **Revoke** ends a token at once. An admin can tick **Show everyone's tokens** to see and revoke anyone's.
 - **Check connection** reads the list again. A token's **last used** shows when a client last got in with it.
+- **MCP address** is what a client connects to. **Light address** is the same Plenum with three tools that find and call all the others, in place of the whole list of about 200: use it when an assistant is slow to start, runs out of room in a long conversation, or its client says Plenum has too many tools. The same token works at both, and both hold the assistant to your role.
 
 ## Connect an AI client
 

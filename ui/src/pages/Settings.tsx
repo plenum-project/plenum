@@ -671,6 +671,10 @@ function TokensPanel() {
           MCP address <span className="mono">{url}</span>
         </span>
         <CopyButton text={url} />
+        <span className="muted" data-tip="Three tools that find and call all the others. For an assistant that is slow to start, runs out of room, or says Plenum has too many tools.">
+          Light address <span className="mono">{url}/lite</span>
+        </span>
+        <CopyButton text={`${url}/lite`} />
         {info?.ca ? (
           <a className="button" href="/api/auth/ca.crt" download="plenum-ca.crt" data-tip="For a computer that does not trust this host's certificate yet. Help says how to install it.">
             Download certificate

@@ -5372,7 +5372,7 @@ got there.
   "store" in their names. Earlier entries here and in the changelog are
   left as written.
 
-- **0.47.1: the MCP server says truly what its tools do, and cuts long
+- **0.48.0: the MCP server says truly what its tools do, and cuts long
   lists (2026-12-22).** From a review of the server against the current
   MCP revision (2026-07-28), asked for by the owner:
   - **Three labels, not two.** Every writing tool said it was not
@@ -5392,6 +5392,19 @@ got there.
     The front now passes the person itself (`_who`).
   - **No new table for timing.** A tool call is added to `page_time` as
     `MCP <tool>`, so Diagnostics shows a slow tool with the slow routes.
-  - **Not done here, on purpose:** the tool list itself (209 tools, about
-    250 KB) is the larger cost for a client without tool search. Cutting
-    it is a design choice with its own plan.
+  - **The tool list: a light address, not shorter descriptions.** The
+    list was 255 KB. The first plan was to cut each description to a
+    sentence and move the rest to help. Set aside: a client with tool
+    search searches those descriptions and does better with them whole,
+    and a client without it would still be sent some 150 KB. What such a
+    client needs is not to be sent the list at all. The agent docked in
+    the web app already works that way past a provider's limit
+    (`find_tool`, `use_tool`), so `/mcp/lite` gives any client the same:
+    three tools, about 5 KB, over the full server's own tools and guard.
+    `read_tool` is apart from `use_tool` so that a client may let reads
+    run and ask before the rest; `use_tool` is marked destructive, since
+    it can reach a tool that is. Only the lossless cut was made to the
+    whole list (argument titles, 15 KB).
+  - **Not done:** a read-only address (`read_tool` covers the need), a
+    typed result schema per tool, and OAuth sign-in (access tokens fit an
+    install on the owner's own host).

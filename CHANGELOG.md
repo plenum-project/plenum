@@ -5,12 +5,24 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
-## 0.47.1
+## 0.48.0
 
-A sturdier MCP server: an assistant is told truly which tools take
-something away, long lists come in pages, and what it asks for is under its
-person's name.
+A light way in for any assistant, and a sturdier MCP server: an assistant
+is told truly which tools take something away, long lists come in pages,
+and what it asks for is under its person's name.
 
+- **A light address: `/mcp/lite`.** Plenum has 209 tools, and their list is
+  about 230 KB. An assistant whose client has tool search loads what it
+  needs; any other sends the whole list to its model in every conversation,
+  and some take no more than 128 tools. The light address offers three
+  tools, about 5 KB: `find_tool` finds a tool and says how it is called,
+  `read_tool` calls one that only reads, `use_tool` calls any. They reach
+  every tool, and each call is held to the same sign-in, role, dry run and
+  switch for builds as on `/mcp`. Settings, Access tokens, shows both
+  addresses; on the host it is `plenum serve --lite`.
+  `docs/connect-an-assistant.md` says which to pick.
+- **The whole list is a tenth smaller,** with nothing taken out of it: the
+  title repeated for every argument is gone.
 - **Tools that take something away say so.** The 24 tools that remove,
   clear, unbind, cancel, undo or replace something whole are now marked
   destructive, which is what an assistant's client goes by when it decides

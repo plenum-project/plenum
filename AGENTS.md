@@ -63,6 +63,10 @@ web app's API (`web.py`), the command line (`cli.py`), the MCP server
 (`mcp_server.py`) and the agent docked in the web app (`agent.py`). What
 one can do, the others can.
 
+- If your client sends every tool to the model and Plenum's list (about 200
+  tools) is too much for it, connect to `https://<host>/mcp/lite` instead:
+  three tools, `find_tool`, `read_tool` and `use_tool`, reach all the others
+  under the same rules.
 - Connect over HTTP at `https://<host>/mcp` with a user's access token, or
   on the host itself with `plenum serve` (stdio).
 - Tools that write are **dry runs unless you pass `commit: true`**, and a

@@ -3610,7 +3610,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
-    serve(args.database_url)
+    serve(args.database_url, lite=args.lite)
     return 0
 
 
@@ -5095,6 +5095,12 @@ def main(argv: list[str] | None = None) -> int:
         default="stdio",
         choices=["stdio", "streamable-http"],
         help="stdio only; over HTTP it is `plenum web`'s /mcp",
+    )
+    s.add_argument(
+        "--lite",
+        action="store_true",
+        help="the light server: three tools that find and call all the others, for a "
+        "client that sends its whole tool list to its model (over HTTP: /mcp/lite)",
     )
     s.set_defaults(func=cmd_serve)
 

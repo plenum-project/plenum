@@ -39,6 +39,21 @@ claude mcp add --transport http plenum https://<your-plenum-host>/mcp \
   --header "Authorization: Bearer plm_…"
 ```
 
+## Which address
+
+Plenum has two addresses for an assistant, with the same token:
+
+| Address | What the assistant is given | Use it when |
+|---|---|---|
+| `https://<your-plenum-host>/mcp` | All of Plenum's tools by name, about 200 of them | Your client finds tools as it needs them (tool search), or you are not sure. Try this one first. |
+| `https://<your-plenum-host>/mcp/lite` | Three tools that find and call all the others | The assistant is slow to start, runs out of room in long conversations, or the client says there are too many tools (some take no more than 128). |
+
+Both reach every tool, and both hold a call to your role, to a dry run
+unless told to commit, and to the switch for builds. On the light address
+the assistant takes one more step, finding a tool before it calls it, and
+your client's approval prompt names `use_tool` for every change, with the
+tool's own name in the arguments: read what it is about to call.
+
 ## If the form looks different
 
 - **A field for a token and no headers row:** paste **Token only** there.

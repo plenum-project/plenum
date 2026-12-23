@@ -785,7 +785,7 @@ def test_home_judges_synced_points_by_their_source_not_as_sampling(source):
 
 
 def test_an_assistant_reads_a_sources_points_a_page_at_a_time(source):
-    """0.47.1: over MCP, a list that grows with the install comes in pages,
+    """0.48.0: over MCP, a list that grows with the install comes in pages,
     with `total` and `truncated`, and can be narrowed."""
     import json
 
@@ -831,7 +831,7 @@ def test_an_assistant_reads_a_sources_points_a_page_at_a_time(source):
 
 
 def test_what_an_assistant_asks_for_is_under_its_users_name(source):
-    """0.47.1: a request made over MCP carries the person whose token made
+    """0.48.0: a request made over MCP carries the person whose token made
     it, not "agent", so one person's request is not taken for another's."""
     from fastapi.testclient import TestClient
 
