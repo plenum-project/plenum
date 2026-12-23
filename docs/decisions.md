@@ -5408,3 +5408,24 @@ got there.
   - **Not done:** a read-only address (`read_tool` covers the need), a
     typed result schema per tool, and OAuth sign-in (access tokens fit an
     install on the owner's own host).
+
+- **0.48.1: a building's devices are published (2026-12-23).** Asked for by
+  the owner: which devices a building has and which areas each serves is
+  worth having in the data foundation for troubleshooting, whatever watches
+  the network.
+  - **What is there, not whether it answers.** Plenum builds the list;
+    testing communication is another system's work. So no status, no last
+    seen, and nothing that would make a building read as changed by itself.
+  - **Part of the points area, not an area of its own.** A device is placed
+    by its points, and a fifth thing to publish per building is a cost to
+    the person for nothing gained. No migration.
+  - **The building is worked out and says how** (`building_from`). A device
+    not used yet is a gap worth seeing, so it is listed when its device path
+    places it, and left out when nothing does.
+  - **`device_serves` holds spaces, not equipment downstream.** The pairs of
+    equipment are in `serves`, and a second copy would be a second place to
+    look. It climbs from a part to its whole, since a drive's points are on
+    the fan and the rooms are linked to the air handler.
+  - **Device names are not in `lookup`.** Many are named as the equipment
+    they control, and a name typed for the equipment would then match two
+    things.

@@ -138,6 +138,9 @@ cut.
   meters, what serves what with every chain walked, zones, loops,
   classes and their definitions, other names, facts), every point, and
   every sample in `point_data`, with what a person filled or excluded.
+- **Can:** the devices of a building, their addresses and what each serves
+  (`device`, `device_serves`, 0.48.1). Not whether one is online: only when
+  a value last came from it.
 - **Alarms:** the store has no list of alarms. A sample carries the
   device's flags `in_alarm`, `fault`, `overridden` and `out_of_service`,
   and Ask can find and count those.

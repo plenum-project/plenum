@@ -39,7 +39,10 @@ from dataclasses import dataclass
 # service status on equipment and point (in service unless a person said otherwise): as
 # with 0.43.0's loop columns, no area's version moves; a building shows them once its
 # areas are published again.
-DESIGN_VERSION = 11
+# 12: device, device_serves and point.device_id / device_name (0.48.1). They go with a
+# building's points: a building with devices reads as changed once, one whose points all
+# come from elsewhere does not, so no area's version moves.
+DESIGN_VERSION = 12
 
 # What "changed since the last publish" is measured under, per area: an
 # area's number goes up only when the rows of that area change shape, so a
@@ -898,6 +901,15 @@ POINT = Table(
             True,
         ),
         _c(
+            "device_id",
+            "id",
+            "The device the point is read from. Joins to device.device_id. Null for a point "
+            "that is not read from a device by Plenum (origin is not device), and for one "
+            "published before 0.48.1. On a removed point it is the device it was read from, "
+            "which may have no row in device any more.",
+        ),
+        _c("device_name", "text", "That device's name."),
+        _c(
             "sample_interval_s",
             "int",
             "How often a sample of it is kept in point_data, in seconds: expect one row "
@@ -994,6 +1006,180 @@ POINT_DATA = Table(
     latest_by="sent_at",
 )
 
+DEVICE = Table(
+    "device",
+    "One row per device Plenum reads points from: a building controller, a drive, a meter "
+    "or a gateway, with the address it is reached at. 'Which devices are in building X' is "
+    "one filter here; what a device controls or measures, and the rooms and zones it "
+    "serves, are in device_serves; its points are the rows of point with its device_id. "
+    "A building's devices are published with its point data (coverage, area 'points'). "
+    "This is the list of what is there, not whether it is online: nothing here says a "
+    "device answers. The newest point_data of its points says when a value last came from "
+    "it. Not here: points another system sends (point.origin 'sync'), whose devices Plenum "
+    "does not know, and a device Plenum cannot tell the building of.",
+    (
+        _c(
+            "device_id",
+            "id",
+            "Plenum's id for the device. It stays the same when the device is renamed or its "
+            "address changes; a device removed from Plenum and added again has a new one.",
+            True,
+        ),
+        _c(
+            "device_name", "text", "The device's name in Plenum, usually its name on the BMS.", True
+        ),
+        *_building(),
+        _c(
+            "building_from",
+            "text",
+            "How the building is known. 'points': the device's points belong to things in it "
+            "(where they are in several buildings, the one with the most of them). 'path': "
+            "none of its points are used yet, and every device filed under the same path "
+            "whose building is known is in this one.",
+            True,
+        ),
+        _c(
+            "device_group",
+            "text",
+            "The folder a person keeps it in (AHU, Terminal units). Null when in none.",
+        ),
+        _c(
+            "vendor",
+            "text",
+            "Who made it, as the device or the list it was imported from says. Null when unknown.",
+        ),
+        _c("model", "text", "Its model, from the same place. Null when unknown."),
+        _c(
+            "protocol",
+            "text",
+            "How Plenum reads it: bacnet, modbus, or distech-rest (the controller's own web "
+            "interface).",
+            True,
+        ),
+        _c(
+            "address",
+            "text",
+            "The whole address Plenum reaches it at, as one text (bacnet://192.0.2.11/202201). "
+            "The columns after this one are its parts.",
+            True,
+        ),
+        _c(
+            "host",
+            "text",
+            "The IP address (or host name) on the network that Plenum sends to. When "
+            "behind_router is true this is the ROUTER's address, shared by every device behind "
+            "it, not the device's own. Null when the router is not known yet.",
+        ),
+        _c("port", "int", "The port on host. Null when it is the protocol's usual one."),
+        _c(
+            "behind_router",
+            "bool",
+            "True for a BACnet device on another network, reached through a router or gateway "
+            "(serial controllers, most drives): it has no IP address of its own here, and one "
+            "router that stops takes every device behind it off. False when host is the "
+            "device itself. Null for a Modbus device, where Plenum cannot tell a device from "
+            "a gateway in front of it: several devices with one host are behind a gateway.",
+        ),
+        _c(
+            "bacnet_instance",
+            "int",
+            "Its BACnet device instance number, unique on the owner's BACnet network. Null for "
+            "other protocols.",
+        ),
+        _c(
+            "bacnet_network",
+            "int",
+            "The BACnet network number behind the router. Null when behind_router is not true.",
+        ),
+        _c(
+            "bacnet_mac",
+            "text",
+            "Its address on that network, in hex (0A is MS/TP address 10). Null when "
+            "behind_router is not true.",
+        ),
+        _c("modbus_unit", "int", "Its Modbus unit id. Null for other protocols."),
+        _c(
+            "enabled",
+            "bool",
+            "False when a person turned reading it off in Plenum: no new values come from it.",
+            True,
+        ),
+        _c(
+            "point_count",
+            "int",
+            "How many points in the model are read from it. 0: the device is known, and "
+            "nothing of it is used yet, so it has no rows in device_serves.",
+            True,
+        ),
+        _PUBLISH_NO,
+    ),
+    order=("device_id",),
+)
+
+DEVICE_SERVES = Table(
+    "device_serves",
+    "What each device is for: one row per device, thing and role, with every chain already "
+    "walked. 'Which devices serve room X': filter item_name (or item_id) on the room, and "
+    "order by hops: 0 or 1 is the device at the room, higher numbers are the air handler and "
+    "the plant behind it. 'What goes wrong if this device stops': filter on the device. "
+    "'Which devices serve the third floor': join item_id to room.room_id and filter "
+    "floor_name. role says how: 'points', 'supply' or 'exhaust'. A device with no supply or "
+    "exhaust rows holds points of things nothing is recorded to be fed by; that is not the "
+    "same as serving nothing.",
+    (
+        _c("device_id", "id", "The device. Joins to device.device_id.", True),
+        _c("device_name", "text", "Its name.", True),
+        _c("item_id", "id", "The thing. Joins to entity.entity_id.", True),
+        _c("item_name", "text", "Its display name.", True),
+        _c(
+            "item_kind",
+            "text",
+            "equipment, meter, room, zone, loop or system (floor or building where equipment "
+            "was linked to one). The table to read for more.",
+            True,
+        ),
+        _c("item_class_label", "text", "Its type in words (AHU, Operating room)."),
+        _c("item_building_code", "text", "The code of the building the thing is in."),
+        _c(
+            "role",
+            "text",
+            "'points': the device reads or controls it directly, some of its points are the "
+            "device's. 'supply': what the device controls feeds it, directly or down a chain. "
+            "'exhaust': what the device controls draws air from it. One thing can have more "
+            "than one role for the same device.",
+            True,
+        ),
+        _c(
+            "point_count",
+            "int",
+            "For role 'points': how many of its points are the device's. Null otherwise.",
+        ),
+        _c(
+            "via_id",
+            "id",
+            "For supply and exhaust: the equipment the device holds points of, through which "
+            "it serves the thing (the nearest, when there are several). Null for 'points'.",
+        ),
+        _c("via_name", "text", "That equipment's name."),
+        _c(
+            "hops",
+            "int",
+            "Links between that equipment and the thing, on the shortest chain (serves.hops). "
+            "0 for role 'points'. Where the equipment is a part of another (a fan in an air "
+            "handler), counted from the whole.",
+            True,
+        ),
+        _c(
+            "path",
+            "text",
+            "One chain as names, in the direction of flow (AHU-2A > VAV-246 > Zone 246 > "
+            "D2305). An example, as in serves: there may be others. Null for 'points'.",
+        ),
+        _PUBLISH_NO,
+    ),
+    order=("device_id", "item_id", "role"),
+)
+
 # In the order they are swapped in: data first, coverage and the log last, so
 # coverage never says "published" before the rows are there.
 TABLES: tuple[Table, ...] = (
@@ -1010,6 +1196,8 @@ TABLES: tuple[Table, ...] = (
     METER_MEASURES,
     BUILDING_TOTAL,
     WIKI_PAGE,
+    DEVICE,
+    DEVICE_SERVES,
     POINT,
     ENTITY,
     RELATIONSHIP,

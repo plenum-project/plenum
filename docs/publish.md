@@ -8,9 +8,9 @@ records the calls behind it; `architecture.md` has the one-paragraph version.
 Built so far: the connection, the tables Plenum makes for itself, the
 Publish page, the building list and the spatial area (0.14.0), the
 mechanical area (0.14.1), the utilities area (0.14.2) and point data
-(0.19.0: the switch, `point`, `point_data` and what Postgres keeps) and
+(0.19.0: the switch, `point`, `point_data` and what Postgres keeps),
 history import (0.29.0: the landing table and the copy of past samples into
-`point_data`). What is left is the rest of Point data (a sender that runs
+`point_data`) and devices (0.48.1: `device`, `device_serves`). What is left is the rest of Point data (a sender that runs
 inside an existing historian, the relay of points only it holds), what is
 under Reserved, and keeping the previous publish (R-27).
 
@@ -589,6 +589,7 @@ NULL`; a reader of history finds what every sample was in one table.
 | `sample_interval_s` | How often a sample of it is kept, in seconds: expect one row this often. Null when it is kept on change, and for a synced point, whose samples come at the source's own spacing |
 | `heartbeat_s` | Set for a point kept on change: a row when its value or a status flag changes, and at least this often. Null for a point on a fixed interval |
 | `historian_id` | Its id in the existing historian. Null when it never had one |
+| `device_id`, `device_name` | The device it is read from → `device`. Null when Plenum does not read it from a device (0.48.1) |
 | `removed_at` | When Plenum published that the point is gone. Null for a point the building has now |
 | `equipment_in_service` | False when the point's equipment (or meter) is out of service: the point is no longer read, and nothing it sends from `equipment_service_changed_at` reaches `point_data`. Null otherwise (0.45.0) |
 | `equipment_service_changed_at` | The start of the day (UTC) its equipment went out of service. Null otherwise (0.45.0) |
@@ -630,6 +631,77 @@ swapped, and that keeps every row: no row is deleted by age.
   So a reader needs no keyword to remove duplicates in normal running.
 - The raw value a device sent is not in the store. It stays in Postgres for
   as long as Postgres keeps the sample.
+
+### Devices
+
+Built in 0.48.1. Two tables, published with the building's points.
+
+**`device`** — one row per device Plenum reads points from.
+
+| Column | What it is |
+|---|---|
+| `device_id`, `device_name` | Plenum's id and the device's name |
+| `building_id`, `building_code`, `building_name` | → `building` |
+| `building_from` | `points` or `path`: how the building is known (below) |
+| `device_group` | The folder a person keeps it in |
+| `vendor`, `model` | As the device or the imported list says. Null when unknown |
+| `protocol` | `bacnet`, `modbus` or `distech-rest` |
+| `address` | The whole address, as Plenum keeps it |
+| `host`, `port` | Where Plenum sends. For a device behind a router this is the router's address |
+| `behind_router` | True when the device is on another BACnet network, reached through a router. Null for Modbus, where a gateway cannot be told from a device |
+| `bacnet_instance`, `bacnet_network`, `bacnet_mac` | The BACnet device instance; the network and address behind the router |
+| `modbus_unit` | The Modbus unit id |
+| `enabled` | False when a person turned reading it off |
+| `point_count` | Points of the model read from it. 0: known, and not used yet |
+
+**`device_serves`** — one row per device, thing and role, every chain
+already walked.
+
+| Column | What it is |
+|---|---|
+| `device_id`, `device_name` | → `device` |
+| `item_id`, `item_name`, `item_kind`, `item_class_label`, `item_building_code` | The thing: an equipment, meter, room, zone, loop or system |
+| `role` | `points`: some of its points are the device's. `supply`: what the device controls feeds it. `exhaust`: what the device controls draws from it |
+| `point_count` | For `points`: how many |
+| `via_id`, `via_name` | For `supply` and `exhaust`: the equipment the device holds points of |
+| `hops`, `path` | As in `serves`: links on the shortest chain, and one chain in names |
+
+```sql
+-- which devices serve a room, nearest first
+SELECT s.device_name, d.host, s.role, s.via_name, s.hops
+FROM device_serves s JOIN device d ON d.device_id = s.device_id
+WHERE s.item_name = 'D2305' AND d.building_name = 'Building A'
+ORDER BY s.hops;
+
+-- when a value last came from each device of a building
+SELECT d.device_name, max(x.ts) AS newest
+FROM device d
+JOIN point p ON p.device_id = d.device_id AND p.removed_at IS NULL
+JOIN point_data x ON x.point_id = p.point_id
+WHERE d.building_name = 'Building A' AND x.ts > now() - INTERVAL 7 DAY
+GROUP BY d.device_name ORDER BY newest;
+```
+
+- **What a device is.** A connection Plenum reads itself. A sync, Haystack
+  or MQTT source's group is not one: Plenum does not know what is behind it.
+- **Its building is worked out, and the row says how.** The model does not
+  place a device. `points`: where the things its points belong to are; with
+  several buildings, the one with the most. `path`: none of its points are
+  used yet, and every placed device under the same device path
+  (`campus/building/…`) is in this building. A path whose devices are in two
+  buildings places nothing. A device neither rule places is not published.
+- **What it serves follows the equipment, and what that is a part of.** The
+  drive on a supply fan serves the air handler's rooms, though only the air
+  handler is linked to them. Which equipment feeds which is in `serves`, and
+  is not repeated here.
+- **Never whether it is online.** That changes by the minute and belongs to
+  whatever watches the network. A row changes when a person changes the
+  device or learns it, and then the building's point data reads as changed.
+- **`device_serves` is worked out when the store is loaded**, from the
+  published `point`, `equipment` and `serves` rows, so it follows a publish
+  of any area.
+- **Addresses are in the store.** Anyone who can read the data foundation
+  can read them. No login, password or token is.
 
 ### What Postgres keeps
 

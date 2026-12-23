@@ -2182,6 +2182,8 @@ def build_server(
             "`wiki` is the building's wiki page, published on its own. "
             "`points` is the building's point data (0.19.0): `never` until a person starts "
             "it, then `streaming` says whether its samples are being sent to the store, "
+            "`status` `changed` can also be a device added, renamed or given another address "
+            "(a building's devices are published with its points), "
             "`newest_sent` the newest sample there, `flowing` how many points are sending, "
             "`waiting` how many bound points are held because they were bound or changed in "
             "unit, kind or binding since the last publish (they send once a person publishes "
@@ -5093,7 +5095,9 @@ def build_server(
             "node or one group: address, poll interval, learned and bound point counts, last "
             "sample, and status (unknown | ok | fail | disabled, with why and since when — from "
             "polling when the device has bound points, else from its last ping or learn). This "
-            "is the Data sources page."
+            "is the Data sources page. For which devices a building has and which rooms each "
+            "serves, as published, read the tables `device` and `device_serves` with "
+            "query_store."
         ),
     )
     @guard

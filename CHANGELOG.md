@@ -5,6 +5,29 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.48.1
+
+A building's devices are in the data foundation: which controllers, drives
+and meters it has, where each is on the network, and what each one serves.
+
+- **New table `device`:** one row per device Plenum reads, with its
+  building, name, group, maker and model where known, and its address both
+  whole and in parts (host, BACnet instance, network and address behind a
+  router, Modbus unit). A device none of whose points are used yet is listed
+  too, when the devices filed beside it say which building it is in.
+- **New table `device_serves`:** what each device controls or measures, and
+  the rooms and zones that serves, with every chain already walked. "Which
+  devices serve this room", "which serve the third floor" and "what is
+  touched if this one stops" are one filter each. A drive on a fan counts
+  for the rooms of the air handler the fan is a part of.
+- **Every point names its device:** `device_id` and `device_name` on `point`.
+- **Published with a building's point data;** there is no new button. The
+  buildings with devices show **streaming · changed** once after the
+  upgrade: publish them to fill the tables.
+- **Not in it: whether a device is online.** The tables say what is there.
+  When a value last came from a device is in `point_data`.
+- Ask and assistants connected over MCP are told of both tables.
+
 ## 0.48.0
 
 A light way in for any assistant, and a sturdier MCP server: an assistant
