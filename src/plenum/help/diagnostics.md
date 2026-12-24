@@ -17,6 +17,9 @@ Move over a chart to read the value at a time. A dashed line across a chart is i
 
 - **System**: the version of Plenum that is running, the host, Postgres, the data foundation, and the version of Plenum's packages on each node. A node on another version than the host is marked: when a release changes the node packages, each node is upgraded too. It also says when the model last changed and which table the change was to. Home and Publish keep what they worked out until the model changes, so on an install nobody is editing this should be hours old; if it is always a few minutes, those pages are working everything out on every load, and the table named is the reason to report.
 - **Machines**: processor, memory and each disk of the Plenum host, of each node, and of the data foundation's host. A node reports once a minute through `plenum-node-sync`; a node whose packages are older than 0.24.0 does not report and says so. A node here is a VOLTTRON node that reads devices, as on Data sources. Sync, MQTT and Haystack sources, and Plenum's own broker, are not nodes: they have no machine of their own to report, and they are not listed here or counted under Size of the model.
+- **VOLTTRON nodes**: whether the VOLTTRON that polls the devices is keeping up and staying up, for each node.
+  - **Polls** gives the share on time over the last hour. A poll is late or missed when the node's driver skipped it because it was running behind, or when its readings were not stored within two minutes. Watch the chart in **Long term** as devices are added: a share that sinks slowly is a node with too much to do, long before gaps show in the data. Give its devices a longer poll interval, or move some to another node.
+  - **Processes** lists the VOLTTRON platform, its agents and the BACnet or Modbus proxy its driver uses, with how long each has been running, and counts restarts and stalls over 24 hours. A stall is the driver running while nothing comes from any device. Restarts Plenum makes itself, to store new settings, are counted apart.
 - **Stores**: how big Postgres is, how many days of samples it holds and how many of its connections are in use; how big the point data is in the data foundation.
 - **Size of the model**: buildings, equipment, points, devices, nodes, and the samples sent to the store in 24 hours.
 - **Freshness**: how old the newest sample is in the data foundation, and in Postgres. When Postgres is fresh and the store is not, the send to the store has stopped. When neither is, the nodes have. The store's figures count the points Plenum reads itself: devices its nodes poll and MQTT sources it listens to. Points a sync or Haystack source sends (utility data, another historian) arrive hours or days late by nature, so a building whose points all come from such sources is not counted there; the **Sync sources** block shows instead how long since the source longest out of touch was last heard from, as Home judges them. The **Devices** block counts the devices a node polls that are sending now, and says for each node whether every device came back after the node last took new settings (a point bound, a device added, a publish that changed them).
@@ -35,6 +38,9 @@ Plenum warns when:
 - the newest sample in the store for a streaming building is older than its line;
 - a group of devices goes quiet while the rest of the building still sends: half or more, and at least three, of the devices one node reads in one building over one protocol. The building itself looks fresh then, so this is the warning that says a whole protocol stopped;
 - a device that was sending when its node took new settings has not sent since;
+- more than 10% of a node's polls were late or missed in the last hour;
+- a VOLTTRON process a node had (the platform, its driver, the historian, the BACnet proxy) has not been running for five minutes, or the node is stalled;
+- VOLTTRON on a node restarted or stalled more than twice in 24 hours, besides the restarts Plenum made;
 - a job failed, took longer than the time between its runs, or stopped running;
 - Postgres has more of its connections in use than its line.
 
@@ -73,6 +79,8 @@ Data quality findings are not sent, only this page's warnings. And Plenum cannot
 
 - Postgres on another host than Plenum's. Postgres answers for the database, not for the machine under it.
 - A data foundation that does not show Plenum's account its system tables. The page then says what the store answered and the grant that settles it: an account that may grant runs it on the store once, and the figures appear within a minute.
+- A single poll a device did not answer. The node's driver repeats a device's last values, with the current time, for up to three poll intervals after it last read it, so one or two unanswered polls look like readings that did not change. Polls the driver *skipped* are counted, from the driver's log.
+- Who restarted VOLTTRON. A restart someone made by hand counts like one it made itself.
 - The controllers and the network to them. Device health, on Data quality and Data sources, is where that shows.
 - Your browser. Page times are the server's.
 

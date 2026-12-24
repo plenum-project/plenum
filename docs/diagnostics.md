@@ -80,6 +80,50 @@ Memory in use is what programs cannot have back: the page cache does not
 count. A disk is a file system that can be written to; read-only mounts
 and boot partitions are left out.
 
+**VOLTTRON nodes** (0.48.2). One group per node that polls devices. The
+owner asked for it: Plenum depends on VOLTTRON, and until then saw only what
+follows when it is in trouble (a device gone quiet, a building behind). A
+node falling a little further behind each week showed nowhere.
+
+*Polls.* The share of the node's polls on time over the last hour, with the
+rounds of readings due and come, and the polls the driver skipped.
+
+- **Due** is worked out from the poll intervals of the devices the node
+  holds a config for. A device silent for an hour (three intervals, when
+  that is longer) is not counted: that is Device health's to show, and one
+  dead controller would otherwise read as VOLTTRON running late for good.
+- **Come** is counted from the samples in Postgres, a whole minute at a
+  time, two minutes behind now. A round is all of a device's points with
+  one time. The minute is cut at half past, since the driver publishes on
+  the minute.
+- **Skipped** is the driver's own word. When it is running late its poll
+  scheduler lets polls go to catch up, and writes one log line for each.
+  `plenum-node-sync` counts those lines and sends the number each minute.
+  It is needed because of what the driver does next: it goes on publishing
+  a device's **last values, with the current time**, until they are three
+  poll intervals old. So readings can come on time with no poll behind
+  them. (Seen with `volttron-platform-driver` 2.0.0rc9: a device stopped
+  answering, and its readings went on for two more rounds.)
+- A skipped poll can also be a reading that did not come, so the larger of
+  the two is taken as late, never the sum.
+
+*Processes.* The platform, each agent it runs, and the protocol proxy the
+driver starts, with how long each has run; restarts and stalls in 24 hours;
+the versions of VOLTTRON and its driver; and the last five events. The node
+reads its processes from `/proc` and Plenum compares: another process under
+the same name is a restart. An agent that restarts with the platform, or a
+proxy with the driver, is part of that one restart. The restart
+`plenum-node-sync` makes to store new settings is marked as Plenum's. A
+**stall** is the driver running for ten minutes or more with nothing from
+any device for five (three intervals, when longer).
+
+Looking adds nothing to VOLTTRON's load: no message goes over its bus, so
+the figures still come when the bus is what is stuck. The price is that the
+count of skipped polls goes by the wording of a log line. The page says so
+when the node's driver is a version Plenum has not been checked against
+(`CHECKED_DRIVERS` in `ops/node_watch.py`; the words are `SKIPPED` in the
+node package's `volttron_watch.py`), and says why when the log cannot be read.
+
 **Stores.**
 
 - Postgres: the database's size, the size of the samples it holds and how
@@ -182,6 +226,10 @@ or back to Plenum's own:
 | Freshness | the newest sample in the store for a streaming building, from the points Plenum reads itself, is older than | 15 minutes |
 | Devices as a group (0.47.0) | half or more, and at least three, of the devices one node reads in one building over one protocol have sent nothing for this long, while other devices of the building still send | 15 minutes, the line above; three poll intervals for a device read less often |
 | Devices after a change (0.47.0) | a device that sent in the hour before its node last took new settings has sent nothing since | the same |
+| A node's polls (0.48.2) | more of them were late or missed over the last hour than. Not said beside the two below, which explain it | 10% |
+| A VOLTTRON process (0.48.2) | the platform, an agent or a proxy the node had has not been running for five minutes. Not an agent that was removed, nor a proxy no device is read through | — |
+| A stalled node (0.48.2) | its driver runs, and nothing has come from any of its devices for five minutes | — |
+| Restarts and stalls (0.48.2) | more in 24 hours, besides Plenum's own, than | 2 |
 | A scheduled job | failed; took longer than the time between its runs; or has not run for three times that. A data quality run that ended on its time with buildings left to catch up is not a failure: its Result reads *worked, more to do* (0.45.3) | its own |
 | Postgres connections | more in use than | 80% of the most allowed |
 
@@ -262,6 +310,11 @@ Author's calls, all of them.
   with the store's own answer and the grant that settles it (0.24.1;
   runbook 10). Many ClickHouse servers need that grant: the first real
   install did.
+- **A poll a device did not answer**, until it is three intervals old: the
+  driver repeats the last values. Its log names each failed read, but also
+  every point a controller does not have, so the lines do not say which
+  polls failed whole.
+- **Who restarted VOLTTRON.** By hand or by itself reads the same.
 - **The controllers and the network between them and a node.** Device
   health on *Data quality* and *Data sources* is where that shows.
 - **The browser.** Page times are the server's. A slow chart on a slow
@@ -274,8 +327,9 @@ Author's calls, all of them.
 
 - Email or any notice outside Plenum (decided against for now; built in
   0.25.0, [`alerts.md`](alerts.md)).
-- A node's own VOLTTRON figures (the message bus's backlog is the likely
-  one), once a node carries a whole building.
+- A node's own VOLTTRON figures, once a node carries a whole building
+  (built in 0.48.2, from its processes and its log; the message bus's
+  backlog is not among them).
 - Publishing the weekly figures to the data foundation, for an owner who
   wants them beside the data.
 - Long-term route times: the Pages table is the last 24 hours, or the last

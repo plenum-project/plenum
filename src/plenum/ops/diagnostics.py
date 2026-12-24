@@ -28,7 +28,7 @@ from typing import Any
 import psycopg
 
 from plenum import __version__, machine
-from plenum.ops import jobs, model_stamp
+from plenum.ops import jobs, model_stamp, node_watch
 from plenum.ops import publish as publish_ops
 from plenum.ops.mechanical import _BUILDINGS
 from plenum.ops.results import Result
@@ -78,6 +78,15 @@ LINES = (
         10080,
     ),
     LineDef("connections", "Postgres connections in use", 80, "%", 1, 100),
+    LineDef("late", "Polls late or missed at a node, over an hour", 10, "%", 1, 100),
+    LineDef(
+        "restarts",
+        "Restarts and stalls at a node in 24 hours, besides Plenum's own, more than",
+        2,
+        "times",
+        0,
+        1000,
+    ),
 )
 _LINE = {d.key: d for d in LINES}
 _SETTING = "diagnostics.line."
@@ -609,6 +618,9 @@ def collect(
             figures += _postgres_figures(cur, now)
             figures += _model_figures(cur, now, fresh_min)
         conn.rollback()
+        with conn.cursor() as cur:
+            figures += node_watch.count(cur, now)
+        conn.commit()
         configured = store is not None or publish_ops.store_settings(conn).configured
         if configured:
             opened = None
@@ -640,6 +652,7 @@ def collect(
                 cur.execute(
                     "delete from page_time where hour < %s", (now - dt.timedelta(days=PAGE_DAYS),)
                 )
+                node_watch.forget(cur, now)
         conn.commit()
         result.figures = len(figures)
         return result
@@ -719,7 +732,8 @@ def report_from_node(
 ) -> dict:
     """What `plenum-node-sync` sends about its own machine each minute: the
     version of the Plenum packages on it and `plenum.machine.read()`'s
-    figures. A node reports on itself only, by its token."""
+    figures, and from 0.48.2 what its VOLTTRON is doing (`node_watch`). A node
+    reports on itself only, by its token."""
     from plenum.ops import credentials as credential_ops
     from plenum.ops.node_sync import _refused
 
@@ -747,10 +761,15 @@ def report_from_node(
             }
     with conn.cursor() as cur:
         try:
-            _tid, nid, _code = credential_ops.node_for_token(cur, token)
+            _tid, nid, code = credential_ops.node_for_token(cur, token)
         except credential_ops.Denied:
             _refused(conn, peer)
             raise
+        if isinstance(report.get("volttron"), dict):
+            now = dt.datetime.now(dt.UTC)
+            said = kept["volttron"] = node_watch.record(cur, nid, report["volttron"], now)
+            if "skipped" in said:
+                _write(cur, now, [(f"node:{code}", "polls_skipped", said["skipped"])])
         cur.execute(
             "insert into node_report (node_id, reported_at, version, figures) "
             "values (%s, now(), %s, %s) on conflict (node_id) do update set "
@@ -830,10 +849,62 @@ def _job_states(cur: psycopg.Cursor) -> dict[str, _JobState]:
     return out
 
 
+def _node_warnings(
+    nodes: list[node_watch.NodeState],
+    on_time: dict[str, float],
+    now: dt.datetime,
+    line: dict[str, float],
+) -> list[Warning]:
+    """What is wrong with VOLTTRON itself on each node. A node that has
+    stopped reporting has its own warning, and what it said last is old."""
+    out: list[Warning] = []
+    for n in nodes:
+        m = f"node:{n.code}"
+        fresh = n.fresh(now, line["stale_min"])
+        down = [s for s in n.down() if now - s.missing_since >= node_watch.DOWN] if fresh else []
+        for s in down:
+            out.append(
+                Warning(
+                    f"{m}/down:{s.name}",
+                    f"the {node_watch.service_name(s.name)} on node {n.code} has not been "
+                    f"running for {_ago((now - s.missing_since).total_seconds())}",
+                )
+            )
+        if n.stalled_since and fresh:
+            out.append(
+                Warning(
+                    f"{m}/stalled",
+                    f"node {n.code} is stalled: its driver is running, and no reading has come "
+                    f"from any of its devices for {_ago((now - n.stalled_since).total_seconds())}",
+                )
+            )
+        late = 100 - on_time.get(m, 100.0)
+        # stopped or stalled says it already
+        if late > line["late"] and not down and not n.stalled_since:
+            out.append(
+                Warning(
+                    f"{m}/late",
+                    f"{late:.0f}% of the polls on node {n.code} were late or missed "
+                    "in the last hour",
+                )
+            )
+        _mine, others, stalls = n.restarts()
+        if others + stalls > line["restarts"]:
+            out.append(
+                Warning(
+                    f"{m}/restarts",
+                    f"VOLTTRON on node {n.code} restarted or stalled {others + stalls} times in "
+                    "24 hours, besides the restarts Plenum made for new settings",
+                )
+            )
+    return out
+
+
 def _warnings(
     cur: psycopg.Cursor, now: dt.datetime, line: dict[str, float], states: dict[str, _JobState]
 ) -> list[Warning]:
     out: list[Warning] = []
+    on_time: dict[str, float] = {}  # node -> the share of its polls on time
     cur.execute(
         "select machine, key, min(value), max(value), count(*), "
         "(array_agg(value order by at desc))[1] from diag_sample "
@@ -874,6 +945,9 @@ def _warnings(
             )
         elif m == "plenum" and key == "quiet_devices" and latest > 0:
             out += _device_warnings(cur, now, line["fresh_min"])
+        elif m.startswith("node:") and key == "on_time":
+            on_time[m] = latest
+    out += _node_warnings(node_watch.states(cur, now), on_time, now, line)
     cur.execute(
         "select n.code, r.reported_at from node_report r "
         "join acquisition_node n on n.id = r.node_id where r.reported_at < %s order by n.code",
@@ -1132,6 +1206,118 @@ def _devices_block(
     )
 
 
+def _volttron_group(
+    cur: psycopg.Cursor,
+    s: _Series,
+    n: node_watch.NodeState,
+    now: dt.datetime,
+    line: dict[str, float],
+    warned: set[str],
+) -> Group:
+    """One node's VOLTTRON: its polls, its processes, its last restarts."""
+    m = f"node:{n.code}"
+    g = Group(f"Node {n.code}" + (f" ({n.label})" if n.label and n.label != n.code else ""))
+    said = n.said or {}
+    if n.said is None:
+        g.note = (
+            "This node does not say how its VOLTTRON is doing yet, so polls its driver "
+            "skipped, restarts and stalls are not known. It does once its "
+            "plenum-node-credentials package is 0.48.2 or later and plenum-node-sync has "
+            "been restarted."
+        )
+    elif not n.fresh(now, line["stale_min"]):
+        g.note = f"This node last reported {_when(n.reported_at, now)}; what is below is from then."
+    g.warn = any(w.startswith((f"{m}/down:", f"{m}/stalled", f"{m}/restarts")) for w in warned)
+    h = node_watch.hour(cur, m, now)
+    share = s.get(m, "on_time")
+    if h.skipped is not None:
+        skipped = _count(h.skipped)
+    else:
+        skipped = "not known" + (f": {said['log_error']}" if said.get("log_error") else "")
+    note = (
+        "A poll is on time when the driver did not skip it and its readings were stored within "
+        "two minutes. Storing new settings stops the driver for a moment, which costs a poll "
+        "or two. A device silent for an hour is not counted: Device health shows it."
+    )
+    driver = said.get("driver_version")
+    if driver and driver not in node_watch.CHECKED_DRIVERS and h.skipped is not None:
+        note += (
+            f" Plenum has not been checked against platform driver {driver}: "
+            "it may log skipped polls in other words, and they would not be counted."
+        )
+    g.blocks.append(
+        Block(
+            "Polls",
+            [
+                Row(
+                    "On time, the last hour",
+                    "not known yet" if share is None else f"{share:.1f}%",
+                    f"{m}/late" in warned,
+                ),
+                Row(
+                    "Rounds of readings, the last hour",
+                    f"{_count(h.got)} came of {_count(h.due)} due" if h.due else "none due",
+                ),
+                Row("Polls the driver skipped, the last hour", skipped),
+            ],
+            s.chart(m, "on_time", "Polls on time", "%", 100 - line["late"], 100),
+            note=note,
+        )
+    )
+    if n.said is None:
+        return g
+    rows = []
+    if said.get("version") or driver:
+        rows.append(
+            Row("Version", f"{said.get('version') or 'not known'}, driver {driver or 'not known'}")
+        )
+    if said.get("services_error"):
+        rows.append(Row("Processes", said["services_error"]))
+    elif not n.services:
+        rows.append(Row("Processes", "no VOLTTRON is running here as plenum-node-sync's user"))
+    down = {x.name for x in n.down()}
+    for x in n.services:
+        if x.missing_since is None:
+            text = f"running for {_ago((now - x.started_at).total_seconds())}"
+        elif x.name.startswith(node_watch.PROXY) and x.name not in down:
+            continue  # nothing is read through it, or its driver is down
+        else:
+            text = f"not running for {_ago((now - x.missing_since).total_seconds())}"
+        rows.append(Row(node_watch.service_name(x.name), text, f"{m}/down:{x.name}" in warned))
+    mine, others, stalls = n.restarts()
+    rows += [
+        Row("Restarts in 24 hours", str(others), f"{m}/restarts" in warned),
+        Row("Restarts by Plenum, for new settings", str(mine)),
+        Row("Stalls in 24 hours", str(stalls), f"{m}/stalled" in warned),
+    ]
+    g.blocks.append(
+        Block(
+            "Processes",
+            rows,
+            s.chart(m, "restarts", "Restarts and stalls in 24 hours", "count"),
+            note="A stall is the driver running while nothing comes from any device. Plenum "
+            "cannot tell a restart someone made by hand from one VOLTTRON made itself. "
+            "Restarts within one minute count once.",
+        )
+    )
+    if n.latest:
+        g.blocks.append(
+            Block(
+                "Latest restarts and stalls",
+                [
+                    Row(
+                        _when(e.at, now),
+                        f"{node_watch.service_name(e.service)} "
+                        + ("stalled" if e.kind == "stall" else "restarted")
+                        + (" by Plenum, for new settings" if e.by_plenum else ""),
+                    )
+                    for e in n.latest
+                ],
+            )
+        )
+    return g
+
+
 def _machine_blocks(
     s: _Series, m: str, line: dict[str, float], warned: set[str], detail: dict | None = None
 ) -> list[Block]:
@@ -1338,6 +1524,19 @@ def report(
             "the database, not for the machine under it."
         )
         r.sections.append(machines)
+
+        # --- VOLTTRON nodes (0.48.2)
+        watched = node_watch.states(cur, now)
+        if watched:
+            r.sections.append(
+                Section(
+                    "nodes",
+                    "VOLTTRON nodes",
+                    [_volttron_group(cur, s, n, now, line, warned) for n in watched],
+                    note="Whether the VOLTTRON that polls the devices is keeping up, and "
+                    "whether it stays up.",
+                )
+            )
 
         # --- Stores
         stores = Section("stores", "Stores")

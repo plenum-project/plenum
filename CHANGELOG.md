@@ -5,6 +5,31 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.48.2
+
+Diagnostics says whether VOLTTRON itself is keeping up on each node, and
+whether it stays up. Until now Plenum saw only what follows when it does
+not: a device gone quiet, a building behind.
+
+- **New section, VOLTTRON nodes**, one group a node.
+- **Polls on time:** the share of the node's polls on time over the last
+  hour, with a chart over 24 hours and week by week. It counts the readings
+  that did not come and the polls the node's driver skipped because it was
+  running behind. Those skips were invisible before: the driver goes on
+  sending a device's last values on time for three poll intervals.
+- **Processes:** the VOLTTRON platform, its agents and the BACnet or Modbus
+  proxy, how long each has run, and the restarts and stalls of the last 24
+  hours. Restarts Plenum makes to store new settings are counted apart.
+- **New warnings,** on the page, on Home and in alerts: more than 10% of a
+  node's polls late or missed in an hour; a VOLTTRON process not running for
+  five minutes; a node whose driver runs and reads nothing; more than two
+  restarts or stalls in 24 hours. The 10% and the two are yours to move,
+  under **Warning lines**.
+- `plenum diagnostics` and the `diagnostics` tool for assistants show it too.
+- **On each node** the new `plenum_node_credentials` package is needed for
+  the skipped polls, processes, restarts and stalls. Without it the page
+  counts readings only, and says so.
+
 ## 0.48.1
 
 A building's devices are in the data foundation: which controllers, drives

@@ -5429,3 +5429,23 @@ got there.
   - **Device names are not in `lookup`.** Many are named as the equipment
     they control, and a name typed for the equipment would then match two
     things.
+
+- **0.48.2: Diagnostics watches VOLTTRON itself (2026-12-24).** Asked for by
+  the owner: VOLTTRON is the part of Plenum it did not write, and nothing
+  said how it was performing. Two signs matter for whether it can be relied
+  on: polls that slip as a node fills up, and restarts or stalls that keep
+  coming back.
+  - **From outside, not over the message bus.** Processes from `/proc`,
+    skipped polls from the driver's log, readings from Postgres. Asking the
+    driver over the bus would add load to what is being watched and go
+    silent when it is stuck. The cost is relying on the words of a log line;
+    the page says when the driver is a version not checked.
+  - **Readings alone were not enough.** The driver repeats a device's last
+    values with the current time for three intervals, so readings that come
+    on time do not show that a poll was made.
+  - **A device silent for an hour does not count against a node.** Dead
+    controllers are Device health's; this figure is about VOLTTRON.
+  - **Plenum's own restarts are counted apart**, or every new point bound
+    would read as trouble.
+  - **Not done:** watching the VOLTTRON project's releases and issues. That
+    is not something an install measures.
