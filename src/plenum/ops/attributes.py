@@ -174,6 +174,12 @@ def typed_value(d: AttributeDef | None, value: Any) -> Any:
     return typed
 
 
+# what a design schedule writes that means something else elsewhere: to a BACnet
+# device "tons" is a mass, so it is not a spelling on the unit list. Read only
+# for a fact that is itself a power.
+_SCHEDULE_SPELLINGS = {"power": {"ton": "tonref", "tons": "tonref"}}
+
+
 def fact_unit(cur: psycopg.Cursor, d: AttributeDef | None, unit: str | None) -> str | None:
     """The unit a value of this fact is recorded in (0.49.0): the one given, in
     the unit list's own spelling, else the fact's. A fact whose own unit is on
@@ -194,6 +200,7 @@ def fact_unit(cur: psycopg.Cursor, d: AttributeDef | None, unit: str | None) -> 
     own = cur.fetchone()
     if own is None:  # the fact's unit is the site's own word: nothing to hold another against
         return given
+    given = _SCHEDULE_SPELLINGS.get(own[1], {}).get(given.lower(), given)
     cur.execute(
         "select u.symbol, u.quantity from unit u where u.symbol = resolve_unit(%s)", (given,)
     )

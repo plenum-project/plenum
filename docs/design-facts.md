@@ -135,7 +135,7 @@ The quantity kind is QUDT's (`http://qudt.org/vocab/quantitykind/…`).
 
 Notes:
 
-- `tonref` is a ton of refrigeration (`ton` and `tons` are read as it);
+- `tonref` is a ton of refrigeration (a design fact reads `ton` and `tons` as it);
   `kBTU/h` is a thousand BTU per hour (`MBH`); `ftH₂O` is a foot of water
   (`ft wc`, `ft head`).
 - Condenser water supply is the water a tower sends to the condenser;

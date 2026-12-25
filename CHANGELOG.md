@@ -35,7 +35,8 @@ tool or a simulation that reads one Plenum can read another.
   already defined one of the standard names keeps its label, unit and
   values.
 - New units: feet of water and meters of water (pump head), kW per ton.
-  `ton`, `tons`, `MBH` and `bhp` are now read as units.
+  `MBH` and `bhp` are now read as units, and a design fact reads `tons` as
+  tons of refrigeration.
 - Not in this release: connections to the tools themselves, and converting
   values to one unit system.
 

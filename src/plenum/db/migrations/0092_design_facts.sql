@@ -63,7 +63,8 @@ select unit_key(k), s from (values
     ('meters of water', 'mH₂O'), ('meter of water', 'mH₂O'),
     ('kW/ton', 'kW/ton'), ('kW/TR', 'kW/ton'), ('kW per ton', 'kW/ton'),
     ('kilowatts per ton', 'kW/ton'),
-    ('ton', 'tonref'), ('tons', 'tonref'), ('TR', 'tonref'),
+    -- not `ton` or `tons`: to a BACnet device a ton is a mass. A design fact that is a
+    -- power reads them as tons of refrigeration itself (ops/attributes.py)
     ('MBH', 'kBTU/h'), ('hp', 'hp'), ('bhp', 'hp')
 ) as a(k, s)
 where exists (select 1 from unit u where u.symbol = a.s)

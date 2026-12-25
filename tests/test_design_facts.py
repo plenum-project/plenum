@@ -110,6 +110,8 @@ def test_a_value_takes_another_unit_of_the_same_kind_and_no_other(demo):
     # a metric site says kW, however it spells it; the unit is kept with the value
     r = ops.set_attribute(demo, "CH-1", "design_cooling_capacity", "1758", "kilowatts", commit=True)
     assert r.ok and _facts(demo, "CH-1")["design_cooling_capacity"] == (1758, "kW")
+    tons = ops.set_attribute(demo, "CH-1", "design_cooling_capacity", "500", "tons")
+    assert tons.ok and tons.after["unit"] == "tonref"  # a ton here is a ton of refrigeration
     wrong = ops.set_attribute(demo, "CH-1", "design_cooling_capacity", "500", "gpm", commit=True)
     assert not wrong.ok and "unit of air or liquid flow" in wrong.problems[0]
     unknown = ops.set_attribute(demo, "CH-1", "design_cooling_capacity", "500", "furlongs")
