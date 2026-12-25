@@ -784,6 +784,12 @@ ATTRIBUTE = Table(
     "(a room's area, a building's address) is not repeated here. An equipment's facts are "
     "here, joined on entity_id = equipment.equipment_id: manufacturer, model_number, "
     "serial_number, asset_tag, installation_date, commissioning_date, and control_type. "
+    "An equipment's design facts are here too, under the same key at every site, a number "
+    "with its unit: design_cooling_capacity, design_heating_capacity, design_airflow, "
+    "design_flow, design_head, motor_power, rated_power_input, design_cop, and the design "
+    "flows and temperatures of each type (keys beginning design_ or rated_). A site may "
+    "record one in another unit of the same kind (kW or tons), so read unit with the "
+    "value; no row means it has not been recorded. "
     "control_type says how an equipment is controlled: 'BAS', or 'None (mechanical)' for a "
     "device with no controller (a venturi valve set by a screw), which is why it has no "
     "points. No control_type row means it has not been said.",

@@ -35,6 +35,15 @@ how a later release of the standard is taken.
   air handler feeds a box, the 223 file says the air handler is connected
   to the box. The Brick side of the file keeps the link on the fan, as
   recorded.
+- **Writes an equipment's design facts as 223 properties** (0.49.0). 223
+  has no named property for a design capacity or a rated power: it says one
+  as a `QuantifiableProperty` of the equipment with a fixed value
+  (`s223:hasValue`), a unit, a quantity kind, and aspects that say what the
+  value is: `Aspect-Nominal` for a design value, `Aspect-Rated` for a
+  nameplate one, with `Aspect-Maximum` or `Aspect-Minimum` where it is a
+  limit. The property's IRI is the equipment's with the fact's key after
+  it (`…/design_cooling_capacity`), the same in every model.
+  [`design-facts.md`](design-facts.md) lists the facts.
 - **Checks a building against 223's own rules**, on the Model check
   page or with `plenum s223 check`.
 - **Publishes what it knows.** In the data foundation, `relationship` has a

@@ -487,6 +487,14 @@ An equipment with no points and `control_type = 'None (mechanical)'` has no
 controller and never will have points; one with no points and no
 `control_type` row is simply not connected yet.
 
+An equipment's design facts are rows here as well (0.49.0), under the same
+`key` at every site: `design_cooling_capacity`, `design_airflow`,
+`design_flow`, `design_head`, `motor_power` and the rest
+([`design-facts.md`](design-facts.md) lists them by type). Each is a
+`value_number` with its `unit`. A site may record one in another unit of
+the same kind (kW or tons, L/s or cfm), so read `unit` with the value. A
+fact nobody recorded has no row.
+
 ### Reserved
 
 Designed in outline so that nothing above is redone; empty until built.

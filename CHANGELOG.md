@@ -5,6 +5,40 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.49.0
+
+Each type of equipment has a standard set of design facts: how it was meant
+to run. They are named the same at every site, so an analysis, a design
+tool or a simulation that reads one Plenum can read another.
+
+- **Design facts on each type**, under **Design** in an equipment's Facts.
+  A chiller has its design cooling capacity, COP, kW per ton, chilled and
+  condenser water flows and temperatures, and rated power input. A pump has
+  its design flow, head, motor power, efficiency and speed. Boilers,
+  cooling towers, fans, air handlers, terminal units, coils, heat
+  exchangers, heat pumps, motors, drives, tanks, humidifiers and
+  transformers have theirs. About fifty in all:
+  [`docs/design-facts.md`](docs/design-facts.md).
+- **Empty is fine.** Fill in what is known. Nothing is made up.
+- **Each has a unit** (tons, cfm, gal/min, °F). A value can be recorded in
+  another unit of the same kind, such as kW for tons or L/s for cfm, and
+  the unit is kept with the value. A unit of another kind is refused.
+  Plenum does not convert between units.
+- **A design schedule loads as a table**, one row per equipment, a column
+  per fact. A header can end with its unit in brackets:
+  `Design airflow (L/s)`.
+- **Published** in the data foundation's `attribute` table, with the unit.
+- **Written to ASHRAE 223** as properties of the equipment, each with its
+  value, unit, quantity kind, and whether it is a design value or a
+  nameplate one.
+- A site still adds facts of its own with **Add a fact…**. A site that had
+  already defined one of the standard names keeps its label, unit and
+  values.
+- New units: feet of water and meters of water (pump head), kW per ton.
+  `ton`, `tons`, `MBH` and `bhp` are now read as units.
+- Not in this release: connections to the tools themselves, and converting
+  values to one unit system.
+
 ## 0.48.2
 
 Diagnostics says whether VOLTTRON itself is keeping up on each node, and

@@ -49,7 +49,13 @@ from typing import Any
 
 import psycopg
 
-from plenum.ops.attributes import AttributeDef, _ancestors_curies, equipment_defs, typed_value
+from plenum.ops.attributes import (
+    AttributeDef,
+    _ancestors_curies,
+    equipment_defs,
+    fact_unit,
+    typed_value,
+)
 from plenum.ops.edit import OPERATOR, Ambiguous, _log
 from plenum.ops.mechanical import (
     _COLL,
@@ -131,6 +137,7 @@ class EquipmentImportResult(Result):
     source_ref: str | None = None
     columns: dict[str, str] = field(default_factory=dict)  # canonical -> the header used
     attribute_columns: dict[str, str] = field(default_factory=dict)  # fact key -> the header used
+    attribute_units: dict[str, str] = field(default_factory=dict)  # fact key -> its header's unit
     source: str | None = None  # where the table's facts are said to come from
     ignored_columns: list[str] = field(default_factory=list)
     table_rows: int = 0
@@ -156,6 +163,10 @@ class EquipmentImportResult(Result):
 
 def _norm(header: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[_\-]+", " ", header.strip().lower()))
+
+
+# "Design airflow (L/s)", "design_flow [gal/min]": a fact's header that says its unit
+_WITH_UNIT = re.compile(r"^(.*\S)\s*[(\[]\s*([^()\[\]]+?)\s*[)\]]$")
 
 
 def _read(file: str | Path) -> tuple[list[str], list[dict[str, str]]]:
@@ -223,15 +234,32 @@ def _map_columns(
                 mapping[col] = by_norm[_norm(candidate)]
                 break
     taken = set(mapping.values()) | set(facts.values())
+    # a header that ends with a unit in brackets is the fact before the brackets, in that unit
+    with_unit: dict[str, tuple[str, str]] = {}
+    for h in reversed(header):
+        m = _WITH_UNIT.match(h)
+        if m and _norm(h) not in {_norm(c) for d in defs.values() for c in (d.key, d.label)}:
+            with_unit[_norm(m.group(1))] = (h, m.group(2))
+    units: dict[str, str] = {}
+    for key, h in facts.items():  # a column named in `columns` says its unit the same way
+        m = _WITH_UNIT.match(h)
+        if m and _norm(h) not in (_norm(key), _norm(defs[key].label)):
+            units[key] = m.group(2)
     for key, d in defs.items():
         if key in facts:
             continue
         for candidate in (key, d.label):
             h = by_norm.get(_norm(candidate))
+            unit = None
+            if h is None or h in taken:
+                h, unit = with_unit.get(_norm(candidate), (None, None))
             if h is not None and h not in taken:
                 facts[key] = h
                 taken.add(h)
+                if unit:
+                    units[key] = unit
                 break
+    result.attribute_units = units
     result.columns = mapping
     result.attribute_columns = facts
     result.ignored_columns = [h for h in header if h not in taken]
@@ -501,7 +529,8 @@ class _Builder:
         """Is this fact one for equipment of that class?"""
         if curie not in self.ancestors:
             self.ancestors[curie] = set(_ancestors_curies(self.cur, curie)) | {curie}
-        return bool(self.ancestors[curie] & set(d.applies_to))
+        mine = self.ancestors[curie]
+        return bool(mine & set(d.applies_to)) and not mine & set(d.not_for)
 
     def fact(self, eid: str, key: str, value: Any, unit: str | None) -> bool:
         """Record a fact from this table's source -> was it new or changed?"""
@@ -776,6 +805,7 @@ def _build(
     conn.rollback()
     mapping = _map_columns(header, columns, result, defs)
     facts = dict(result.attribute_columns)  # fact key -> header
+    units = dict(result.attribute_units)  # fact key -> the unit its header gives
     fill = {}
     for col, value in (defaults or {}).items():
         if col not in COLUMNS and col not in defs:
@@ -960,7 +990,12 @@ def _build(
                     except ValueError as exc:
                         rr.problems.append(f"{key}: {exc}")
                         continue
-                    if typed is not None and build.fact(eid, key, typed, d.unit):
+                    try:
+                        unit = fact_unit(build.cur, d, units.get(key))
+                    except ValueError as exc:
+                        rr.problems.append(f"{key}: {exc}")
+                        continue
+                    if typed is not None and build.fact(eid, key, typed, unit):
                         rr.attributes += 1
                         result.attributes += 1
                         changed = True
@@ -1044,8 +1079,10 @@ def equipment_table_template() -> dict[str, Any]:
             "exhaust_feeds": "what the partner feeds (the exhaust fan); several separated by ;",
             "exhaust_historian_id": "the partner's own Historian ID, if it has one",
             "(a fact)": "any other column headed with a fact's key or label (model_number, "
-            "Manufacturer, Asset tag, Control; attribute_defs('brick:Equipment') lists them) "
-            "is recorded on the equipment",
+            "Manufacturer, Asset tag, Control, and the design facts of its type: Design "
+            "airflow, Design cooling capacity, Motor power; attribute_defs('<class>') lists "
+            "them) is recorded on the equipment. A design fact is in its own unit unless the "
+            "header ends with another in brackets: 'Design airflow (L/s)'",
         },
         "separator": ";",
     }

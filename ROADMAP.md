@@ -34,6 +34,12 @@ brought is in [`CHANGELOG.md`](CHANGELOG.md); how the plan got here is in
   back out. Next: drawing and correcting connections on the page, and
   matching a file's points where it names no BACnet object.
   [`docs/ashrae-223.md`](docs/ashrae-223.md) says what is covered today.
+- **Design and simulation tools.** 0.49.0 gives each type of equipment a
+  standard set of design facts (capacity, design flows and temperatures,
+  motor power), published and written to 223
+  ([`docs/design-facts.md`](docs/design-facts.md)). Next: examples that
+  hand a tool what it needs from a Plenum, such as measured data to
+  calibrate an energy model, or a system model's parameters.
 - **An easier first run.** `docker compose up` starts Plenum, Postgres and
   the sample building in containers ([`docs/docker.md`](docs/docker.md)).
   Next: a package on PyPI.

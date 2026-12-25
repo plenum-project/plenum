@@ -38,7 +38,9 @@ def test_defs_follow_the_class_and_its_ancestors(db):
     for d in ops.attribute_defs(db).defs:
         # ... but one: how an equipment is controlled is in none of them (0044)
         assert d.origin == "plenum", d.key
-        assert d.brick_property or d.haystack_tag or d.key == "control_type", d.key
+        # ... and a design fact (0.49.0), said in ASHRAE 223 by quantity kind and aspect
+        said = d.brick_property or d.haystack_tag or d.aspects
+        assert said or d.key == "control_type", d.key
     tz = next(d for d in ops.attribute_defs(db, "rec:Building").defs if d.key == "tz")
     assert tz.brick_property is None and tz.haystack_tag == "tz"
 

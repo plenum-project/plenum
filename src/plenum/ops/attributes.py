@@ -40,6 +40,9 @@ class AttributeDef:
     grp: str
     ordinal: int
     origin: str
+    quantity_kind: str | None = None  # the QUDT quantity kind a number is, as its IRI
+    aspects: list[str] = field(default_factory=list)  # ASHRAE 223 aspects: Nominal, Rated…
+    not_for: list[str] = field(default_factory=list)  # classes under applies_to it leaves out
     choices: list[str] | None = None  # a standard list the value must come from
 
 
@@ -49,7 +52,8 @@ class AttributeDefsResult(Result):
 
 
 _DEF_COLS = (
-    "key, label, datatype, unit, applies_to, brick_property, haystack_tag, grp, ordinal, origin"
+    "key, label, datatype, unit, applies_to, brick_property, haystack_tag, grp, ordinal, origin, "
+    "quantity_kind, aspects, not_for"
 )
 
 
@@ -90,8 +94,8 @@ def defs_for(cur: psycopg.Cursor, curie: str | None) -> list[AttributeDef]:
         classes = _ancestors_curies(cur, curie) or [curie]
         cur.execute(
             f"select {_DEF_COLS} from attribute_def where applies_to && %s::text[] "  # noqa: S608
-            "order by grp, ordinal, key",
-            (classes,),
+            "and not (not_for && %s::text[]) order by grp, ordinal, key",
+            (classes, classes),
         )
     defs = [AttributeDef(*row) for row in cur.fetchall()]
     choices = _choices(cur, [d.key for d in defs])
@@ -170,6 +174,39 @@ def typed_value(d: AttributeDef | None, value: Any) -> Any:
     return typed
 
 
+def fact_unit(cur: psycopg.Cursor, d: AttributeDef | None, unit: str | None) -> str | None:
+    """The unit a value of this fact is recorded in (0.49.0): the one given, in
+    the unit list's own spelling, else the fact's. A fact whose own unit is on
+    the list takes another unit of the same kind (kW for tons, L/s for cfm)
+    and no other, so a number is never kept under a unit that cannot be its.
+    A fact with no unit, or a key nobody defined, keeps what was given.
+    Raises ValueError."""
+    given = (unit or "").strip() or None
+    if d is not None and not d.unit and d.quantity_kind and given:
+        raise ValueError(f"{d.label} is a ratio and has no unit")
+    if d is None or not d.unit:
+        return given
+    if given is None:
+        return d.unit
+    cur.execute(
+        "select u.symbol, u.quantity from unit u where u.symbol = resolve_unit(%s)", (d.unit,)
+    )
+    own = cur.fetchone()
+    if own is None:  # the fact's unit is the site's own word: nothing to hold another against
+        return given
+    cur.execute(
+        "select u.symbol, u.quantity from unit u where u.symbol = resolve_unit(%s)", (given,)
+    )
+    row = cur.fetchone()
+    if row is None:
+        raise ValueError(f"{given!r} is not a unit Plenum knows ({d.label} is in {own[0]})")
+    if row[1] != own[1]:
+        raise ValueError(
+            f"{row[0]} is a unit of {row[1]}, and {d.label} is a {own[1]} (in {own[0]})"
+        )
+    return row[0]
+
+
 def equipment_defs(cur: psycopg.Cursor) -> list[AttributeDef]:
     """Every key that applies to equipment of some class: brick:Equipment's
     own, and any an owner defined for a class of equipment."""
@@ -219,7 +256,11 @@ def set_attribute(
         except ValueError as exc:
             result.problems.append(f"{key}: {exc}")
             return _finish(conn, result, commit)
-        unit = (unit or "").strip() or (d.unit if d else None)
+        try:
+            unit = fact_unit(cur, d, unit)
+        except ValueError as exc:
+            result.problems.append(f"{key}: {exc}")
+            return _finish(conn, result, commit)
         cur.execute(
             "select value, unit from attribute where entity_id = %s and key = %s "
             "and source_system = %s",
@@ -239,6 +280,13 @@ def set_attribute(
             result.after = {}
             _log(cur, eid, "clear_attribute", {key: result.before}, {}, by, note)
             return _finish(conn, result, commit)
+        if d is not None and d.grp == "design" and curie:
+            mine = set(_ancestors_curies(cur, curie)) | {curie}
+            if not mine & set(d.applies_to) or mine & set(d.not_for):
+                result.notes.append(
+                    f"{d.label} is a design fact of {', '.join(d.applies_to)}, which {name} "
+                    "is not: recorded all the same, and not shown as one of its fields"
+                )
         result.after = {"value": typed, "unit": unit}
         if prev and prev[0] == typed and prev[1] == unit:
             result.problems.append("unchanged")

@@ -38,7 +38,9 @@ def _facts(db, name, under="Building A"):
 def test_every_equipment_takes_the_asset_facts(site):
     db = site["db"]
     for cls in ("brick:Equipment", "brick:AHU", VAV, "brick:Variable_Air_Volume_Box_With_Reheat"):
-        assert {d.key for d in ops.attribute_defs(db, cls).defs} == EQUIPMENT_KEYS, cls
+        # (0.49.0: a class also has its design facts, apart from these)
+        defs = ops.attribute_defs(db, cls).defs
+        assert {d.key for d in defs if d.grp != "design"} == EQUIPMENT_KEYS, cls
     # a room does not, and an equipment takes none of a room's
     assert not EQUIPMENT_KEYS & {d.key for d in ops.attribute_defs(db, "rec:Room").defs}
     defs = {d.key: d for d in ops.attribute_defs(db, "brick:Equipment").defs}
