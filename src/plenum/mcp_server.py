@@ -367,15 +367,26 @@ its name: "B12 CH1"), beside `name` as stored, and `building_code`. Show
 the person `display_name` in such a list; give the tools `name` (as
 `Building/Name` when it repeats). Inside one building, names are bare.
 
-Design facts (0.45.0): how an equipment was designed to run (design
-airflow, cooling capacity, motor power) is a fact the site defines for
-itself: define_attribute(key, label, applies_to=[the class, or
-brick:Equipment], datatype="number", unit). Plenum ships no list of them;
-each site defines its own, so ask which the person uses before defining
-one. site_facts lists what the site defined; remove_attribute_def takes
-away one made by mistake (its values stay as undefined facts). A value is
-set with set_attribute; a whole schedule goes in as columns of
-import_equipment with the document as its `source`. A fact whose value is
+Design facts (0.49.0): how an equipment was designed to run is a set of
+standard facts of its type, the same keys at every site, so a design tool,
+a simulation or an analysis can rely on them: a chiller's
+design_cooling_capacity, design_cop and design water flows and
+temperatures; a pump's design_flow, design_head and motor_power; a fan's
+design_airflow and design_static_pressure; an air handler's design_airflow
+and design_minimum_outside_airflow; a box's design_cooling_maximum_airflow
+and design_minimum_airflow. attribute_defs('<the class>') lists the ones
+of a type, each with its unit, quantity kind and aspects (docs/
+design-facts.md has them all). Use the standard key when there is one;
+define_attribute is only for a fact that is on no list (site_facts lists
+those, remove_attribute_def takes away one made by mistake). A value is
+set with set_attribute, in the fact's unit unless `unit` gives another of
+the same kind (kW for tons, L/s for cfm; a unit of another kind is
+refused). A whole design schedule goes in as columns of import_equipment
+with the document as its `source`; a header may end with its unit in
+brackets, "Design airflow (L/s)". An empty field is fine: never make up a
+design value, and say where each came from. They are published in the
+attribute table and written to ASHRAE 223 as properties with their
+aspects. A fact whose value is
 a web address (https:// or http://) shows as a link on the screens. Plenum
 is not asset tracking software: the asset tag is made by the site's
 maintenance or asset system and recorded here as the asset_tag fact and/or
@@ -2009,6 +2020,10 @@ def build_server(
             "Stores, Size of the model, Freshness (how far behind the newest sample is, how "
             "many of the devices nodes poll are sending, and whether each came back after its "
             "node last took new settings), "
+            "VOLTTRON nodes (is the software that polls the devices keeping up and staying up: "
+            "the share of each node's polls on time over the last hour, polls its driver "
+            "skipped, its processes, restarts and stalls in 24 hours; read this first for 'how "
+            "is VOLTTRON doing' or when many devices of one node went quiet together), "
             "Jobs (the scheduled work: when each last ran, how long it took, whether it "
             "failed) and Pages (the web app's slowest routes). Each figure is a row with "
             "`label` and `text`; `warn` marks one over its line. `view` is `recent` (the "
@@ -2182,6 +2197,8 @@ def build_server(
             "`wiki` is the building's wiki page, published on its own. "
             "`points` is the building's point data (0.19.0): `never` until a person starts "
             "it, then `streaming` says whether its samples are being sent to the store, "
+            "`status` `changed` can also be a device added, renamed or given another address "
+            "(a building's devices are published with its points), "
             "`newest_sent` the newest sample there, `flowing` how many points are sending, "
             "`waiting` how many bound points are held because they were bound or changed in "
             "unit, kind or binding since the last publish (they send once a person publishes "
@@ -2436,7 +2453,10 @@ def build_server(
             "named as Mechanical names it: by id, by name, or 'Building/Name' when the name is "
             "in more than one building. Standard keys (see attribute_defs) are typed, and a "
             "key with a standard list takes one of its values (control_type: 'BAS' or 'None "
-            "(mechanical)'); any other key is stored as given. Provenance 'operator', and a "
+            "(mechanical)'); any other key is stored as given. A design fact "
+            "(design_cooling_capacity, design_flow, motor_power: attribute_defs of the class "
+            "lists them) is in its own unit unless `unit` gives another of the same kind (kW "
+            "for tons); a unit of another kind is refused. Provenance 'operator', and a "
             "reload does not overwrite it. An empty value clears the operator's entry. Facts "
             "for many equipment from a table go in with import_equipment and its `source`, "
             "not one call each. Dry run unless commit=true."
@@ -2464,9 +2484,10 @@ def build_server(
             "applies_to=[rec:Building,...], datatype, unit, haystack_tag). brick:Equipment in "
             "applies_to is every equipment; a class of equipment (brick:Valve) is only those. "
             "Check attribute_defs first: a fact Brick or REC already names is a standard key. "
-            "A design fact (design airflow, cooling capacity, motor power) is defined this way "
-            "for the class it belongs to, with datatype='number' and its unit; Plenum ships "
-            "none, each site defines its own. Values then go in with set_attribute, or a whole "
+            "The usual design facts (design airflow, cooling capacity, motor power) are "
+            "standard keys already (0.49.0): attribute_defs('<the class>') lists them, so "
+            "define one only when it is on no list, for the class it belongs to, with "
+            "datatype='number' and its unit. Values then go in with set_attribute, or a whole "
             "schedule as columns of import_equipment with its `source`. site_facts lists what "
             "the site defined. Dry run unless commit=true."
         ),
@@ -2504,7 +2525,11 @@ def build_server(
             "attribute_defs('brick:Equipment') is what every equipment takes: manufacturer, "
             "model_number, serial_number, asset_tag, installation_date, commissioning_date and "
             "control_type (how it is controlled: 'BAS', or 'None (mechanical)' for a device "
-            "with no controller, which is why it has no points)."
+            "with no controller, which is why it has no points). A class of equipment also "
+            "has its design facts (0.49.0): attribute_defs('brick:Chiller') adds "
+            "design_cooling_capacity, design_cop, the design water flows and temperatures and "
+            "rated_power_input, each with its unit, its QUDT quantity_kind and its ASHRAE 223 "
+            "aspects (Nominal for a design value, Rated for a nameplate one)."
         ),
     )
     @guard
@@ -2518,8 +2543,8 @@ def build_server(
             "Every fact this site defined for itself (not Plenum's standard keys), by class, with "
             "its datatype, unit and how many things have a value: the design facts (design "
             "airflow, capacity, motor power) a site adds to compare how equipment runs with how "
-            "it was designed. Plenum ships no list of design facts: each site defines its own "
-            "with define_attribute."
+            "it was designed, beyond the standard design facts Plenum has for each type "
+            "(attribute_defs of the class lists those)."
         ),
     )
     @guard
@@ -5093,7 +5118,9 @@ def build_server(
             "node or one group: address, poll interval, learned and bound point counts, last "
             "sample, and status (unknown | ok | fail | disabled, with why and since when — from "
             "polling when the device has bound points, else from its last ping or learn). This "
-            "is the Data sources page."
+            "is the Data sources page. For which devices a building has and which rooms each "
+            "serves, as published, read the tables `device` and `device_serves` with "
+            "query_store."
         ),
     )
     @guard

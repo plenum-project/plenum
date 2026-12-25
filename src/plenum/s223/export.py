@@ -14,6 +14,8 @@ model holds:
   unit, and where it is read from a BACnet device, the reference to it;
 - a sensor and the setpoint it is held to (0.44.0, `ops.setpoints`):
   `s223:hasSetpoint`;
+- an equipment's design facts (0.49.0, `_design`): each a quantifiable
+  property with its value, unit, quantity kind and aspects;
 - equipment that feeds equipment: `s223:connectedTo`, in the direction of flow, said on
   the unit when an end is a part inside one (see `_outside`).
 
@@ -26,9 +28,10 @@ the standard. The 223 check says what is absent.
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 
 import psycopg
-from rdflib import RDF, RDFS, BNode, Graph, Literal, Namespace, URIRef
+from rdflib import RDF, RDFS, XSD, BNode, Graph, Literal, Namespace, URIRef
 
 from plenum.s223.load import S223
 
@@ -241,8 +244,45 @@ def add_223(
                     g.add((ref, BACNET["object-name"], Literal(source_name)))
                 if prop and prop != "presentValue":
                     g.add((ref, BACNET["property-identifier"], Literal(prop)))
+        design = _design(g, cur, node, family, ns)
         _rest(g, cur, building, from_file, iris)
-    return {"typed": len(family), "untyped": untyped, **stored["counts"]}
+    return {"typed": len(family), "untyped": untyped, "design": design, **stored["counts"]}
+
+
+def _design(g: Graph, cur: psycopg.Cursor, node, family: dict, ns: Namespace) -> int:
+    """An equipment's design facts (0.49.0) -> how many were written. 223 has
+    no named property for a design capacity or a rated power: it says one as a
+    quantifiable property with a fixed value, a unit, a quantity kind and the
+    aspects that say what the value is (nominal for a design value, rated for
+    a nameplate one). The fact's name is the property's label and its key ends
+    the property's IRI, so a reader finds one the same way in every model."""
+    cur.execute(
+        """
+        select a.entity_id::text, a.key, d.label, a.value, u.qudt_iri, d.quantity_kind, d.aspects
+        from attribute_current a
+        join attribute_def d on d.key = a.key and d.grp = 'design'
+        left join unit u on u.symbol = coalesce(resolve_unit(a.unit), a.unit)
+        where jsonb_typeof(a.value) = 'number'
+        order by a.entity_id, d.ordinal, a.key
+        """
+    )
+    written = 0
+    for eid, key, label, value, unit, kind, aspects in cur.fetchall():
+        if family.get(eid) not in ("Equipment", "System"):
+            continue
+        p = ns[f"{eid}/{key}"]
+        g.add((node(eid), S223.hasProperty, p))
+        g.add((p, RDF.type, S223.QuantifiableProperty))
+        g.add((p, RDFS.label, Literal(label)))
+        g.add((p, S223.hasValue, Literal(format(Decimal(str(value)), "f"), datatype=XSD.decimal)))
+        # 223 wants a unit on every value: a ratio (a COP) is in QUDT's unit for no unit
+        g.add((p, QUDT.hasUnit, URIRef(unit or "http://qudt.org/vocab/unit/UNITLESS")))
+        if kind:
+            g.add((p, QUDT.hasQuantityKind, URIRef(kind)))
+        for aspect in aspects:
+            g.add((p, S223.hasAspect, S223[f"Aspect-{aspect}"]))
+        written += 1
+    return written
 
 
 def _stored(g: Graph, cur: psycopg.Cursor, building: str | None, node, family: dict) -> dict:

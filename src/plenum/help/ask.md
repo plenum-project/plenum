@@ -34,6 +34,7 @@ Ask refuses, before anything is sent, a query that would write, change a setting
 ## What it can and cannot answer
 
 - The model as published: buildings, rooms, equipment, meters, what serves what, zones and loops, and every point with its unit.
+- Devices: which ones a building has, their addresses, and which rooms each serves. Not whether a device is online: Ask can say when a value last came from it.
 - Point data: every sample the store holds, with any fill or exclusion a person made.
 - Alarms: the store keeps no list of alarms. Each sample carries the device's own flags (in alarm, fault, overridden, out of service), and that is what Ask can read.
 - Not in the store: who changed what in Plenum (Activity), Plenum's settings, and anything not yet published.

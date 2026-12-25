@@ -1026,6 +1026,7 @@ _ONE_ROW_PER = {
     "attribute": ("entity_id", "key"),
     "lookup": ("text_lower", "text_kind", "item_id"),
     "point": ("point_id",),
+    "device": ("device_id",),  # one with points in two buildings is published by both
 }
 
 
@@ -1073,7 +1074,7 @@ def _store_tables(cur: psycopg.Cursor) -> dict[str, list[dict[str, Any]]]:
     """What every table holds in the store: from what is kept, never the model."""
     out: dict[str, list[dict[str, Any]]] = {}
     for table in design.TABLES:
-        if table.name in ("serves", "building_total", "coverage", "publish_log"):
+        if table.name in ("serves", "building_total", "device_serves", "coverage", "publish_log"):
             continue
         rows = _kept(cur, table.name)
         if table.name == "point":
@@ -1097,6 +1098,9 @@ def _store_tables(cur: psycopg.Cursor) -> dict[str, list[dict[str, Any]]]:
     out["meter_measures"] = [r for r in out["meter_measures"] if r["measured_id"] in things]
     out["serves"] = publish_mechanical.serves(
         _kept(cur, publish_mechanical.NODE), _kept(cur, publish_mechanical.EDGE)
+    )
+    out["device_serves"] = publish_devices.serves(
+        out["point"], out["equipment"], out["entity"], out["serves"]
     )
     cur.execute(
         "select building_id::text, building_code, building_name, publish_no from publish "
@@ -1625,6 +1629,7 @@ def publish_changed(
 
 
 from plenum.ops import (  # noqa: E402 - they import this
+    publish_devices,
     publish_mechanical,
     publish_points,
     publish_utilities,

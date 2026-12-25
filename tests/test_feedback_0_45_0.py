@@ -56,28 +56,34 @@ def test_mech_loops_on_the_command_line(campus, capsys):  # noqa: F811
 def test_a_design_fact_is_defined_listed_and_removed(campus):  # noqa: F811
     db = campus["db"]
     r = ops.define_attribute(
-        db, "design_flow", "Design flow", ["brick:Chiller_Plant"], "number", "gpm", commit=True
+        db,
+        "design_plant_flow",
+        "Design plant flow",
+        ["brick:Chiller_Plant"],
+        "number",
+        "gpm",
+        commit=True,
     )
     assert r.committed, r.problems
     keys = {d.key for d in ops.attribute_defs(db, "brick:Chiller_Plant").defs}
-    assert "design_flow" in keys
-    assert "design_flow" not in {d.key for d in ops.attribute_defs(db, "brick:Pump").defs}
-    assert ops.set_attribute(db, campus["ch1"], "design_flow", "1200", commit=True).committed
+    assert "design_plant_flow" in keys
+    assert "design_plant_flow" not in {d.key for d in ops.attribute_defs(db, "brick:Pump").defs}
+    assert ops.set_attribute(db, campus["ch1"], "design_plant_flow", "1200", commit=True).committed
 
     facts = ops.site_facts(db).facts
-    f = next(x for x in facts if x.key == "design_flow")
+    f = next(x for x in facts if x.key == "design_plant_flow")
     assert f.unit == "gpm" and f.values == 1
     assert f.applies_to == [{"curie": "brick:Chiller_Plant", "label": "Chiller Plant"}]
     assert all(x.key != "manufacturer" for x in facts)  # Plenum's own are not listed
 
-    dry = ops.remove_attribute_def(db, "design_flow")
+    dry = ops.remove_attribute_def(db, "design_plant_flow")
     assert dry.ok and not dry.committed and dry.before["values"] == 1
     assert any("kept" in n for n in dry.notes)
-    assert ops.remove_attribute_def(db, "design_flow", commit=True).committed
-    assert "design_flow" not in {d.key for d in ops.attribute_defs(db).defs}
+    assert ops.remove_attribute_def(db, "design_plant_flow", commit=True).committed
+    assert "design_plant_flow" not in {d.key for d in ops.attribute_defs(db).defs}
     # the value stays, as a fact nobody defined
     eq = next(e for e in ops.mechanical(db).equipment if e.id == campus["ch1"])
-    assert eq.attributes["design_flow"]["value"] == 1200
+    assert eq.attributes["design_plant_flow"]["value"] == 1200
 
 
 def test_plenums_own_facts_cannot_be_removed(db):

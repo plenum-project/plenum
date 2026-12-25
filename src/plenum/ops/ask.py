@@ -631,6 +631,10 @@ The tables that matter most:
 - point: one row per point (what it is, its unit, its equipment or room in
   owner_id / owner_name / owner_kind). Points a building has now:
   removed_at IS NULL.
+- device: one row per device Plenum reads (controllers, drives, meters), with
+  its building and address; device_serves: what each device controls and the
+  rooms and zones it serves, already walked. Neither says whether a device is
+  online: the newest point_data of its points says when a value last came.
 - point_data: one row per sample (point_id, ts in UTC, val_num, val_bool,
   val_str, quality). It has no names: join point on point_id. It is large:
   always filter on point_id (through point) and a ts range, and aggregate

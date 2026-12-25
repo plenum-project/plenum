@@ -5,6 +5,89 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.49.0
+
+Each type of equipment has a standard set of design facts: how it was meant
+to run. They are named the same at every site, so an analysis, a design
+tool or a simulation that reads one Plenum can read another.
+
+- **Design facts on each type**, under **Design** in an equipment's Facts.
+  A chiller has its design cooling capacity, COP, kW per ton, chilled and
+  condenser water flows and temperatures, and rated power input. A pump has
+  its design flow, head, motor power, efficiency and speed. Boilers,
+  cooling towers, fans, air handlers, terminal units, coils, heat
+  exchangers, heat pumps, motors, drives, tanks, humidifiers and
+  transformers have theirs. About fifty in all:
+  [`docs/design-facts.md`](docs/design-facts.md).
+- **Empty is fine.** Fill in what is known. Nothing is made up.
+- **Each has a unit** (tons, cfm, gal/min, °F). A value can be recorded in
+  another unit of the same kind, such as kW for tons or L/s for cfm, and
+  the unit is kept with the value. A unit of another kind is refused.
+  Plenum does not convert between units.
+- **A design schedule loads as a table**, one row per equipment, a column
+  per fact. A header can end with its unit in brackets:
+  `Design airflow (L/s)`.
+- **Published** in the data foundation's `attribute` table, with the unit.
+- **Written to ASHRAE 223** as properties of the equipment, each with its
+  value, unit, quantity kind, and whether it is a design value or a
+  nameplate one.
+- A site still adds facts of its own with **Add a fact…**. A site that had
+  already defined one of the standard names keeps its label, unit and
+  values.
+- New units: feet of water and meters of water (pump head), kW per ton.
+  `MBH` and `bhp` are now read as units, and a design fact reads `tons` as
+  tons of refrigeration.
+- Not in this release: connections to the tools themselves, and converting
+  values to one unit system.
+
+## 0.48.2
+
+Diagnostics says whether VOLTTRON itself is keeping up on each node, and
+whether it stays up. Until now Plenum saw only what follows when it does
+not: a device gone quiet, a building behind.
+
+- **New section, VOLTTRON nodes**, one group a node.
+- **Polls on time:** the share of the node's polls on time over the last
+  hour, with a chart over 24 hours and week by week. It counts the readings
+  that did not come and the polls the node's driver skipped because it was
+  running behind. Those skips were invisible before: the driver goes on
+  sending a device's last values on time for three poll intervals.
+- **Processes:** the VOLTTRON platform, its agents and the BACnet or Modbus
+  proxy, how long each has run, and the restarts and stalls of the last 24
+  hours. Restarts Plenum makes to store new settings are counted apart.
+- **New warnings,** on the page, on Home and in alerts: more than 10% of a
+  node's polls late or missed in an hour; a VOLTTRON process not running for
+  five minutes; a node whose driver runs and reads nothing; more than two
+  restarts or stalls in 24 hours. The 10% and the two are yours to move,
+  under **Warning lines**.
+- `plenum diagnostics` and the `diagnostics` tool for assistants show it too.
+- **On each node** the new `plenum_node_credentials` package is needed for
+  the skipped polls, processes, restarts and stalls. Without it the page
+  counts readings only, and says so.
+
+## 0.48.1
+
+A building's devices are in the data foundation: which controllers, drives
+and meters it has, where each is on the network, and what each one serves.
+
+- **New table `device`:** one row per device Plenum reads, with its
+  building, name, group, maker and model where known, and its address both
+  whole and in parts (host, BACnet instance, network and address behind a
+  router, Modbus unit). A device none of whose points are used yet is listed
+  too, when the devices filed beside it say which building it is in.
+- **New table `device_serves`:** what each device controls or measures, and
+  the rooms and zones that serves, with every chain already walked. "Which
+  devices serve this room", "which serve the third floor" and "what is
+  touched if this one stops" are one filter each. A drive on a fan counts
+  for the rooms of the air handler the fan is a part of.
+- **Every point names its device:** `device_id` and `device_name` on `point`.
+- **Published with a building's point data;** there is no new button. The
+  buildings with devices show **streaming · changed** once after the
+  upgrade: publish them to fill the tables.
+- **Not in it: whether a device is online.** The tables say what is there.
+  When a value last came from a device is in `point_data`.
+- Ask and assistants connected over MCP are told of both tables.
+
 ## 0.48.0
 
 A light way in for any assistant, and a sturdier MCP server: an assistant

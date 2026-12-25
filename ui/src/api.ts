@@ -227,6 +227,8 @@ export type AttributeDef = {
   grp: string;
   ordinal: number;
   origin: "plenum" | "operator";
+  quantity_kind?: string | null; // the QUDT quantity kind a number is (0.49.0)
+  aspects?: string[]; // ASHRAE 223 aspects: Nominal for a design value, Rated for a nameplate one
   choices: string[] | null; // a standard list the value must come from
 };
 

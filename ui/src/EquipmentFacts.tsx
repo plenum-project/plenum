@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { api, type AttributeDef, type EditResult, type EquipmentFact, type SiteFact } from "./api";
 import FactValue, { isWebAddress } from "./FactValue";
 
@@ -61,8 +61,17 @@ export default function EquipmentFacts({
       <h3>Facts</h3>
       <table className="facts">
         <tbody>
-          {defs.map((d) => (
-            <Fact key={`${id}:${d.key}`} id={id} def={d} fact={have[d.key]} canEdit={canEdit} busy={busy} run={run} />
+          {defs.map((d, i) => (
+            <Fragment key={`${id}:${d.key}`}>
+              {d.grp === "design" && defs[i - 1]?.grp !== "design" ? (
+                <tr>
+                  <td colSpan={2} className="muted small" data-tip="how this type of equipment was meant to run. Named the same at every site; leave empty what is not known">
+                    Design
+                  </td>
+                </tr>
+              ) : null}
+              <Fact id={id} def={d} fact={have[d.key]} canEdit={canEdit} busy={busy} run={run} />
+            </Fragment>
           ))}
           {others.map((k) => (
             <tr key={k}>
@@ -266,6 +275,8 @@ function Fact({
         target: id,
         key: def.key,
         value: clears ? null : text.trim(),
+        // a value recorded in another unit of the same kind (kW for tons) stays in it
+        unit: clears ? undefined : (fact?.unit ?? undefined),
         commit: true,
       }),
     );
@@ -310,10 +321,15 @@ function Fact({
               disabled={!canEdit}
               aria-label={def.label}
               inputMode={def.datatype === "number" || def.datatype === "integer" ? "decimal" : undefined}
+              style={def.grp === "design" ? { width: 110 } : undefined}
               onChange={(e) => setText(e.target.value)}
             />
           )}
-          {def.unit ? <span className="muted">{def.unit}</span> : null}
+          {fact?.unit || def.unit ? (
+            <span className="muted" data-tip={fact?.unit && def.unit && fact.unit !== def.unit ? `recorded in ${fact.unit}; the field's own unit is ${def.unit}` : undefined}>
+              {fact?.unit || def.unit}
+            </span>
+          ) : null}
           {isWebAddress(value) && !changed ? (
             <a href={value.trim()} target="_blank" rel="noopener noreferrer" className="small" data-tip={value}>
               open

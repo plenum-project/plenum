@@ -5408,3 +5408,75 @@ got there.
   - **Not done:** a read-only address (`read_tool` covers the need), a
     typed result schema per tool, and OAuth sign-in (access tokens fit an
     install on the owner's own host).
+
+- **0.48.1: a building's devices are published (2026-12-23).** Asked for by
+  the owner: which devices a building has and which areas each serves is
+  worth having in the data foundation for troubleshooting, whatever watches
+  the network.
+  - **What is there, not whether it answers.** Plenum builds the list;
+    testing communication is another system's work. So no status, no last
+    seen, and nothing that would make a building read as changed by itself.
+  - **Part of the points area, not an area of its own.** A device is placed
+    by its points, and a fifth thing to publish per building is a cost to
+    the person for nothing gained. No migration.
+  - **The building is worked out and says how** (`building_from`). A device
+    not used yet is a gap worth seeing, so it is listed when its device path
+    places it, and left out when nothing does.
+  - **`device_serves` holds spaces, not equipment downstream.** The pairs of
+    equipment are in `serves`, and a second copy would be a second place to
+    look. It climbs from a part to its whole, since a drive's points are on
+    the fan and the rooms are linked to the air handler.
+  - **Device names are not in `lookup`.** Many are named as the equipment
+    they control, and a name typed for the equipment would then match two
+    things.
+
+- **0.48.2: Diagnostics watches VOLTTRON itself (2026-12-24).** Asked for by
+  the owner: VOLTTRON is the part of Plenum it did not write, and nothing
+  said how it was performing. Two signs matter for whether it can be relied
+  on: polls that slip as a node fills up, and restarts or stalls that keep
+  coming back.
+  - **From outside, not over the message bus.** Processes from `/proc`,
+    skipped polls from the driver's log, readings from Postgres. Asking the
+    driver over the bus would add load to what is being watched and go
+    silent when it is stuck. The cost is relying on the words of a log line;
+    the page says when the driver is a version not checked.
+  - **Readings alone were not enough.** The driver repeats a device's last
+    values with the current time for three intervals, so readings that come
+    on time do not show that a poll was made.
+  - **A device silent for an hour does not count against a node.** Dead
+    controllers are Device health's; this figure is about VOLTTRON.
+  - **Plenum's own restarts are counted apart**, or every new point bound
+    would read as trouble.
+  - **Not done:** watching the VOLTTRON project's releases and issues. That
+    is not something an install measures.
+
+- **0.49.0: standard design facts for equipment (2026-12-24).** Asked for by
+  the owner, looking ahead to design and simulation tools (an energy model,
+  a system model, a model-template library) reading a Plenum: such a tool
+  needs a chiller's design capacity or a pump's design flow under one name
+  wherever it runs. This reverses 0.45.0, which shipped no list and left
+  each site to define its own.
+  - **A fixed set per type, empty until filled.** About fifty facts, on the
+    classes they belong to. A site still adds its own for anything not
+    listed. Nothing is made up: a field nobody filled publishes no row.
+  - **Named by what the standards have.** Brick names four (cooling
+    capacity, rated power, voltage and current input), kept as each key's
+    property. ASHRAE 223 names none: it says a design value as a property
+    with a quantity kind and an aspect, so each key records both (`Nominal`
+    for a design value, `Rated` for a nameplate one, with `Maximum` or
+    `Minimum`), and the 223 export writes them that way. The key ends the
+    property's IRI, so a reader finds it in every model.
+  - **The unit is part of the fact, and a site is not held to one system.**
+    Each fact has a unit it is in when none is given. A value may be
+    recorded in another unit of the same kind and the unit stays with the
+    value; a unit of another kind is refused. Plenum does not convert: the
+    published row has the value, its unit, and through the unit list its
+    QUDT unit, which is what a reader converts from. A column holding every
+    value in one unit system was left for when a reader asks.
+  - **`not_for`.** Brick makes a coil a heat exchanger and a boiler a water
+    heater, so a fact of the class above would show on the class below
+    where it means nothing. A definition can now leave classes out.
+  - **Not done:** the connectors to the tools themselves; the Brick export
+    of these facts (it still writes area and height only); performance
+    curves, control sequences, and the geometry and envelope an energy
+    model needs, none of which Plenum holds.

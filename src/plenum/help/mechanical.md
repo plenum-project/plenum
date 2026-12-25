@@ -133,7 +133,7 @@ One row is one equipment. The columns, in any order:
 - exhaust_name, exhaust_type, exhaust_feeds: for a supply box that has an exhaust box. The row makes both. The rooms the supply box feeds feed the exhaust box, and the exhaust box feeds what exhaust_feeds names (the exhaust fan). If the exhaust boxes are named from the supply boxes (VAV-201 and EAV-201), tell the agent the rule and leave the column out.
 
 - Facts: any other column headed with a fact's name is recorded on the row's equipment: Manufacturer, Model, Serial number, Asset tag, Installed, Commissioned, Control. If your header reads differently ("Model #"), tell the agent which column it is. Tell the agent where the table came from (your maintenance system, a balancing report) and the facts are recorded as that source's. An exhaust box with its own asset tag or model gets a row of its own.
-- Design facts your site added (Design airflow, Design capacity) are columns too: a design schedule is one table, one row per equipment, with the schedule as its source.
+- Design facts (Design airflow, Design cooling capacity, Motor power, and any your site added) are columns too: a design schedule is one table, one row per equipment, with the schedule as its source. A column is in the fact's own unit unless its header ends with another in brackets: `Design airflow (L/s)`.
 
 Ask the agent for the template to get an empty table with these columns.
 
@@ -330,9 +330,31 @@ Select an equipment. Under **Facts** are the things worth knowing about it that 
 
 For many equipment at once, put the facts in the equipment table as columns (see "Many at once: a table").
 
-### Design facts: add a fact of your own
+### Design facts
 
-A design fact is how the equipment was meant to run: its design airflow, cooling capacity, motor power, design flow. With it, how the equipment runs can be compared with how it was designed. Plenum does not come with a list of design facts for each type: each site defines the ones it uses.
+A design fact is how the equipment was meant to run: its design airflow, cooling capacity, motor power, design flow. With it, how the equipment runs can be compared with how it was designed, and a design or simulation tool can be given what it needs.
+
+Each type of equipment comes with its own design facts, under **Design** in its Facts, named the same at every site:
+
+- A chiller: Design cooling capacity, Design COP, Design kW per ton, the design chilled water and condenser water flows and temperatures, Rated power input.
+- A boiler: Design heating capacity, Design efficiency, Design water flow, the design hot water temperatures.
+- A cooling tower: Design heat rejection capacity, Design condenser water flow and temperatures, Design wet bulb temperature.
+- A pump: Design flow, Design head, Motor power, Design efficiency, Design speed.
+- A fan: Design airflow, Design static pressure, Motor power, Design efficiency, Design speed.
+- An air handler: Design airflow, Design minimum outside airflow, Design cooling and heating capacity, Design static pressure, Design supply air temperature.
+- A terminal unit (a VAV box): Design cooling maximum airflow, Design minimum airflow, Design heating maximum airflow, Design heating capacity.
+- A coil: its design capacity, airflow, water flow, entering and leaving air and water temperatures, and pressure drops.
+- A heat exchanger, a heat pump, a motor, a drive, a tank, a humidifier and a transformer have theirs too.
+
+Fill one in and click **Save**. A field left empty is fine: fill in what you know. Each has a unit, shown beside it (tons, cfm, gal/min, °F). To record a value in another unit of the same kind (kW instead of tons, L/s instead of cfm), ask the agent to set it with that unit, or say the unit in a table's header (below); the unit is kept with the value. A unit of another kind is refused.
+
+To load a whole design schedule, put the design facts as columns of an equipment table, one row per equipment, headed with each fact's name, and give the table's source (the document it came from) when you load it: each value then shows where it came from. A header may end with its unit in brackets: `Design airflow (L/s)`. See "Many at once: a table".
+
+The design facts are published with the equipment, each with its unit, and the ASHRAE 223 export writes each one as a property of the equipment.
+
+### Add a fact of your own
+
+When a fact you use is not on the list, add it:
 
 1. Select an equipment of the type, for example a chiller.
 2. Under **Facts**, click **Add a fact…**.
@@ -340,7 +362,7 @@ A design fact is how the equipment was meant to run: its design airflow, cooling
 4. Choose what it applies to: every Chiller (the type of the equipment selected, and every type under it), or **every equipment**.
 5. Click **Add**. The fact is now a field on every equipment of that type. Fill it in and click **Save**, as with any fact.
 
-To load a whole schedule (a design schedule from the drawings, say), put the design facts as columns of an equipment table, one row per equipment, and give the table's source (the document it came from) when you load it: each value then shows where it came from. See "Many at once: a table". Define the fact first, so the column is typed and has its unit.
+A fact of your own is a column of an equipment table too, once it is defined.
 
 **Facts this site defined…**, under Facts, lists every fact your site added, by type, with its kind, unit and how many equipment have a value. **Remove…** takes away one that was a mistake: it stops being a field. The values already typed are kept and show with the other facts, so nothing is lost; clear them if they are wrong too. Plenum's own facts cannot be removed.
 

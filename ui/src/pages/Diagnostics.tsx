@@ -204,8 +204,8 @@ function Block({ b, view }: { b: DiagBlock; view: DiagView }) {
       <div className="diag-figures">
         {b.title ? <h4>{b.title}</h4> : null}
         <dl>
-          {b.rows.map((r) => (
-            <div key={r.label} className={r.warn ? "diag-warn" : undefined}>
+          {b.rows.map((r, i) => (
+            <div key={i} className={r.warn ? "diag-warn" : undefined}>
               <dt>{r.label}</dt>
               <dd>
                 {r.warn ? <span className="pill advisory">warning</span> : null} {r.text}

@@ -83,6 +83,11 @@ plenum-node-sync              # the service: ask every PLENUM_SYNC_INTERVAL seco
 | `PLENUM_SYNC_RESTART` | How the platform driver is handled around an apply: `changes` (default: stopped while device configs are stored, started after), `routes` (stored into the running driver; restarted only when the BACnet routes changed) or `never`. Only `changes` is safe for more than a device or two: the driver reschedules every poll for each device it is given while running. |
 | `PLENUM_SYNC_STOP_AT` | Seconds past the minute at which the driver is stopped for an apply. Default 3: just after the minute's publish, so a short store costs one sample, not two (the driver publishes nothing until the second minute boundary after a start). `off` stops it at once. |
 | `PLENUM_SYNC_VCTL` | The `vctl` to run. Default `vctl`, found on `PATH`. |
+| `PLENUM_SYNC_VOLTTRON_LOG` | VOLTTRON's log, read for the polls its driver skipped. Default: the file VOLTTRON was started with (`-l`). |
+
+Once a minute it also tells Plenum, for the Diagnostics page, how the node's machine is and how its
+VOLTTRON is doing: which processes run and how many polls the driver skipped. It reads `/proc` and
+the log for that and sends nothing over VOLTTRON's message bus.
 
 On its first run it treats every device config already in the store as Plenum's, so one Plenum
 no longer wants is deleted: run `--dry-run` first. Nothing is deleted because Plenum could not be

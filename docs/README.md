@@ -51,6 +51,9 @@ An AI assistant reading the repository starts at
    assistant of any make to Plenum's MCP server: the address, the token,
    and what to type into the client.
 
+   [`design-facts.md`](design-facts.md) lists the design facts each type of
+   equipment has, for a tool that reads them.
+
 ## To change it
 
 8. [`../CONTRIBUTING.md`](../CONTRIBUTING.md) — the ground rules, setup, the

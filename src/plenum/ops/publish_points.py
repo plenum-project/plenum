@@ -20,6 +20,10 @@ does not change the hash: the samples mean what they meant.
 for a point kept on change. A point under no rule but the standard has
 neither key added, so a building published before there were rules reads
 as unchanged.
+
+0.48.1: a point read from a device names it (`device_id`, `device_name`),
+and the building's devices are published with its points
+(`ops.publish_devices`). A point another system sends has neither key.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ from typing import Any
 import psycopg
 
 from plenum.ops import publish as core
+from plenum.ops import publish_devices as devices
 from plenum.ops import publish_mechanical as pm
 from plenum.ops import sampling, service
 from plenum.ops.mechanical import HISTORIAN
@@ -152,7 +157,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                  where i.entity_id = p.id and i.source_system = %s),
                v.formula, v.inputs::text[], v.step_s, v.missing,
                p.adjust_mul, p.adjust_div, p.adjust_add, p.convert_from,
-               cp.enum_labels
+               k.id::text, k.label, cp.enum_labels
         from point p
         left join virtual_point v on v.point_id = p.id
         join entity e on e.id = p.id
@@ -177,6 +182,8 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
     asked = [b for b in building_ids if b in places]
     details = core._details(cur, asked)
     used: dict[str, set[str]] = {b: set() for b in asked}
+    # by device: how many of its points are in each building, for every building
+    held: dict[str, dict[str, int]] = {}
     for b in asked:
         scope = model.scopes[b] = core._Scope(area=design.POINTS)
         scope.building = (b, details[b].code, places[b].name)
@@ -204,6 +211,8 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
         step_s,
         missing,
         *adjustment,
+        device_id,
+        device_name,
         labels,
     ) in points:
         if equipment_id:
@@ -227,6 +236,11 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
             continue
         model.counts[building] = model.counts.get(building, 0) + 1
         model.needs.setdefault(building, set()).add(OWNER_AREA[owner_kind])
+        if formula is not None or protocol in devices.NOT_DEVICES:
+            device_id = None  # worked out, or sent by another system: no device of ours
+        if device_id is not None:
+            there = held.setdefault(device_id, {})
+            there[building] = there.get(building, 0) + 1
         if formula is not None:
             # a virtual point: what its numbers mean is its formula (ops.virtual)
             from plenum.ops import virtual
@@ -280,6 +294,8 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
             "historian_id": historian_id,
             "removed_at": None,
         }
+        if device_id is not None:
+            row["device_id"], row["device_name"] = device_id, device_name
         names = states(kind, labels)
         if names:
             row["states"] = names
@@ -302,5 +318,11 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                 row["heartbeat_s"] = keep["heartbeat_s"]
         scope.add("point", row)
         scope.add(SETUP, setup)
+    if asked:
+        for b, rows in devices.load(
+            cur, held, {b: model.scopes[b].building for b in asked}
+        ).items():
+            for row in rows:
+                model.scopes[b].add("device", row)
     core._class_rows(cur, [model.scopes[b] for b in asked], [used[b] for b in asked])
     return model

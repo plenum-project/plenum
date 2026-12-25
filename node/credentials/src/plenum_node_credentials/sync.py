@@ -27,6 +27,9 @@ PLENUM_CA_FILE, the token from `token_path()`), plus:
                          for an apply (3), or `off` to stop it at once: see
                          `stop_delay`
   PLENUM_SYNC_VCTL       the vctl to run (`vctl`, found on PATH)
+  PLENUM_SYNC_VOLTTRON_LOG  VOLTTRON's log, read for the polls its driver
+                         skipped, if not the file VOLTTRON was started with
+                         (`-l FILE`)
   BACNET_PROXY_STATIC_ROUTES  the routes file, if not $VOLTTRON_HOME/bacnet-routes.json
 
 Standard library only. No config it handles holds a secret: a device that
@@ -55,6 +58,7 @@ from pathlib import Path
 
 from plenum_node_credentials import machine
 from plenum_node_credentials.client import CredentialClient, CredentialError
+from plenum_node_credentials.volttron_watch import Watch
 
 log = logging.getLogger("plenum-node-sync")
 
@@ -182,6 +186,10 @@ class Vctl:
         # starts in "/", where it cannot write, and then every vctl call
         # fails before doing anything. VOLTTRON_HOME is always writable.
         self.cwd = cwd
+        # the last stop and start of the driver done here, for Plenum to tell
+        # them from a restart it did not ask for (0.48.2)
+        self.own_restart: tuple[float, float] | None = None
+        self._stopped_at: float | None = None
 
     def _run(self, *args: str) -> subprocess.CompletedProcess:
         try:
@@ -249,6 +257,7 @@ class Vctl:
         """Stop the platform driver and see that it stopped. Raises when it
         is still running: storing into a running driver is what this is for
         avoiding."""
+        self._stopped_at = time.time()
         try:
             self._run("stop", "--tag", "driver")
         except SyncError as exc:
@@ -257,11 +266,14 @@ class Vctl:
             raise SyncError("the platform driver did not stop")
 
     def start_driver(self) -> None:
+        begun = self._stopped_at or time.time()
         try:
             self._run("start", "--tag", "driver")
         except SyncError as exc:
             log.warning("%s (checking status)", exc)
-        if not self._wait_driver(running=True):
+        running = self._wait_driver(running=True)
+        self.own_restart = (begun, time.time())
+        if not running:
             raise SyncError("the platform driver is not running after its start")
 
 
@@ -503,22 +515,28 @@ class Plenum:
             body={"revision": revision, "stored": stored, "deleted": deleted, "error": error},
         )
 
-    def status(self, version: str, figures: dict) -> dict:
+    def status(self, version: str, figures: dict, volttron: dict | None = None) -> dict:
         """This node's own machine and the version of Plenum's packages on it,
-        for Plenum's Diagnostics page (0.24.0)."""
-        return self._call("POST", body={"version": version, "machine": figures}, path="status")
+        for Plenum's Diagnostics page (0.24.0), and how its VOLTTRON is doing
+        (0.48.2; an older Plenum passes over it)."""
+        body: dict = {"version": version, "machine": figures}
+        if volttron is not None:
+            body["volttron"] = volttron
+        return self._call("POST", body=body, path="status")
 
 
-def report_status(plenum: Plenum) -> str | None:
+def report_status(plenum: Plenum, watch: Watch | None = None) -> str | None:
     """Tell Plenum how this machine is. Returns why it could not, or None.
     Never raises: the node's work does not depend on it, and a Plenum older
     than 0.24.0 has nowhere to put it."""
     from plenum_node_credentials import __version__
 
     try:
-        plenum.status(__version__, machine.read())
+        plenum.status(__version__, machine.read(), watch.read() if watch else None)
     except SyncError as exc:
         return str(exc)
+    if watch:
+        watch.sent()
     return None
 
 
@@ -609,6 +627,7 @@ def main(argv: list[str] | None = None) -> int:
         log.error("%s", exc)
         return 2
     vctl = Vctl(os.environ.get("PLENUM_SYNC_VCTL", "vctl"), cwd=home)
+    watch = Watch(home, os.environ.get("PLENUM_SYNC_VOLTTRON_LOG") or None)
     state_file = Path(home) / STATE_FILE
     routes_file = Path(os.environ.get("BACNET_PROXY_STATIC_ROUTES") or Path(home) / ROUTES_FILE)
     last = None
@@ -617,7 +636,8 @@ def main(argv: list[str] | None = None) -> int:
     while True:
         if not args.dry_run and time.monotonic() - status_at >= STATUS_INTERVAL:
             status_at = time.monotonic()
-            why = report_status(plenum)
+            watch.own_restart = vctl.own_restart
+            why = report_status(plenum, watch)
             if why != status_said and why:
                 log.info("could not report this machine to Plenum: %s", why)
             status_said = why

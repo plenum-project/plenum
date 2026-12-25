@@ -57,6 +57,15 @@ The four areas are the model: what you built. Point data is what the building's 
 
 A meter's points are the building's points: they start with this switch, not with Utilities.
 
+### Devices
+
+A building's devices are published with its points: each device Plenum reads, with its address, maker and model where known, and what it serves, down to the rooms. A reader can ask which devices are in a building, which serve a room or a floor, and what a device touches if it stops.
+
+- There is nothing extra to press. Adding, renaming or removing a device, or changing its address, turns the column to **streaming · changed**; it is sent when you publish.
+- A device belongs to the building its points are in. A device none of whose points are used yet goes with the devices filed under the same path, when those are all in one building. When nothing says which building a device is in, it is not published until one of its points is bound.
+- Whether a device is online is not published. **Data sources** shows that.
+- Points another system sends (a sync, Haystack or MQTT source) have no device here: Plenum does not know what they were read from.
+
 Every sample is sent unless a sampling rule says to keep fewer for a group of points (**Settings**, **Sampling rules**). A rule set or changed turns the column to **streaming · changed** for the buildings it touches, and applies when you publish.
 
 **Publish all** publishes a change to point data that is streaming, with everything else that changed. It never starts a building's point data.
