@@ -196,6 +196,38 @@ def test_a_virtual_meter_is_marked_and_nothing_is_calculated(world):
     assert not _meters(db)[1]["EM-MAIN"].virtual
 
 
+def test_a_meter_is_marked_as_measuring_generation(world, capsys, monkeypatch):
+    db, w = world["db"], world
+    mark = ops.set_meter_generation
+    totals = _meters(db)[0].totals
+    assert not _meters(db)[1]["EM-MAIN"].generation
+    dry = mark(db, w["main"], True)
+    assert dry.ok and not dry.committed and not _meters(db)[1]["EM-MAIN"].generation
+    r = mark(db, w["main"], True, by="sam", commit=True)
+    assert r.committed and (r.before, r.after) == ({"generation": False}, {"generation": True})
+    assert _meters(db)[1]["EM-MAIN"].generation
+    assert _meters(db)[0].totals == totals
+    assert _problem(mark(db, w["main"], True, commit=True)) == "nothing to change"
+    assert "not a meter" in _problem(mark(db, w["chiller"], True, commit=True))
+    assert ops.duplicate_meter(db, w["main"], commit=True).after["generation"] is True
+    assert mark(db, w["main"], False, commit=True).ok
+    assert not _meters(db)[1]["EM-MAIN"].generation
+
+    from plenum import cli
+
+    class _Same:
+        def __enter__(self):
+            return db
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(cli, "connect", lambda *a, **kw: _Same())
+    assert cli.main(["mech", "generation", w["main"], "yes"]) == 0
+    assert "produces" in capsys.readouterr().out
+    assert _meters(db)[1]["EM-MAIN"].generation
+
+
 def test_an_owner_adds_a_meter_brick_does_not_have(world):
     db, w = world["db"], world
     added = ops.add_equipment_class(
@@ -627,7 +659,12 @@ def test_the_agent_makes_a_custom_item_and_a_copy(more):
             assert not dry.structured_content["committed"]
             copy = await a.call_tool("duplicate_meter", {"meter": more["sub_a"], "commit": True})
             assert copy.structured_content["target"]["name"] == "EM-A 2"
+            solar = await a.call_tool(
+                "set_meter", {"meter": "EM-A 2", "generation": True, "commit": True}
+            )
+            assert solar.structured_content["ok"]
             got = (await a.call_tool("utilities", {})).structured_content
+            assert [m["name"] for m in got["meters"] if m["generation"]] == ["EM-A 2"]
             assert [(c["name"], len(c["metered_by"])) for c in got["custom"]] == [("TX-9", 2)]
             mech = (await a.call_tool("mechanical", {})).structured_content
             assert "TX-9" not in str(mech)

@@ -602,9 +602,9 @@ def set_point(
       nothing that is published, so the point is not held.
     - `totalized` (0.49.1): True says a number point is a running total, like
       a meter's dial; False says each sample stands by itself; "default"
-      takes that back, and its class and source decide (`ops.totalized`). It
-      is published at the next publish and does not hold the point: no
-      sample is changed.
+      takes that back, and its class and source decide (`ops.totalized`),
+      or leave it unknown (None). It is published at the next publish and
+      does not hold the point: no sample is changed.
 
     The unit is a label. Nothing here changes a value: relabelling °C as °F
     does not convert the number."""

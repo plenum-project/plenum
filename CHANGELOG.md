@@ -7,29 +7,50 @@ there and in [`docs/decisions.md`](docs/decisions.md).
 
 ## 0.49.1
 
-A point says whether it is a running total. An energy or usage point can be
-a meter's dial, which only rises, or the amount used in each interval. Both
-have the same type, so a reader of the data foundation could not tell
-whether to subtract or to add up.
+A point says whether it is a running total, a meter says whether it measures
+what the site produces, and a loop names its site.
+
+**Running totals.** An energy or usage point can be a meter's dial, which only
+rises, or the amount used in each interval. Both have the same type, so a
+reader of the data foundation could not tell whether to subtract or to add up.
 
 - **New on a number point, Totalized**, on its panel in Data integration: a
   tick for a running total. Nobody has to tick the usual ones. An energy or
   usage point that Plenum reads from a device is a running total unless
-  someone says otherwise. Every other point is not, until someone ticks it.
-  **Use the default** takes your own answer back.
+  someone says otherwise. One that another system sends, or that Plenum works
+  out, can be either: it says **Not decided yet** until someone ticks it or
+  clicks **Not a running total**. Every other point is not one, until someone
+  ticks it. **Use the default** takes your own answer back.
 - **Published** as `totalized` in the data foundation's `point` table, at
-  the next publish of a building's points.
+  the next publish of a building's points. An undecided point is empty there,
+  not false, so a reader knows to check before doing math.
 - **Plenum converts nothing.** The mark changes no sample. Readers do the
   subtraction. Marking a point does not hold its samples.
 - **Data quality looks for counter faults on the points that are marked**,
   or are running totals by default. For points read from a device nothing
   changes. **An energy or usage point that another system sends was taken
-  for a running total before, and now is not until it is marked.** If a
+  for a running total before, and now is not checked until it is marked.** If a
   meter from a sync source is a running total, tick it.
 - For an assistant or the shell: `set_point` and `set_points` take
   `totalized` (true, false or `"default"`), `points` shows it, and
   `plenum points set` takes `--totalized`, `--not-totalized` and
   `--totalized-default`.
+
+**Generation meters.**
+
+- **New on a meter, Generation**, on its panel in Utilities: tick it when the
+  meter measures what the site produces, such as solar electricity or solar
+  hot water. Not ticked, it measures what the site uses.
+- **Published** as `is_generation` in the `meter` table.
+- **It changes no building total.** How production counts toward a building's
+  use is decided by the building's meter, for example a virtual meter that
+  adds what is bought and what is produced.
+- For an assistant or the shell: `set_meter` takes `generation`, and
+  `plenum mech generation METER yes` (or `no`) sets it.
+
+**A loop names its site.** The `loop` table has `site_id`, `site_code` and
+`site_name`. A campus loop, which has no building, has the site it is placed
+on. A building's loop has its building's site.
 
 ## 0.49.0
 

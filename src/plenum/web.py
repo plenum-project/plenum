@@ -422,6 +422,10 @@ class MeterVirtualIn(BaseModel):
     virtual: bool
 
 
+class MeterGenerationIn(BaseModel):
+    generation: bool
+
+
 class PublishIn(BaseModel):
     area: str  # buildings | spatial | mechanical | utilities | wiki
     building: str | None = None
@@ -1780,6 +1784,14 @@ def build_app(
         return run(
             lambda c: ops.set_meter_virtual(
                 c, meter, body.virtual, by=_who(request), commit=True
+            ).to_dict()
+        )
+
+    @app.put("/api/utilities/meters/{meter}/generation")
+    def utilities_generation(meter: str, body: MeterGenerationIn, request: Request):
+        return run(
+            lambda c: ops.set_meter_generation(
+                c, meter, body.generation, by=_who(request), commit=True
             ).to_dict()
         )
 

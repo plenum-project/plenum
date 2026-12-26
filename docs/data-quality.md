@@ -217,7 +217,8 @@ As built in 0.20.3 (`ops/quality_rules.py`, table `quality_rule`):
 - **Which points are counters comes from the point (0.49.1).** It is its
   Totalized mark, the one the data foundation publishes. Where nobody set
   one, a number point of an energy or usage class is a counter when Plenum
-  reads it from a device, and not when another system sends it. Until 0.49.1
+  reads it from a device. When another system sends it, or Plenum works it
+  out, it is undecided, and it is not checked as a counter. Until 0.49.1
   it was the class alone, so a synced energy point was one too. A counter
   rule still turns the check off for its group. A rule that turns it on
   leaves out a point marked as not a running total, and is not published:

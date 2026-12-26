@@ -206,6 +206,31 @@ def test_changed_since_follows_the_meters(m):
     assert state().utilities.status == "changed"
 
 
+def test_a_generation_meter_says_so_and_changes_no_total(m):
+    db, tables = m["db"], m["store"].tables
+    solar = _ok(
+        ops.add_equipment(db, "EM-PV", "brick:Electrical_Meter", located_in=m["b"], commit=True)
+    )
+    assert ops.meter_link(db, solar, "meters", m["b"], commit=True).ok
+    for area in ("spatial", "utilities"):
+        _go(m, area, "Building B")
+    totals = [dict(r) for r in tables["building_total"]]
+    counted = {r["meter_name"]: r["counted_in_total"] for r in tables["meter_measures"]}
+    assert not any(r["is_generation"] for r in tables["meter"])
+
+    assert ops.set_meter_generation(db, solar, True, commit=True).ok
+    (b,) = [b for b in pub.publish_status(db).buildings if b.name == "Building B"]
+    assert b.utilities.status == "changed" and b.spatial.status == "current"
+    _go(m, "utilities", "Building B")
+    assert [r["meter_name"] for r in tables["meter"] if r["is_generation"]] == ["EM-PV"]
+
+    def said(rows):  # all but the number of the publish itself
+        return [{k: v for k, v in r.items() if k != "publish_no"} for r in rows]
+
+    assert said(tables["building_total"]) == said(totals)
+    assert {r["meter_name"]: r["counted_in_total"] for r in tables["meter_measures"]} == counted
+
+
 def test_totals_leave_out_submeters_and_say_when_there_is_no_total():
     def meter(i, utility="electricity", parent=None, building="B"):
         return {

@@ -50,6 +50,7 @@ class _Place:
     building: str | None = None  # itself, or the building it is inside
     floor: str | None = None  # itself, or the floor it is on
     kind: str = "room"  # site | building | floor | zone | room
+    site: str | None = None  # itself, or the nearest site above it (0.49.1)
 
 
 @dataclass
@@ -118,6 +119,12 @@ def _places(cur: psycopg.Cursor) -> dict[str, _Place]:
             at = places.get(at.parent) if at.parent else None
         if p.building is None and p.kind == "room":
             p.kind = "site"  # above every building: a region, a campus
+        seen, at = set(), p
+        while at is not None and at.id not in seen and p.site is None:
+            seen.add(at.id)
+            if at.iri in sites:
+                p.site = at.id
+            at = places.get(at.parent) if at.parent else None
     return places
 
 
@@ -349,6 +356,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
     touched = {p for p in touched if p in places}
     touched |= {places[p].floor for p in touched if places[p].floor}
     touched |= {places[p].building for p in touched if places[p].building}
+    touched |= {places[p].site for p in touched if places[p].site}
     details = core._details(cur, sorted(touched | {t.id for b in asked for t in mine[b]}))
     labels = core._labels(cur)
 
@@ -470,6 +478,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                 kind = "loop" if is_loop[t.id] else "system"
                 system = system_of.get(t.id)
                 medium = media.get(t.iri) if is_loop[t.id] else None
+                site = places[t.place].site if t.place in places else None
                 up, via, stated, both = supplier.get(t.id, (None, [], False, False))
                 scope.add(
                     "loop",
@@ -483,6 +492,9 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                         "building_id": rb,
                         "building_code": rcode,
                         "building_name": rname,
+                        "site_id": site,
+                        "site_code": code(site),
+                        "site_name": places[site].name if site else None,
                         "part_of_id": system,
                         "part_of_name": loops[system].name if system else None,
                         "supplied_by_loop_id": up,

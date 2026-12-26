@@ -215,6 +215,7 @@ rows.
 | `kind` | `loop` or `system` |
 | `medium` | `air`, `chilled water`, `hot water`, `domestic water`, …, from the class |
 | `building_id`, `building_code`, `building_name` | The building it is associated with; names repeat across buildings. Null for a campus loop placed on the site: one row, whichever buildings it reaches |
+| `site_id`, `site_code`, `site_name` | The site it is on, as on `building`: its building's site, or for a campus loop the site it is placed on. Null when there is none, and on a row published before 0.49.1 |
 | `part_of_id`, `part_of_name` | The system it is a part of |
 | `supplied_by_loop_id`, `supplied_by_loop_name` | The loop that supplies this one (the campus loop a building's loop takes its water from): as a person stated it, else worked out from what is on them (the side with the chillers or plant, else the one reaching more buildings). With several, the first by name |
 | `via_equipment_id`, `via_equipment_name` | The equipment the two loops are joined across (a heat exchanger, entry pumps): it is on both. With several, the first by name; `loop_member` lists each |
@@ -316,6 +317,7 @@ What was settled in building it (0.14.1):
 | `account_number` | The utility's account for it. Several meters may share one |
 | `parent_meter_id`, `parent_meter_name` | The meter it is a submeter of |
 | `is_virtual` | Calculated from other meters, not read from a device |
+| `is_generation` | True when it measures something the site produces, such as solar electricity or solar hot water. False when it measures something the site uses. It changes no total: see below `building_total` (0.49.1) |
 | `is_building_meter` | The owner typed it as the building's meter (Brick's Building Meter). Where a building has one, its total is read from it |
 | `historian_id` | Its id in the existing historian, which is how its interval data is found until points are published |
 | `unit` | Null until points are published |
@@ -364,6 +366,13 @@ A meter that measures the building and is not counted stays in
 place named. The case this is for: a utility company's meter and the
 owner's own meter on the same line. They read the same thing; one is the
 total, the other checks it.
+
+**Generation does not change a total (0.49.1).** `building_total` and
+`counted_in_total` do not read `is_generation`. A generation meter that
+measures the building is counted by the same rules as any other. How
+production counts toward a building's use is decided by the person's
+building meter: for example a virtual meter, typed as the building meter,
+that adds what is bought and what is produced.
 
 Each meter names its parent; there is no walked-out table of every meter
 under a meter. If the test shows a reader stumbling on roll-ups, one is
@@ -591,7 +600,7 @@ NULL`; a reader of history finds what every sample was in one table.
 | `kind` | `number`, `bool`, `enum` or `string`: which value column of `point_data` holds its samples |
 | `unit` | From Plenum's unit list. Null for a point with no unit |
 | `states` | The names of the point's states, as the device gave them when it was learned, in JSON. For an `enum`, the number in `val_num` to its name: `{"1": "Occupied", "2": "Unoccupied"}`. For a `bool`: `{"false": "Off", "true": "On"}`. Null when Plenum does not know the names (0.41.1) |
-| `totalized` | True for a running total, like a meter's dial: usage over a period is the last value minus the first. False when each sample is an amount for its interval or a plain measurement. Null on a row published before 0.49.1. See *Running totals* below (0.49.1) |
+| `totalized` | True for a running total, like a meter's dial: usage over a period is the last value minus the first. False when it is not: each sample is an amount for its interval or a plain measurement. Null when it is undecided: an energy or usage point Plenum does not read from a device itself, and nobody has said yet. Also null on a row published before 0.49.1. See *Running totals* below (0.49.1) |
 | `setpoint_for_id` | On a setpoint's row: the `point_id` of the sensor it is the target for (ASHRAE 223 `hasSetpoint`), as a person linked them. A sensor can have several setpoints. Null when no link was made: the owner then has one sensor of the setpoint's quantity, or none (0.44.0) |
 | `setpoint_for_name` | That sensor's display name (0.44.0) |
 | `origin` | `device` (read from a device by Plenum, which stamps the time), `sync` (sent to Plenum by another system that holds it, with that system's times), `generated` (worked out by Plenum from other points) or `historian` (relayed from the existing historian, below) |
@@ -614,10 +623,12 @@ class, so `totalized` says which.
 
 - **A person's mark decides.** Where nobody set one, a number point whose
   class is Energy Sensor or Usage Sensor, or any class under them, is a
-  running total when its `origin` is `device`. Every other point is not. The
-  rule is in one place, `ops/totalized.py`.
-- **For a synced or generated energy point, false can mean nobody has said.**
-  If its samples only rise, it is a running total: mark it.
+  running total when its `origin` is `device`. With any other origin it is
+  undecided. A point of any other class is not a running total. The rule is
+  in one place, `ops/totalized.py`.
+- **Null means check before doing math.** An energy or usage point that
+  another system sends, or that Plenum works out, can be either. Look at its
+  samples: if they only rise, it is a running total. Then mark it.
 - **Plenum converts nothing.** `point_data` holds the total as it was read.
   A reader takes the last value minus the first. When a value is lower than
   the one before, the counter started again: add up the steps on either side

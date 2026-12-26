@@ -54,6 +54,7 @@ class _Meter:
     parent: str | None = None
     measures: list[str] = field(default_factory=list)
     virtual: bool = False
+    generation: bool = False
     building_meter: bool = False
 
 
@@ -78,14 +79,14 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
     cur.execute(
         f"""
         select e.id::text, e.name, b.curie, coalesce(b.label, replace(b.local_name, '_', ' ')),
-               e.brick_class, q.location_id::text
+               e.brick_class, q.location_id::text, q.generation
         from equipment q join entity e on e.id = q.id
         join brick_class b on b.iri = e.brick_class
         where e.brick_class in ({_METERS}) and e.origin <> 'operator-removed'
         order by e.name, e.id
         """  # noqa: S608 - a constant
     )
-    meters = {r[0]: _Meter(*r) for r in cur.fetchall()}
+    meters = {r[0]: _Meter(*r[:-1], generation=r[-1]) for r in cur.fetchall()}
     kinds = _kinds(cur, {m.curie for m in meters.values()})
     known = _utility_classes(cur)
     for m in meters.values():
@@ -274,6 +275,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                     "parent_meter_id": parent.id if parent else None,
                     "parent_meter_name": parent.name if parent else None,
                     "is_virtual": m.virtual,
+                    "is_generation": m.generation,
                     "is_building_meter": m.building_meter,
                     **service.store_columns(statuses, m.id),
                     "historian_id": ident(HISTORIAN),

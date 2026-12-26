@@ -91,6 +91,8 @@ A Meter ID and a Historian ID can each be on one meter only: Plenum refuses a nu
 
 - **Virtual meter**: tick it for a meter that is calculated from other meters and not read from a device.
 
+- **Generation**: tick it for a meter that measures what the site produces, such as solar electricity or solar hot water. Leave it unticked for a meter that measures what the site uses. The tick changes no total. How production counts toward a building's use is decided by the building's meter: for example a virtual meter that adds what is bought and what is produced. Publish the building's utilities area again after you change it.
+
 ## Arrange the diagram
 
 To move several boxes together, hold Shift and drag a rectangle round them, or hold Ctrl (⌘ on a Mac) and click each one. Then drag any one of them.

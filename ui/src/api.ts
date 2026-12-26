@@ -320,7 +320,7 @@ export type NodePoint = {
   last_raw: string | null; // the latest sample as the device sent it
   formula?: string | null; // a virtual point's formula; null: read from a device
   // a running total, like a meter's dial, and who says so: the point's own mark, or its class and source (0.49.1)
-  totalized: boolean;
+  totalized: boolean | null; // null: an energy or usage point no device sends, and nobody has said
   totalized_from: "point" | "default";
 };
 
@@ -480,7 +480,7 @@ export type PointRow = {
   // 0.45.4: why a number point with no unit is not missing one
   unitless: "point" | "class" | null;
   // 0.49.1: a running total, and whether that is the point's own mark or the default
-  totalized: boolean;
+  totalized: boolean | null; // null: an energy or usage point no device sends, and nobody has said
   totalized_from: "point" | "default";
 };
 
@@ -1304,6 +1304,9 @@ export const api = {
     call<EditResult>(`/api/utilities/meters/${meter}/identifiers`, { method: "PUT", body: JSON.stringify(body) }),
   setMeterVirtual: (meter: string, virtual: boolean) =>
     call<EditResult>(`/api/utilities/meters/${meter}/virtual`, { method: "PUT", body: JSON.stringify({ virtual }) }),
+  // it measures what the site produces, such as solar, and not what it uses (0.49.1)
+  setMeterGeneration: (meter: string, generation: boolean) =>
+    call<EditResult>(`/api/utilities/meters/${meter}/generation`, { method: "PUT", body: JSON.stringify({ generation }) }),
   // the facts a class is expected to have (an equipment's: maker, model, asset tag, control)
   attributeDefs: (curie: string) => call<{ defs: AttributeDef[] }>(`/api/attribute-defs${q({ curie })}`),
   // every fact the site defined for itself, by class (0.45.0)
@@ -1600,6 +1603,7 @@ export type Meter = {
   submeters: MechRef[];
   meters: MechRef[]; // what it measures: buildings, spaces, equipment, loops and systems
   virtual: boolean;
+  generation: boolean; // measures what the site produces, such as solar, not what it uses (0.49.1)
   building_meter: boolean; // typed as a Building … Meter: read for the building's total
   meter_id: string | null;
   account: string | null;

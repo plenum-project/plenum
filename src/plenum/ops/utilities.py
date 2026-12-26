@@ -21,6 +21,8 @@ It is made, renamed, placed and removed like any equipment. What is its own:
   several meters may share one account (0.13.3).
 - virtual: Brick's isVirtualMeter, a meter calculated from others. The mark
   only — how it is calculated is designed with points.
+- generation (0.49.1): the meter measures something the site produces (solar),
+  not something it uses. The mark only: totals are formed as before.
 
 Nothing here is arithmetic. A main meter with two submeters says how they are
 wired, not how a reading is shared out.
@@ -155,6 +157,7 @@ class Meter:
     submeters: list[Ref] = field(default_factory=list)
     meters: list[Ref] = field(default_factory=list)  # buildings, spaces, equipment it measures
     virtual: bool = False
+    generation: bool = False  # measures what the site produces, not what it uses (0.49.1)
     building_meter: bool = False  # typed as Brick's Building Meter: read for the total
     meter_id: str | None = None
     account: str | None = None
@@ -262,7 +265,7 @@ def utilities(conn: psycopg.Connection, under: str | None = None) -> UtilitiesRe
             f"""
             select e.id::text, e.name, b.curie, coalesce(b.label, b.local_name),
                    q.location_id::text, le.name, lb.curie, coalesce(lb.label, lb.local_name),
-                   (select count(*) from point p where p.equipment_id = e.id)
+                   (select count(*) from point p where p.equipment_id = e.id), q.generation
             from equipment q
             join entity e on e.id = q.id
             join brick_class b on b.iri = e.brick_class
@@ -276,9 +279,9 @@ def utilities(conn: psycopg.Connection, under: str | None = None) -> UtilitiesRe
         rows = cur.fetchall()
         kinds = _kinds(cur, {r[2] for r in rows})
         known = _utility_classes(cur)
-        for mid, name, curie, label, loc, lname, lcurie, llabel, points in rows:
+        for mid, name, curie, label, loc, lname, lcurie, llabel, points, gen in rows:
             key, ulabel = _utility(kinds.get(curie, set()), known)
-            m = Meter(mid, name, curie, label, key, ulabel, points=points)
+            m = Meter(mid, name, curie, label, key, ulabel, points=points, generation=gen)
             m.building_meter = BUILDING_METER in kinds.get(curie, set())
             if loc:
                 m.located_in = Ref(loc, lname, lcurie, "location", llabel)
@@ -619,8 +622,8 @@ def duplicate_meter(
     commit: bool = False,
 ) -> EditResult:
     """A second meter like `meter`: the same kind, the same place, under the
-    same meter, measuring the same things, virtual if it is. What is one
-    meter's alone is left empty — meter ID, utility account, Historian ID —
+    same meter, measuring the same things, virtual or generation if it is. What
+    is one meter's alone is left empty — meter ID, utility account, Historian ID —
     and so are its submeters and points. `name` left out is the meter's name
     with its trailing number raised."""
     result = EditResult(action="create")
@@ -646,7 +649,12 @@ def duplicate_meter(
             (iri, new_name),
         )
         nid = cur.fetchone()[0]
-        cur.execute("insert into equipment (id, location_id) values (%s, %s)", (nid, location_id))
+        cur.execute(
+            "insert into equipment (id, location_id, generation) "
+            "select %s, %s, generation from equipment where id = %s returning generation",
+            (nid, location_id, mid),
+        )
+        generation = cur.fetchone()[0]
         # under the same meter; measuring the same things
         cur.execute(
             "insert into relationship (subject_id, predicate, object_id, source_system) "
@@ -682,6 +690,7 @@ def duplicate_meter(
             "location_id": location_id,
             "measures": measures,
             "virtual": virtual,
+            "generation": generation,
         }
         _log(cur, nid, "create", {}, result.after, by, note)
     return _finish(conn, result, commit)
@@ -820,6 +829,39 @@ def set_meter_virtual(
             (mid, VIRTUAL, json.dumps(bool(virtual)), OPERATOR, by),
         )
         _log(cur, mid, "set_attribute", result.before, result.after, by, note)
+    return _finish(conn, result, commit)
+
+
+def set_meter_generation(
+    conn: psycopg.Connection,
+    meter: str,
+    generation: bool,
+    by: str | None = None,
+    note: str | None = None,
+    commit: bool = False,
+) -> EditResult:
+    """Say that a meter measures something the site produces (solar electricity,
+    solar hot water), or, with False, something it uses (0.49.1). The mark only:
+    how a building's total is formed does not read it."""
+    result = EditResult(action="set_generation")
+    with conn.cursor() as cur:
+        try:
+            mid, name, curie = _resolve(cur, meter, kinds=_EQ)
+        except ValueError as exc:
+            result.problems.append(str(exc))
+            return _finish(conn, result, commit)
+        result.target = Sample(mid, name, curie)
+        if not _is_meter(cur, mid):
+            result.problems.append(f"{name} is not a meter")
+            return _finish(conn, result, commit)
+        cur.execute("select generation from equipment where id = %s", (mid,))
+        was, now = cur.fetchone()[0], bool(generation)
+        result.before, result.after = {"generation": was}, {"generation": now}
+        if was == now:
+            result.problems.append("nothing to change")
+            return _finish(conn, result, commit)
+        cur.execute("update equipment set generation = %s where id = %s", (now, mid))
+        _log(cur, mid, "set_generation", result.before, result.after, by, note)
     return _finish(conn, result, commit)
 
 

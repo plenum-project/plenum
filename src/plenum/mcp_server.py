@@ -261,10 +261,10 @@ has none by nature is never asked.
 An energy or usage point is a running total (a meter's dial, read by
 subtracting) or an amount per interval (read by summing), and its class does
 not say which: `totalized` in points does. An energy or usage point read from
-a device is taken for a running total and any other point is not, until
-somebody says: set_point(totalized=true or false), or set_points for several.
-A meter another system sends is often a running total and starts unmarked, so
-look at its samples (point_trend) and ask. It is a mark, published on the
+a device is taken for a running total. One another system sends, or that
+Plenum works out, is undecided (null) until somebody says:
+set_point(totalized=true or false), or set_points for several. Look at its
+samples (point_trend) and ask. Any other point is not one. It is a mark, published on the
 point; Plenum converts nothing, and never makes interval amounts of it.
 A setpoint says which sensor it is the target for only through a link:
 when more than one of an owner's sensors fits a setpoint equally well (a loop's
@@ -278,6 +278,9 @@ a Meter. A main meter and the meters under it are hasSubMeter; what a meter
 measures — a building, a space, an equipment — is meters. A split is wiring,
 not arithmetic: Plenum does not yet share a reading out or add meters
 together, and a virtual meter is only marked as one. Say so when asked.
+A meter of what the site produces (solar) is marked set_meter(generation=true,
+0.49.1); the others measure what it uses. The mark changes no total: how
+production counts toward a building's use is up to its building meter.
 A building's total (utilities: `totals`) is read from the meter typed as a
 Building Meter (Building Electrical Meter, Building Water Meter); with none
 typed, from every meter that measures the building and is not under another
@@ -2860,8 +2863,9 @@ def build_server(
         description=(
             "Utilities: every meter with the meter it is under, the meters under it, "
             "what it measures (buildings, spaces, equipment, loops and systems), its utility, "
-            "whether it is virtual, and its meter ID and utility account; and `custom`, what "
-            "only a meter knows (an MRI, a transformer — add_equipment metered_only=true), "
+            "whether it is virtual or measures generation, and its meter ID and utility account; "
+            "and `custom`, what only a meter knows (an MRI, a transformer — add_equipment "
+            "metered_only=true), "
             "each with the meters that measure it, none when it is not measured yet. `totals` "
             "is each building's total per utility as it will be published: `counted` are the "
             "meters read for it (added together when several), `not_counted` measure the "
@@ -2905,10 +2909,10 @@ def build_server(
         annotations=WRITE,
         description=(
             "A second meter like `meter`: the same kind and building, under the same meter, "
-            "measuring the same things, virtual if it is. Meter ID, utility account, Historian "
-            "ID, submeters and points are not copied — each is one meter's alone. `name` left "
-            "out is the meter's name with its trailing number raised (EM-1 -> EM-2). Dry run "
-            "unless commit=true."
+            "measuring the same things, virtual or generation if it is. Meter ID, utility "
+            "account, Historian ID, submeters and points are not copied — each is one "
+            "meter's alone. `name` left out is the meter's name with its trailing number raised "
+            "(EM-1 -> EM-2). Dry run unless commit=true."
         ),
     )
     @guard
@@ -2928,7 +2932,9 @@ def build_server(
             "on one meter only; several meters may share one account (the read lists them as "
             "`account_shared_with`). '' takes a value off. `virtual`: true marks it as "
             "calculated from other meters (Brick's isVirtualMeter) — the mark only, nothing is "
-            "calculated. Dry run unless commit=true."
+            "calculated. `generation` (0.49.1): true says it measures what the site produces, such "
+            "as solar; false, the default, what it uses. It changes no building total. Dry run "
+            "unless commit=true."
         ),
     )
     @guard
@@ -2937,6 +2943,7 @@ def build_server(
         meter_id: str | None = None,
         account: str | None = None,
         virtual: bool | None = None,
+        generation: bool | None = None,
         commit: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
@@ -2957,6 +2964,10 @@ def build_server(
                 (
                     virtual,
                     lambda v: ops.set_meter_virtual(conn, meter, v, by=_who(), commit=commit),
+                ),
+                (
+                    generation,
+                    lambda v: ops.set_meter_generation(conn, meter, v, by=_who(), commit=commit),
                 ),
             ]
             for value, step in steps:
@@ -3017,7 +3028,8 @@ def build_server(
             "true says it is a running total, like a meter's dial, which readers subtract to "
             "get usage; false says each sample stands by itself (an amount for its interval, "
             "or a plain measurement); 'default' takes that back, and then an energy or usage "
-            "point read from a device is a running total and any other is not. It changes no "
+            "point read from a device is a running total, one from anywhere else is undecided "
+            "(null), and any other point is not. It changes no "
             "sample and does not hold the point; readers see it once the building's points "
             "are published. `point` is the model point's id (names repeat). Dry run unless "
             "commit=true."
@@ -3059,7 +3071,8 @@ def build_server(
             "someone said has none, or one whose class is a count by the Brick ontology or "
             "was added saying it has none: `unitless` says which, 0.45.4). `totalized` says "
             "whether a point is a running total, and `totalized_from` whether that is the "
-            "point's own mark or the default (0.49.1). compact=true gives "
+            "point's own mark or the default; null is undecided, an energy or usage point no "
+            "device sends and nobody has marked (0.49.1). compact=true gives "
             "each point only its id, name, class and unit: use it to give units in bulk "
             "(then set_points with the ids). Use it to find what still needs a unit or a "
             "class."

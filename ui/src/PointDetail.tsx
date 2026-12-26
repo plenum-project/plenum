@@ -254,7 +254,7 @@ export default function PointDetail({
               <label className="row" style={{ gap: 6 }}>
                 <input
                   type="checkbox"
-                  checked={p.totalized}
+                  checked={p.totalized === true}
                   disabled={busy || !canEdit}
                   onChange={(e) => {
                     const on = e.target.checked;
@@ -265,10 +265,20 @@ export default function PointDetail({
               </label>
               <span
                 className="muted small"
-                data-tip={p.totalized_from === "point" ? undefined : "an energy or usage point read from a device is a running total; any other point is not, until you tick it"}
+                data-tip={p.totalized === null ? "an energy or usage point that no device sends can be either: say which" : p.totalized_from === "point" ? undefined : "an energy or usage point read from a device is a running total; a point of any other kind is not, until you tick it"}
               >
-                {p.totalized_from === "point" ? "set here" : "the default"}
+                {p.totalized === null ? "Not decided yet" : p.totalized_from === "point" ? "set here" : "the default"}
               </span>
+              {canEdit && p.totalized === null ? (
+                <button
+                  className="small"
+                  disabled={busy}
+                  data-tip="each sample is an amount for its interval"
+                  onClick={() => void run(() => api.setPoint(n.id, { totalized: false }))}
+                >
+                  Not a running total
+                </button>
+              ) : null}
               {canEdit && p.totalized_from === "point" ? (
                 <button
                   className="small"

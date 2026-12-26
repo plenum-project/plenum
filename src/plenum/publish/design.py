@@ -42,8 +42,9 @@ from dataclasses import dataclass
 # 12: device, device_serves and point.device_id / device_name (0.48.1). They go with a
 # building's points: a building with devices reads as changed once, one whose points all
 # come from elsewhere does not, so no area's version moves.
-# 13: point.totalized (0.49.1), on every point's row: a building's points read as
-# changed once by their rows, so no area's version moves.
+# 13: point.totalized, meter.is_generation, and loop.site_id / site_code / site_name
+# (0.49.1), on every such row: a building's points, utilities and mechanical areas read
+# as changed once by their rows, so no area's version moves.
 DESIGN_VERSION = 13
 
 # What "changed since the last publish" is measured under, per area: an
@@ -308,6 +309,14 @@ LOOP = Table(
         _c("kind", "text", "'loop' or 'system'.", True),
         _MEDIUM,
         *_building(required=False),
+        _c(
+            "site_id",
+            "id",
+            "The site it is on: its building's site, or for a campus loop with no building the "
+            "site it is placed on. Null when there is none.",
+        ),
+        _c("site_code", "text", "The owner's code for that site."),
+        _c("site_name", "text", "That site's display name."),
         _c("part_of_id", "id", "The system this loop is a part of. Null when it has none."),
         _c("part_of_name", "text", "That system's name."),
         _c(
@@ -489,6 +498,15 @@ METER = Table(
             "is_virtual",
             "bool",
             "True when it is calculated from other meters, not read from a device.",
+            True,
+        ),
+        _c(
+            "is_generation",
+            "bool",
+            "True when it measures something the site produces (solar electricity, solar hot "
+            "water), as a person marked it. False when it measures something the site uses. It "
+            "does not change building_total or meter_measures.counted_in_total: how production "
+            "counts toward a building's use is decided by the meter typed as the building's.",
             True,
         ),
         _c(
@@ -881,13 +899,13 @@ POINT = Table(
             "bool",
             "True when the point is a running total (a meter's dial): it only rises, and "
             "usage over a period is the last value minus the first, allowing for a counter "
-            "that starts again. Never sum its samples. False when each sample is already an "
-            "amount for its interval or a plain measurement. Plenum does not work this "
-            "out from the samples: a person marks the point, or the default holds (true for "
-            "an energy or usage point read from a device, false for any other). So for an "
-            "energy or usage point whose origin is not device, False can mean nobody has "
-            "said: if its samples only rise, it is a running total. Null on a row published "
-            "before 0.49.1.",
+            "that starts again. Never sum its samples. False when it is not: each sample is an "
+            "amount for its interval or a plain measurement. Null when it is undecided: an "
+            "energy or usage point Plenum does not read from a device itself, and nobody has "
+            "said yet. Check its samples before doing math on it, and say what you assumed. "
+            "Also null on a row published before 0.49.1. Plenum does not work this out from "
+            "the samples: a person marks the point, or the default holds (true for an energy "
+            "or usage point read from a device, false for a point of any other class).",
         ),
         _c(
             "setpoint_for_id",

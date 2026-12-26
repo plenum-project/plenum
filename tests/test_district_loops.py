@@ -192,6 +192,12 @@ def test_the_campus_loop_is_published_once_on_the_site(campus):
     assert hall_a["supplied_by_loop_name"] == "Campus CHW"
     assert hall_a["via_equipment_name"] == "HX-1"
     assert loops[("CHW loop", "Hall B")]["via_equipment_name"] == "CHWP-1"
+    # each says its site (0.49.1): its building's, or the one it is placed on
+    with db.cursor() as cur:
+        cur.execute("select id::text from entity where name = 'Campus'")
+        (site,) = cur.fetchone()
+    assert {(str(r["site_id"]), r["site_name"]) for r in t["loop"]} == {(site, "Campus")}
+    assert {r["site_code"] for r in t["loop"]} == {b["site_code"] for b in t["building"]}
     # the campus loop's members: those published (the plants are not)
     on_campus = sorted(
         r["equipment_name"] for r in t["loop_member"] if r["loop_name"] == "Campus CHW"
@@ -199,6 +205,32 @@ def test_the_campus_loop_is_published_once_on_the_site(campus):
     assert on_campus == ["CHWP-1", "HX-1"]
     assert len([r for r in t["entity"] if r["entity_name"] == "Campus CHW"]) == 1
     assert not pub.publish_status(db).unplaced.get("loops")  # on the site: placed
+
+
+def test_a_loop_under_no_site_has_none(campus):
+    """A building with no site, and a campus loop placed on a region that is no
+    site: neither loop is given one."""
+    from plenum.ops import publish as pub
+    from tests.test_publish import FakeStore
+
+    db, store = campus["db"], FakeStore()
+    assert ops.connect_loops(
+        db, campus["Hall A loop"], campus["campus"], campus["hx"], commit=True
+    ).committed
+    with db.cursor() as cur:
+        cur.execute(
+            "update entity set brick_class = (select iri from brick_class where curie = %s) "
+            "where name = 'Campus'",
+            ("rec:Region",),
+        )
+        assert cur.rowcount == 1
+    db.commit()
+    for area, hall in (("buildings", None), ("spatial", "Hall A"), ("mechanical", "Hall A")):
+        r = pub.publish(db, area, hall, commit=True, store=store)
+        assert r.committed, r.problems
+    rows = store.tables["loop"]
+    assert {r["loop_name"] for r in rows} == {"CHW loop", "Campus CHW"}
+    assert {(r["site_id"], r["site_code"], r["site_name"]) for r in rows} == {(None, None, None)}
 
 
 def test_a_campus_loop_on_the_site_shows_in_each_building_to_join_to(campus):

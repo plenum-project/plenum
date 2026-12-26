@@ -51,8 +51,9 @@ class PointRow:
     # count), or None
     unitless: str | None = None
     # 0.49.1: a running total, like a meter's dial; and who says so: "point"
-    # (its own mark) or "default" (its class and where it comes from)
-    totalized: bool = False
+    # (its own mark) or "default" (its class and where it comes from). None: an
+    # energy or usage point no device sends, and nobody has said
+    totalized: bool | None = False
     totalized_from: str = "default"
 
 

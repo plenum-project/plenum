@@ -375,9 +375,9 @@ def _apply_defaults(
         p.spike = d.spike
     for r in ruled("spike"):
         p.spike = None if r.off else r.size
-    p.counter = totalized.effective(
-        p.totalized, p.kind, p.origin, any(c in above for c in totalized.CLASSES)
-    )
+    metered = any(c in above for c in totalized.CLASSES)
+    # unknown (None) is not a counter until somebody says it is
+    p.counter = totalized.effective(p.totalized, p.kind, p.origin, metered) is True
     for r in ruled("counter"):
         # off is off; on is for points nobody marked, so it does not overrule a
         # point somebody said is not a running total

@@ -65,7 +65,9 @@ def test_the_default_is_by_kind_source_and_class():
     assert d("number", "device", True)
     assert not d("number", "device", False)
     assert not d("bool", "device", True)
-    assert not any(d("number", o, True) for o in ("sync", "historian", "generated"))
+    # no device of ours sends it: unknown, not false; any other class is just not one
+    assert [d("number", o, True) for o in ("sync", "historian", "generated")] == [None] * 3
+    assert d("number", "sync", False) is False and d("bool", "sync", True) is False
     for mark in (True, False):  # somebody's word decides, whatever the rule says
         assert totalized.effective(mark, "number", "sync", False) is mark
         assert totalized.effective(mark, "number", "device", True) is mark
@@ -75,18 +77,25 @@ def test_the_default_is_by_kind_source_and_class():
     assert totalized.origin(False, "bacnet") == "device"
 
 
-def test_a_device_read_energy_point_is_one_and_a_synced_one_is_not(energy):
+def test_a_device_read_energy_point_is_one_and_a_synced_one_is_undecided(energy):
     db, zat, zsp = energy["db"], energy["zat"], energy["zsp"]
     assert _row(energy, zat) == (True, "default")  # its class is under Energy Sensor
     assert _row(energy, zsp) == (False, "default")
     node = ops.tree(db, zat, depth=0).roots[0].point
     assert (node["totalized"], node["totalized_from"]) == (True, "default")
     _sync(db)
-    assert _row(energy, zat) == (False, "default")
-    assert ops.tree(db, zat, depth=0).roots[0].point["totalized"] is False
+    assert _row(energy, zat) == (None, "default")
+    assert _row(energy, zsp) == (False, "default")
+    assert ops.tree(db, zat, depth=0).roots[0].point["totalized"] is None
+    # said not to be one, it is false; taken back, it is undecided again
+    r = ops.set_point(db, zat, totalized=False, commit=True)
+    assert r.committed and r.before == {"totalized": None}
+    assert _row(energy, zat) == (False, "point")
+    r = ops.set_point(db, zat, totalized="default", commit=True)
+    assert r.after == {"totalized": None, "totalized_from": "default"}
 
 
-def test_a_virtual_energy_point_is_not_one_until_marked(energy):
+def test_a_virtual_energy_point_is_undecided_until_marked(energy):
     db = energy["db"]
     r = ops.set_virtual_point(
         db, formula="[Test Electric Energy Sensor] * 2", owner=energy["vav"], brick_class=KWH,
@@ -95,7 +104,7 @@ def test_a_virtual_energy_point_is_not_one_until_marked(energy):
     assert r.ok, r.problems
     points = ops.model_points(db, energy["building"]).points
     (v,) = [p for p in points if p.name.endswith("Twice")]
-    assert (v.totalized, v.totalized_from) == (False, "default")
+    assert (v.totalized, v.totalized_from) == (None, "default")
     assert ops.set_point(db, v.id, totalized=True, commit=True).ok
     assert _row(energy, v.id) == (True, "point")
 
@@ -176,10 +185,23 @@ def test_the_mark_is_published_and_holds_no_samples(energy):
     assert _state(db, energy["building"]).status == "current"
 
 
+def test_an_undecided_point_is_published_as_null(energy):
+    db, store, zat = energy["db"], energy["store"], energy["zat"]
+    _sync(db)
+    _start(energy)
+    (row,) = [r for r in store.tables["point"] if str(r["point_id"]) == zat]
+    assert row["totalized"] is None
+    assert ops.set_point(db, zat, totalized=False, commit=True).ok
+    assert _state(db, energy["building"]).status == "changed"  # null and false differ
+    assert pub.publish(db, "points", energy["building"], commit=True, store=store).ok
+    (row,) = [r for r in store.tables["point"] if str(r["point_id"]) == zat]
+    assert row["totalized"] is False
+
+
 def test_the_column_tells_a_reader_what_to_do():
     (c,) = [c for c in design.POINT.columns if c.name == "totalized"]
     assert c.type == "bool" and c.nullable
-    assert "last value minus the first" in c.description
+    assert "last value minus the first" in c.description and "undecided" in c.description
 
 
 def test_the_counter_check_follows_the_mark(energy):
@@ -224,6 +246,7 @@ def test_the_help_and_the_page_name_the_same_controls():
     root = Path(__file__).resolve().parents[1]
     page = (root / "ui/src/PointDetail.tsx").read_text()
     said = (root / "src/plenum/help/integration.md").read_text()
-    assert "<h3>Totalized</h3>" in page and "Use the default" in page
+    assert "<h3>Totalized</h3>" in page and "Use the default" in page and "Not decided yet" in page
     assert "**Totalized**" in said and "**Use the default**" in said
+    assert "Not decided yet" in said and "**Not a running total**" in said
     assert "**Totalized**" in (root / "src/plenum/help/quality.md").read_text()
