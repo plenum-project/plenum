@@ -42,7 +42,9 @@ from dataclasses import dataclass
 # 12: device, device_serves and point.device_id / device_name (0.48.1). They go with a
 # building's points: a building with devices reads as changed once, one whose points all
 # come from elsewhere does not, so no area's version moves.
-DESIGN_VERSION = 12
+# 13: point.totalized (0.49.1), on every point's row: a building's points read as
+# changed once by their rows, so no area's version moves.
+DESIGN_VERSION = 13
 
 # What "changed since the last publish" is measured under, per area: an
 # area's number goes up only when the rows of that area change shape, so a
@@ -873,6 +875,19 @@ POINT = Table(
             '"Unoccupied"}. For a bool: {"false": "Off", "true": "On"}. Read a name with '
             "JSONExtractString(states, toString(toInt32(val_num))). Null when Plenum does "
             "not know the names: report the number, and do not guess what it means.",
+        ),
+        _c(
+            "totalized",
+            "bool",
+            "True when the point is a running total (a meter's dial): it only rises, and "
+            "usage over a period is the last value minus the first, allowing for a counter "
+            "that starts again. Never sum its samples. False when each sample is already an "
+            "amount for its interval or a plain measurement. Plenum does not work this "
+            "out from the samples: a person marks the point, or the default holds (true for "
+            "an energy or usage point read from a device, false for any other). So for an "
+            "energy or usage point whose origin is not device, False can mean nobody has "
+            "said: if its samples only rise, it is a running total. Null on a row published "
+            "before 0.49.1.",
         ),
         _c(
             "setpoint_for_id",

@@ -5480,3 +5480,29 @@ got there.
     of these facts (it still writes area and height only); performance
     curves, control sequences, and the geometry and envelope an energy
     model needs, none of which Plenum holds.
+
+- **0.49.1: a point is marked as a running total (2026-12-26).** Asked for by
+  the owner: an energy point can be a meter's dial or the amount used in each
+  interval, both have the same Brick class, and a reader of the data
+  foundation could not tell which to subtract and which to sum.
+  - **The mark only, no conversion.** Plenum models what a point is, and
+    readers do the math. The samples stay as they were read, so nothing is
+    lost to a choice of interval, and one mark serves every reader.
+  - **A default by class and source.** A number point of an energy or usage
+    class that Plenum reads from a device is a running total: that is what a
+    meter's register is. What another system sends is as often an amount
+    already worked out for an interval, and what a formula gives can be
+    either, so those are not running totals until someone says so. The cost is that a
+    synced meter that is one has to be marked; the column's description tells
+    readers that false on such a point can mean nobody has said.
+  - **A nullable override.** `point.totalized` is empty until someone answers.
+    Empty follows the rule, so a point whose class is corrected gets the
+    right default, and a person's answer is told apart from the rule's.
+  - **How it is described, not what its number means.** The mark is not in
+    the setup hash: it changes no sample, so it holds none.
+  - **One answer for the checks too.** Data quality's counter check took its
+    points from the class alone; it now takes them from the mark. A rule can
+    still turn the check off for a group. A rule that turns it on does not
+    overrule a point marked as not a running total.
+  - **Not done:** working out usage per interval, and guessing the mark from
+    a point's samples.

@@ -319,6 +319,9 @@ export type NodePoint = {
   adjust: PointAdjust | null;
   last_raw: string | null; // the latest sample as the device sent it
   formula?: string | null; // a virtual point's formula; null: read from a device
+  // a running total, like a meter's dial, and who says so: the point's own mark, or its class and source (0.49.1)
+  totalized: boolean;
+  totalized_from: "point" | "default";
 };
 
 export type PointAdjust = {
@@ -476,6 +479,9 @@ export type PointRow = {
   store: "flowing" | "held" | "not published";
   // 0.45.4: why a number point with no unit is not missing one
   unitless: "point" | "class" | null;
+  // 0.49.1: a running total, and whether that is the point's own mark or the default
+  totalized: boolean;
+  totalized_from: "point" | "default";
 };
 
 export type PointsResult = {
@@ -1207,7 +1213,7 @@ export const api = {
       body: JSON.stringify({ located_in, commit: true }),
     }),
   // what a point already has: only what is given changes. unit "" = the device's again
-  setPoint: (point: string, body: { brick_class?: string; qualifier?: string; unit?: string }) =>
+  setPoint: (point: string, body: { brick_class?: string; qualifier?: string; unit?: string; totalized?: boolean | "default" }) =>
     call<EditResult>(`/api/points/${point}`, { method: "PUT", body: JSON.stringify({ ...body, commit: true }) }),
   // Data integration (0.21.0): every point of a building, the same class or
   // unit for several, and how a point's number is made from what its device sends

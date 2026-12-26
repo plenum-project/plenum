@@ -247,6 +247,43 @@ export default function PointDetail({
           ) : null}
         </div>
 
+        {p.kind === "number" ? (
+          <>
+            <h3>Totalized</h3>
+            <div className="row" style={{ gap: 8 }}>
+              <label className="row" style={{ gap: 6 }}>
+                <input
+                  type="checkbox"
+                  checked={p.totalized}
+                  disabled={busy || !canEdit}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    void run(() => api.setPoint(n.id, { totalized: on }));
+                  }}
+                />
+                Running total
+              </label>
+              <span
+                className="muted small"
+                data-tip={p.totalized_from === "point" ? undefined : "an energy or usage point read from a device is a running total; any other point is not, until you tick it"}
+              >
+                {p.totalized_from === "point" ? "set here" : "the default"}
+              </span>
+              {canEdit && p.totalized_from === "point" ? (
+                <button
+                  className="small"
+                  disabled={busy}
+                  data-tip="let its class and where it comes from decide"
+                  onClick={() => void run(() => api.setPoint(n.id, { totalized: "default" }))}
+                >
+                  Use the default
+                </button>
+              ) : null}
+            </div>
+            <div className="muted small">A running total, like a meter's dial. Readers subtract to get usage.</div>
+          </>
+        ) : null}
+
         {p.formula ? (
           <>
             <h3 data-tip="a virtual point: Plenum works its value out from other points">Worked out from</h3>

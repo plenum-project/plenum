@@ -5,6 +5,32 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.49.1
+
+A point says whether it is a running total. An energy or usage point can be
+a meter's dial, which only rises, or the amount used in each interval. Both
+have the same type, so a reader of the data foundation could not tell
+whether to subtract or to add up.
+
+- **New on a number point, Totalized**, on its panel in Data integration: a
+  tick for a running total. Nobody has to tick the usual ones. An energy or
+  usage point that Plenum reads from a device is a running total unless
+  someone says otherwise. Every other point is not, until someone ticks it.
+  **Use the default** takes your own answer back.
+- **Published** as `totalized` in the data foundation's `point` table, at
+  the next publish of a building's points.
+- **Plenum converts nothing.** The mark changes no sample. Readers do the
+  subtraction. Marking a point does not hold its samples.
+- **Data quality looks for counter faults on the points that are marked**,
+  or are running totals by default. For points read from a device nothing
+  changes. **An energy or usage point that another system sends was taken
+  for a running total before, and now is not until it is marked.** If a
+  meter from a sync source is a running total, tick it.
+- For an assistant or the shell: `set_point` and `set_points` take
+  `totalized` (true, false or `"default"`), `points` shows it, and
+  `plenum points set` takes `--totalized`, `--not-totalized` and
+  `--totalized-default`.
+
 ## 0.49.0
 
 Each type of equipment has a standard set of design facts: how it was meant

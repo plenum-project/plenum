@@ -368,7 +368,8 @@ left out and named: set it on its template, which carries it to every
 point it made.
 
 Counters are summed as counters: a total of three energy counters is a
-counter. Turning a counter into a rate is a function of the language, if
+counter. A virtual point is not taken for a running total by itself, so tick
+**Totalized** on such a total (0.49.1). Turning a counter into a rate is a function of the language, if
 0.20.6 has one, and otherwise comes later.
 
 ### What it carries from its inputs

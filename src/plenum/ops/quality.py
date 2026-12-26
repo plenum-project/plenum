@@ -46,6 +46,10 @@ owner's sensitivity rules change them for a group of points
 A counter that rolls over (999.9, then 0, on a device that counts to 1,000)
 is the device's counter and a faithful record: not a finding (0.20.3).
 Where a point rolls over is kept (`quality_point.rolls_over_at`).
+
+Which points are counters is not this module's to say: it is the point's
+Totalized mark, or the default where nobody set it (`ops.totalized`, 0.49.1).
+A rule can turn the check off for a group, or on for one that is not marked.
 """
 
 from __future__ import annotations
@@ -60,7 +64,7 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
-from plenum.ops import jobs, publish_points
+from plenum.ops import jobs, publish_points, totalized
 from plenum.ops import publish as core
 from plenum.ops import quality_rules as rules_ops
 from plenum.ops.edit import Ambiguous, _resolve
@@ -124,7 +128,6 @@ class Default:
     spike: float | None = None  # a jump of more than this, there and back
     flat_hours: float | None = None
     flat_zero_ok: bool = False  # a flat zero is "off", not a finding
-    counter: bool = False
 
 
 # Loose on purpose (see the module's last paragraph). The nearest class above
@@ -144,8 +147,6 @@ DEFAULTS: tuple[Default, ...] = (
     Default("brick:Pressure_Sensor", flat_hours=24, flat_zero_ok=True),
     Default("brick:Flow_Sensor", flat_hours=24, flat_zero_ok=True),
     Default("brick:Power_Sensor", flat_hours=24, flat_zero_ok=True),
-    Default("brick:Energy_Sensor", counter=True),
-    Default("brick:Usage_Sensor", counter=True),
 )
 # what a window must see before its new samples, for the longest check
 _OVERLAP = dt.timedelta(hours=max(d.flat_hours or 0 for d in DEFAULTS) + 1)
@@ -207,8 +208,13 @@ def default_words() -> list[dict[str, Any]]:
                 f"a finding after {d.flat_hours:g} h at the same value"
                 + (", unless it is zero (off)" if d.flat_zero_ok else ""),
             )
-        if d.counter:
-            add(d, "counter", "checked as running totals")
+    for cls in totalized.CLASSES:
+        add(
+            Default(cls),
+            "counter",
+            "checked as running totals when read from a device; a point's Totalized mark "
+            "decides over this",
+        )
     out.append(
         {
             "group": "all",
@@ -237,6 +243,8 @@ class _Point:
     kind: str = "number"
     unit: str | None = None
     cls: str = ""
+    origin: str = "device"
+    totalized: bool | None = None  # its own mark; None: the default decides
     device: str | None = None  # connection id
     owner_id: str | None = None  # the equipment, meter or room it belongs to
     expect_s: int = 0  # a sample is due this often; 0: nothing is due (change of value)
@@ -367,10 +375,13 @@ def _apply_defaults(
         p.spike = d.spike
     for r in ruled("spike"):
         p.spike = None if r.off else r.size
-    d = nearest(lambda d: d.counter)
-    p.counter = d is not None
+    p.counter = totalized.effective(
+        p.totalized, p.kind, p.origin, any(c in above for c in totalized.CLASSES)
+    )
     for r in ruled("counter"):
-        p.counter = not r.off
+        # off is off; on is for points nobody marked, so it does not overrule a
+        # point somebody said is not a running total
+        p.counter = not r.off and p.totalized is not False
     d = nearest(lambda d: d.flat_hours is not None)
     hours, zero_ok = (d.flat_hours, d.flat_zero_ok) if d else (None, False)
     for r in ruled("flatline"):
@@ -426,7 +437,7 @@ def _points(
         live = publish_points.load(cur, []).setups.get(building, {})
     cur.execute(
         """
-        select ps.point_id::text, ps.setup_hash, ps.row, cp.connection_id::text
+        select ps.point_id::text, ps.setup_hash, ps.row, cp.connection_id::text, p.totalized
         from point_stream ps
         left join point p on p.id = ps.point_id
         left join connection_point cp on cp.id = p.connection_point_id
@@ -438,7 +449,7 @@ def _points(
         (building,),
     )
     out = []
-    for pid, setup, row, device in cur.fetchall():
+    for pid, setup, row, device, mark in cur.fetchall():
         if live.get(pid) != setup or (only and pid != only):
             continue
         if row.get("origin") == "generated":
@@ -452,6 +463,8 @@ def _points(
             kind=row.get("kind") or "number",
             unit=row.get("unit"),
             cls=row.get("class_id") or "",
+            origin=row.get("origin") or "device",
+            totalized=mark,
             device=device,
             owner_id=row.get("owner_id"),
         )

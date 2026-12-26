@@ -51,6 +51,7 @@ Click a point, under its row on Bind or in the table, to see what it has. Click 
 
 - **Change name…** changes what the point is, from the same list, and its qualifier. The point is renamed. The new name is the one offered the next time a device has a point of that device name.
 - **Unit**: type a few letters and choose from the units list. A unit set here is kept when the device is learned again. **Use the device's** goes back to the unit the device reports. The unit is a label: changing it does not convert the value. A point that reads 22 in °C still reads 22 if you relabel it °F. To convert, use **Adjust value…**.
+- **Totalized**, on a number point: tick it when the point is a running total, like a meter's dial that only rises. Readers of the data foundation then subtract to get usage. Leave it unticked when each reading is already the amount for its interval, or a plain measurement such as a temperature. An energy or usage point that Plenum reads from a device is ticked by default; one that another system sends, or that Plenum works out, is not, so tick it if it is a running total. **Use the default** takes your answer back. It is a mark: no reading is changed, and Plenum does not work out the usage. Its samples keep flowing, and readers see the mark once the building's points are published.
 - **Value** says how the point's number is made from what the device sends: see the next section.
 - **Located in**: for an equipment's point, the room its sensor is in. A VAV that feeds three rooms has its temperature sensor in one of them. The list offers the rooms the equipment feeds or is fed by (its zone's rooms, when it is on a zone), so tie the equipment to its rooms on Mechanical first. The point still belongs to the equipment; the room shows it too. Leave it empty when the place is not known or does not matter.
 - **Read from** shows the data source the point comes through, by name, then the device, the point's name, object (AV1) and unit there, and its topic. For a point of a sync source the data source is the sync source, and the lines below it read Site, Name at the source and Unit at the source. These come from the device or the source and are not changed here.
@@ -302,6 +303,7 @@ plenum points list "Building A" --no-unit
 plenum points adjust <point id> --divide 10
 plenum points adjust <point id> --from "°F" --to "°C" --commit
 plenum points set <point id> <point id> --unit "%" --commit
+plenum points set <point id> <point id> --totalized --commit
 plenum points history <point id>
 plenum points correct <point id> --since 2026-11-01 --commit
 plenum points undo-correction <correction id> --commit

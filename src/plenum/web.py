@@ -569,12 +569,14 @@ class PointAdjustIn(BaseModel):
 
 
 class PointsSetIn(BaseModel):
-    """The same class or unit for several points (ops.point_list.set_points)."""
+    """The same class, unit or mark for several points (ops.point_list.set_points)."""
 
     points: list[str]
     brick_class: str | None = None
     unit: str | None = None
     no_unit: bool | None = None  # 0.45.4: True, it rightly has none; False, ask again
+    # 0.49.1: a running total or not; "default": its class and source decide
+    totalized: bool | str | None = None
     commit: bool = False
 
 
@@ -585,6 +587,8 @@ class PointIn(BaseModel):
     qualifier: str | None = None  # "" removes it
     unit: str | None = None  # "" gives the unit back to the device
     no_unit: bool | None = None  # 0.45.4: True, it rightly has none; False, ask again
+    # 0.49.1: a running total or not; "default": its class and source decide
+    totalized: bool | str | None = None
     commit: bool = False
 
 
@@ -1865,6 +1869,7 @@ def build_app(
                 qualifier=body.qualifier,
                 unit=body.unit,
                 no_unit=body.no_unit,
+                totalized=body.totalized,
                 by=_who(request),
                 commit=body.commit,
             ).to_dict()
@@ -1893,6 +1898,7 @@ def build_app(
                 brick_class=body.brick_class,
                 unit=body.unit,
                 no_unit=body.no_unit,
+                totalized=body.totalized,
                 by=_who(request),
                 commit=body.commit,
             ).to_dict()

@@ -556,8 +556,8 @@ an existing historian.
     from the change until a person publishes, so a value under a new unit
     never lands beside the unit that was published.
   - **How it is described: not held.** Its name, its class, what it belongs
-    to, its historian id. Its samples keep flowing under the row that was
-    published; the row is updated when a person publishes.
+    to, its historian id, whether it is a running total. Its samples keep
+    flowing under the row that was published; the row is updated when a person publishes.
   - **A published change applies from now on.** What was sent under the
     earlier setup is not sent again and nothing is taken out of the store.
     Samples that were wrong at the start of a point's life are left for the
@@ -591,6 +591,7 @@ NULL`; a reader of history finds what every sample was in one table.
 | `kind` | `number`, `bool`, `enum` or `string`: which value column of `point_data` holds its samples |
 | `unit` | From Plenum's unit list. Null for a point with no unit |
 | `states` | The names of the point's states, as the device gave them when it was learned, in JSON. For an `enum`, the number in `val_num` to its name: `{"1": "Occupied", "2": "Unoccupied"}`. For a `bool`: `{"false": "Off", "true": "On"}`. Null when Plenum does not know the names (0.41.1) |
+| `totalized` | True for a running total, like a meter's dial: usage over a period is the last value minus the first. False when each sample is an amount for its interval or a plain measurement. Null on a row published before 0.49.1. See *Running totals* below (0.49.1) |
 | `setpoint_for_id` | On a setpoint's row: the `point_id` of the sensor it is the target for (ASHRAE 223 `hasSetpoint`), as a person linked them. A sensor can have several setpoints. Null when no link was made: the owner then has one sensor of the setpoint's quantity, or none (0.44.0) |
 | `setpoint_for_name` | That sensor's display name (0.44.0) |
 | `origin` | `device` (read from a device by Plenum, which stamps the time), `sync` (sent to Plenum by another system that holds it, with that system's times), `generated` (worked out by Plenum from other points) or `historian` (relayed from the existing historian, below) |
@@ -606,6 +607,23 @@ NULL`; a reader of history finds what every sample was in one table.
 is in `val_num` when the device sends the state's number and in `val_str`
 when it sends its text. A point that was published and had nothing sent
 before it was removed has no row: there is nothing of it in the store.
+
+**Running totals (0.49.1).** An energy or usage point can be a meter's dial
+that only rises, or the amount used in each interval. Both have the same
+class, so `totalized` says which.
+
+- **A person's mark decides.** Where nobody set one, a number point whose
+  class is Energy Sensor or Usage Sensor, or any class under them, is a
+  running total when its `origin` is `device`. Every other point is not. The
+  rule is in one place, `ops/totalized.py`.
+- **For a synced or generated energy point, false can mean nobody has said.**
+  If its samples only rise, it is a running total: mark it.
+- **Plenum converts nothing.** `point_data` holds the total as it was read.
+  A reader takes the last value minus the first. When a value is lower than
+  the one before, the counter started again: add up the steps on either side
+  of it.
+- Data quality looks for counter faults on the same points
+  (`data-quality.md`).
 
 **`point_data`** — one row per sample. The one table that is added to, not
 swapped, and that keeps every row: no row is deleted by age.

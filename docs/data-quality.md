@@ -108,7 +108,7 @@ Five checks. Each runs on a point's finished values, as they are in
 | **Flatline** | A sensor reading exactly the same value for too long | Sensors only: a setpoint, a command or a status that does not change is not a finding. How long is by class |
 | **Out of range** | A value its class cannot have | Limits by Brick class and unit, shipped as defaults |
 | **Spike** | One or two samples that jump and come straight back | How big a jump, by class |
-| **Counter fault** | A running total (energy, volume) that goes backwards or leaps | Which points are counters: by class |
+| **Counter fault** | A running total (energy, volume) that goes backwards or leaps | Which points are counters: the point's Totalized mark, or by class and source where nobody set it |
 
 - **When they run.** After each run of the sender (`plenum publish
   stream`), on the samples that run added. Heavy scans are queries in the
@@ -212,8 +212,17 @@ As built in 0.20.3 (`ops/quality_rules.py`, table `quality_rule`):
   600 °F" keeps the default "below -60".
 - The settings: missing has `intervals` (how many missed in a row; 3);
   flatline has `hours` (up to 168) and `zero_ok`; range has `low` and
-  `high`; spike has `size`; counter has none, and a counter rule makes the
-  group's points running totals. Any check can be turned `off` for a group.
+  `high`; spike has `size`; counter has none, and a counter rule checks the
+  group's points as running totals. Any check can be turned `off` for a group.
+- **Which points are counters comes from the point (0.49.1).** It is its
+  Totalized mark, the one the data foundation publishes. Where nobody set
+  one, a number point of an energy or usage class is a counter when Plenum
+  reads it from a device, and not when another system sends it. Until 0.49.1
+  it was the class alone, so a synced energy point was one too. A counter
+  rule still turns the check off for its group. A rule that turns it on
+  leaves out a point marked as not a running total, and is not published:
+  to tell readers, mark the points. The fills ask the same question, so
+  spread is offered on the points that are checked as counters.
 - Set with `set_data_quality_rule` (the agent, MCP) or `plenum quality
   rule`; the dry run says how many points in the store the group has.
   Since 0.32.2 also set, changed and removed on the page's Rules tab,

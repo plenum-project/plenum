@@ -630,7 +630,12 @@ The tables that matter most:
 - zone, room_zone, loop, loop_member: zones of rooms; water and air loops.
 - point: one row per point (what it is, its unit, its equipment or room in
   owner_id / owner_name / owner_kind). Points a building has now:
-  removed_at IS NULL.
+  removed_at IS NULL. totalized is true for a running total (a meter's dial):
+  usage over a period is its last value minus its first, never a sum of its
+  samples, and a drop means the counter started again. An energy or usage
+  point with totalized false holds an amount for each interval: sum those,
+  unless its samples only rise, which is a running total nobody has marked.
+  When it is that, or totalized is null, say what you assumed.
 - device: one row per device Plenum reads (controllers, drives, meters), with
   its building and address; device_serves: what each device controls and the
   rooms and zones it serves, already walked. Neither says whether a device is
