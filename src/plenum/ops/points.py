@@ -35,6 +35,7 @@ from typing import Any, NamedTuple
 
 import psycopg
 
+from plenum.ops import totalized as running
 from plenum.ops.acquisition import BindResult, _bind_one, object_tag
 from plenum.ops.edit import OPERATOR, EditResult, _finish, _log
 from plenum.ops.mechanical import INCLUDES, PART, ClassOption, _resolve, part_predicate
@@ -582,9 +583,10 @@ def set_point(
     note: str | None = None,
     commit: bool = False,
     no_unit: bool | None = None,
+    totalized: bool | str | None = None,
 ) -> EditResult:
     """Change what a model point already has: what it is, its qualifier, its
-    unit. Only what is given changes.
+    unit, whether it is a running total. Only what is given changes.
 
     - `brick_class`: a Brick point class (or an owner-added one). The point
       is renamed for it, keeping its qualifier, and the answer is remembered
@@ -598,6 +600,11 @@ def set_point(
       count), so it is not listed as missing one; False asks again. Refused
       while the point has a unit. Giving it a unit clears it. It changes
       nothing that is published, so the point is not held.
+    - `totalized` (0.49.1): True says a number point is a running total, like
+      a meter's dial; False says each sample stands by itself; "default"
+      takes that back, and its class and source decide (`ops.totalized`),
+      or leave it unknown (None). It is published at the next publish and
+      does not hold the point: no sample is changed.
 
     The unit is a label. Nothing here changes a value: relabelling °C as °F
     does not convert the number."""
@@ -686,6 +693,25 @@ def set_point(
         if new_no_unit != old_no_unit:
             before["no_unit"], after["no_unit"] = old_no_unit, new_no_unit
 
+        new_mark = None
+        if totalized is not None:
+            try:
+                new_mark = running.parse(totalized)
+            except ValueError as exc:
+                result.problems.append(str(exc))
+                return _finish(conn, result, commit)
+            had = running.of(cur, pid)
+            if new_mark is not None and had.kind != "number":
+                result.problems.append(
+                    f"{name} is not a number point: only a number can be a running total"
+                )
+                return _finish(conn, result, commit)
+            if new_mark != had.mark:
+                metered = running.metered_classes(cur)
+                before["totalized"] = had.value(metered)
+                after["totalized"] = had._replace(mark=new_mark).value(metered, new_iri)
+                after["totalized_from"] = "default" if new_mark is None else "point"
+
         if not after:
             result.problems.append("nothing to change")
             return _finish(conn, result, commit)
@@ -711,6 +737,17 @@ def set_point(
                 "set_unit",
                 {k: v for k, v in before.items() if k in ("unit", "no_unit")},
                 {k: v for k, v in after.items() if k.startswith("unit") or k == "no_unit"},
+                by,
+                note,
+            )
+        if "totalized" in after:
+            cur.execute("update point set totalized = %s where id = %s", (new_mark, pid))
+            _log(
+                cur,
+                pid,
+                "set_totalized",
+                {"totalized": before["totalized"]},
+                {k: v for k, v in after.items() if k.startswith("totalized")},
                 by,
                 note,
             )

@@ -2633,6 +2633,13 @@ def cmd_points(args: argparse.Namespace) -> int:
                 lines = [
                     f"{p.owner}: {p.name}  [{p.unit or 'no unit'}"
                     + (f"; {p.adjustment}" if p.adjustment else "")
+                    + (
+                        "; running total"
+                        if p.totalized
+                        else "; running total not decided"
+                        if p.totalized is None
+                        else ""
+                    )
                     + f"; {p.store}]  {p.device or ''} {p.device_name or ''}  {p.id}"
                     for p in r.points
                 ]
@@ -2652,6 +2659,7 @@ def cmd_points(args: argparse.Namespace) -> int:
                 brick_class=args.brick_class,
                 unit=args.unit,
                 no_unit=args.no_unit,
+                totalized=args.totalized,
                 by=args.by or "cli",
                 commit=args.commit,
             )
@@ -3162,6 +3170,11 @@ def cmd_mech(args: argparse.Namespace) -> int:
             ]
             lines += [f"{n}: already so" for n in r.unchanged]
             text = "\n".join(lines + r.notes)
+        elif a == "generation":
+            r = ops.set_meter_generation(conn, args.meter, args.generation == "yes", **kw)
+            text = f"{args.meter}: measures what the site " + (
+                "produces" if args.generation == "yes" else "uses"
+            )
         elif a == "loop-direction":
             r = ops.set_loop_direction(conn, args.loop, args.other, args.direction, **kw)
             text = f"{args.loop} and {args.other}: " + str((r.after or {}).get("direction", ""))
@@ -4692,7 +4705,7 @@ def main(argv: list[str] | None = None) -> int:
         "--compact", action="store_true", help="each point's id, name, class and unit only"
     )
     e.add_argument("--limit", type=int, default=500)
-    e = ps.add_parser("set", help="the same class or unit for several points")
+    e = ps.add_parser("set", help="the same class, unit or Totalized mark for several points")
     e.add_argument("points", nargs="+", help="model point ids")
     e.add_argument("--class", dest="brick_class")
     e.add_argument("--unit", help="a label: it converts nothing (see: points adjust)")
@@ -4709,6 +4722,28 @@ def main(argv: list[str] | None = None) -> int:
         action="store_const",
         const=False,
         help="take back --has-no-unit",
+    )
+    mark = e.add_mutually_exclusive_group()
+    mark.add_argument(
+        "--totalized",
+        dest="totalized",
+        action="store_const",
+        const=True,
+        help="they are running totals, like a meter's dial",
+    )
+    mark.add_argument(
+        "--not-totalized",
+        dest="totalized",
+        action="store_const",
+        const=False,
+        help="they are not: each sample is an amount for its interval, or a plain measurement",
+    )
+    mark.add_argument(
+        "--totalized-default",
+        dest="totalized",
+        action="store_const",
+        const="default",
+        help="take that back: their class and where they come from decide",
     )
     e.add_argument("--commit", action="store_true", help="write; the default is a dry run")
     e.add_argument("--by")
@@ -5036,6 +5071,14 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--date", help="the day it changed, YYYY-MM-DD (today when not given)")
     c.add_argument("--note", help="why")
     c.add_argument("--no-parts", action="store_true", help="leave its parts as they are")
+    c.add_argument("--dry-run", action="store_true")
+    c = ms.add_parser(
+        "generation",
+        help="say whether a meter measures what the site produces, such as solar (yes), or "
+        "what it uses (no); it changes no building total",
+    )
+    c.add_argument("meter")
+    c.add_argument("generation", choices=["yes", "no"])
     c.add_argument("--dry-run", action="store_true")
     c = ms.add_parser(
         "loop-direction",

@@ -7,8 +7,8 @@ lists them with what a person integrating data asks of each: what it is,
 its unit, what it belongs to, where it is read from, how its number is
 adjusted, and whether it is flowing to the data foundation.
 
-`set_points` gives several points the same class or unit. It is checked
-for every point before any is changed.
+`set_points` gives several points the same class, unit or Totalized mark. It
+is checked for every point before any is changed.
 """
 
 from __future__ import annotations
@@ -50,6 +50,11 @@ class PointRow:
     # person said it has none), "class" (its class has none by nature: a
     # count), or None
     unitless: str | None = None
+    # 0.49.1: a running total, like a meter's dial; and who says so: "point"
+    # (its own mark) or "default" (its class and where it comes from). None: an
+    # energy or usage point no device sends, and nobody has said
+    totalized: bool | None = False
+    totalized_from: str = "default"
 
 
 @dataclass
@@ -143,7 +148,7 @@ def model_points(
             select p.id::text, p.unit_origin, c.label, cp.name, cp.unit,
                    p.adjust_mul, p.adjust_div, p.adjust_add, p.convert_from,
                    ps.setup_hash, ps.removed_at is null and ps.point_id is not null,
-                   p.no_unit, e.brick_class
+                   p.no_unit, e.brick_class, p.totalized
             from point p
             join entity e on e.id = p.id
             left join connection_point cp on cp.id = p.connection_point_id
@@ -173,6 +178,7 @@ def model_points(
             published,
             said_none,
             iri,
+            mark,
         ) = more[pid]
         live = model.setups[r["building_id"]][pid]
         row = PointRow(
@@ -194,6 +200,8 @@ def model_points(
             adjustment=adjust.Adjustment(mul, div, add, conv).words(r["unit"]) or None,
             store="not published" if not published else "flowing" if was == live else "held",
             unitless="point" if said_none else "class" if iri in no_unit_classes else None,
+            totalized=r["totalized"],
+            totalized_from="default" if mark is None else "point",
         )
         if needle and not any(
             needle in (v or "").lower()
@@ -231,14 +239,19 @@ def set_points(
     by: str | None = None,
     commit: bool = False,
     no_unit: bool | None = None,
+    totalized: bool | str | None = None,
 ) -> SetPointsResult:
     """Give several points the same class, or the same unit (a label, as in
     `set_point`: it converts nothing). `no_unit` (0.45.4): True says each
-    rightly has no unit, False asks again. Every point is checked first; if
-    one is refused, none is changed."""
+    rightly has no unit, False asks again. `totalized` (0.49.1): True, False
+    or "default", as in `set_point`. Every point is checked first; if one is
+    refused, none is changed."""
     result = SetPointsResult()
-    if brick_class is None and unit is None and no_unit is None:
-        result.problems.append("say what to set: a class, a unit, or that they have no unit")
+    if brick_class is None and unit is None and no_unit is None and totalized is None:
+        result.problems.append(
+            "say what to set: a class, a unit, that they have no unit, or whether they are "
+            "running totals"
+        )
         return result
     if not points:
         result.problems.append("no points were given")
@@ -247,7 +260,14 @@ def set_points(
     def each(write: bool) -> list[EditResult]:
         return [
             set_point(
-                conn, p, brick_class=brick_class, unit=unit, no_unit=no_unit, by=by, commit=write
+                conn,
+                p,
+                brick_class=brick_class,
+                unit=unit,
+                no_unit=no_unit,
+                totalized=totalized,
+                by=by,
+                commit=write,
             )
             for p in dict.fromkeys(points)
         ]

@@ -1109,9 +1109,12 @@ def _store_tables(cur: psycopg.Cursor) -> dict[str, list[dict[str, Any]]]:
     published = {r[0]: r[1:] for r in cur.fetchall()}
     out["building_total"] = publish_utilities.totals(out["meter"], out["meter_measures"], published)
     # a meter that measures a building and is not read for its total names
-    # the meter that is; a row kept from before 0.14.3 has no is_building_meter
+    # the meter that is; a row kept from before 0.14.3 has no is_building_meter,
+    # one from before 0.49.1 no is_generation
     left = publish_utilities.not_counted(out["meter"], out["meter_measures"], published)
-    out["meter"] = [{"is_building_meter": False} | row for row in out["meter"]]
+    out["meter"] = [
+        {"is_building_meter": False, "is_generation": False} | row for row in out["meter"]
+    ]
     out["meter_measures"] = [
         row
         | dict(

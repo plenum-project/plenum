@@ -417,6 +417,7 @@ export default function DataIntegration() {
         {line("Measures", refList(m.meters), "what it measures: buildings, spaces, equipment, loops and systems")}
         {line("Building meter", m.building_meter ? "yes: the building's total is read from this meter" : null)}
         {line("Virtual", m.virtual ? "yes: calculated from other meters, not read from a device" : null)}
+        {line("Generation", m.generation ? "yes: measures what the site produces" : null)}
         {line("Other names", m.aliases?.length ? m.aliases.join(", ") : null)}
       </>
     );

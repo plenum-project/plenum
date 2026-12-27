@@ -258,6 +258,14 @@ person as one list (wrong type, setpoint not matched, no unit), as the web
 app shows them on its Point check page; a point that rightly has no unit (a
 request count) is answered with set_points(no_unit=true), and a class that
 has none by nature is never asked.
+An energy or usage point is a running total (a meter's dial, read by
+subtracting) or an amount per interval (read by summing), and its class does
+not say which: `totalized` in points does. An energy or usage point read from
+a device is taken for a running total. One another system sends, or that
+Plenum works out, is undecided (null) until somebody says:
+set_point(totalized=true or false), or set_points for several. Look at its
+samples (point_trend) and ask. Any other point is not one. It is a mark, published on the
+point; Plenum converts nothing, and never makes interval amounts of it.
 A setpoint says which sensor it is the target for only through a link:
 when more than one of an owner's sensors fits a setpoint equally well (a loop's
 remote differential pressure sensors 1A and 1B), setpoints_to_link lists
@@ -270,6 +278,9 @@ a Meter. A main meter and the meters under it are hasSubMeter; what a meter
 measures — a building, a space, an equipment — is meters. A split is wiring,
 not arithmetic: Plenum does not yet share a reading out or add meters
 together, and a virtual meter is only marked as one. Say so when asked.
+A meter of what the site produces (solar) is marked set_meter(generation=true,
+0.49.1); the others measure what it uses. The mark changes no total: how
+production counts toward a building's use is up to its building meter.
 A building's total (utilities: `totals`) is read from the meter typed as a
 Building Meter (Building Electrical Meter, Building Water Meter); with none
 typed, from every meter that measures the building and is not under another
@@ -1793,7 +1804,9 @@ def build_server(
             "a finding; 3 by default); flatline has `hours` (the same value this long, up "
             "to 168) and `zero_ok` (a flat zero is equipment that is off); range has `low` "
             "and `high`; spike has `size` (a jump of more than this, there and back); "
-            "counter has none: setting it makes the group's points running totals. `unit` "
+            "counter has none: setting it checks the group's points as running totals, "
+            "except one marked as not one (to say it of a point for readers too, use "
+            "set_point's `totalized`; which points are counters comes from that). `unit` "
             "keeps a class or kind rule to points in that unit (limits are in a unit: give "
             "it with low, high and size). What a rule does not say stays as it was, so "
             "high alone keeps the default low. A group that has a rule for the check gets "
@@ -2850,8 +2863,9 @@ def build_server(
         description=(
             "Utilities: every meter with the meter it is under, the meters under it, "
             "what it measures (buildings, spaces, equipment, loops and systems), its utility, "
-            "whether it is virtual, and its meter ID and utility account; and `custom`, what "
-            "only a meter knows (an MRI, a transformer — add_equipment metered_only=true), "
+            "whether it is virtual or measures generation, and its meter ID and utility account; "
+            "and `custom`, what only a meter knows (an MRI, a transformer — add_equipment "
+            "metered_only=true), "
             "each with the meters that measure it, none when it is not measured yet. `totals` "
             "is each building's total per utility as it will be published: `counted` are the "
             "meters read for it (added together when several), `not_counted` measure the "
@@ -2895,10 +2909,10 @@ def build_server(
         annotations=WRITE,
         description=(
             "A second meter like `meter`: the same kind and building, under the same meter, "
-            "measuring the same things, virtual if it is. Meter ID, utility account, Historian "
-            "ID, submeters and points are not copied — each is one meter's alone. `name` left "
-            "out is the meter's name with its trailing number raised (EM-1 -> EM-2). Dry run "
-            "unless commit=true."
+            "measuring the same things, virtual or generation if it is. Meter ID, utility "
+            "account, Historian ID, submeters and points are not copied — each is one "
+            "meter's alone. `name` left out is the meter's name with its trailing number raised "
+            "(EM-1 -> EM-2). Dry run unless commit=true."
         ),
     )
     @guard
@@ -2918,7 +2932,9 @@ def build_server(
             "on one meter only; several meters may share one account (the read lists them as "
             "`account_shared_with`). '' takes a value off. `virtual`: true marks it as "
             "calculated from other meters (Brick's isVirtualMeter) — the mark only, nothing is "
-            "calculated. Dry run unless commit=true."
+            "calculated. `generation` (0.49.1): true says it measures what the site produces, such "
+            "as solar; false, the default, what it uses. It changes no building total. Dry run "
+            "unless commit=true."
         ),
     )
     @guard
@@ -2927,6 +2943,7 @@ def build_server(
         meter_id: str | None = None,
         account: str | None = None,
         virtual: bool | None = None,
+        generation: bool | None = None,
         commit: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
@@ -2947,6 +2964,10 @@ def build_server(
                 (
                     virtual,
                     lambda v: ops.set_meter_virtual(conn, meter, v, by=_who(), commit=commit),
+                ),
+                (
+                    generation,
+                    lambda v: ops.set_meter_generation(conn, meter, v, by=_who(), commit=commit),
                 ),
             ]
             for value, step in steps:
@@ -3003,8 +3024,15 @@ def build_server(
             "The unit is a label only: it does not convert the value, so never use it to turn "
             "°C into °F. `no_unit`: true says the point rightly has no unit (a request count), "
             "so it is not listed as missing one; false asks again (0.45.4). It is not "
-            "published and does not hold the point. `point` is the model point's id (names "
-            "repeat). Dry run unless commit=true."
+            "published and does not hold the point. `totalized` (0.49.1), for a number point: "
+            "true says it is a running total, like a meter's dial, which readers subtract to "
+            "get usage; false says each sample stands by itself (an amount for its interval, "
+            "or a plain measurement); 'default' takes that back, and then an energy or usage "
+            "point read from a device is a running total, one from anywhere else is undecided "
+            "(null), and any other point is not. It changes no "
+            "sample and does not hold the point; readers see it once the building's points "
+            "are published. `point` is the model point's id (names repeat). Dry run unless "
+            "commit=true."
         ),
     )
     @guard
@@ -3014,6 +3042,7 @@ def build_server(
         qualifier: str | None = None,
         unit: str | None = None,
         no_unit: bool | None = None,
+        totalized: bool | str | None = None,
         commit: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
@@ -3024,6 +3053,7 @@ def build_server(
                 qualifier=qualifier,
                 unit=unit,
                 no_unit=no_unit,
+                totalized=totalized,
                 by=_who(),
                 commit=commit,
             ).to_dict()
@@ -3039,7 +3069,10 @@ def build_server(
             "`query` narrows by name, owner or device; missing='unit' lists the number "
             "points with no unit (an on/off or a state never has one; nor does a point "
             "someone said has none, or one whose class is a count by the Brick ontology or "
-            "was added saying it has none: `unitless` says which, 0.45.4). compact=true gives "
+            "was added saying it has none: `unitless` says which, 0.45.4). `totalized` says "
+            "whether a point is a running total, and `totalized_from` whether that is the "
+            "point's own mark or the default; null is undecided, an energy or usage point no "
+            "device sends and nobody has marked (0.49.1). compact=true gives "
             "each point only its id, name, class and unit: use it to give units in bulk "
             "(then set_points with the ids). Use it to find what still needs a unit or a "
             "class."
@@ -3061,10 +3094,11 @@ def build_server(
     @server.tool(
         annotations=WRITE,
         description=(
-            "Give several model points the same Brick class or the same unit at once. The "
+            "Give several model points the same Brick class, unit or Totalized mark at once. The "
             "unit is a label, as in set_point: it converts nothing (adjust_point converts). "
             "no_unit=true says each rightly has no unit (request counts), so none is listed "
-            "as missing one; false asks again (0.45.4). `points` are model point ids. Every "
+            "as missing one; false asks again (0.45.4). `totalized` is true, false or "
+            "'default', as in set_point (0.49.1). `points` are model point ids. Every "
             "point is checked first; if one is refused none is changed. Dry run unless "
             "commit=true."
         ),
@@ -3075,6 +3109,7 @@ def build_server(
         brick_class: str | None = None,
         unit: str | None = None,
         no_unit: bool | None = None,
+        totalized: bool | str | None = None,
         commit: bool = False,
     ) -> dict[str, Any]:
         with db() as conn:
@@ -3084,6 +3119,7 @@ def build_server(
                 brick_class=brick_class,
                 unit=unit,
                 no_unit=no_unit,
+                totalized=totalized,
                 by=_who(),
                 commit=commit,
             ).to_dict()

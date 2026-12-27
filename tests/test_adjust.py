@@ -253,7 +253,8 @@ def test_points_with_no_unit_are_found_and_given_one_together(bound):  # noqa: F
     again = ops.set_points(db, [dmpr], unit="°F", commit=True)
     assert again.ok and again.unchanged == 1 and not again.changed
     assert ops.set_points(db, [dmpr]).problems == [
-        "say what to set: a class, a unit, or that they have no unit"
+        "say what to set: a class, a unit, that they have no unit, or whether they are "
+        "running totals"
     ]
 
 

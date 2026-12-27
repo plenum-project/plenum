@@ -5480,3 +5480,45 @@ got there.
     of these facts (it still writes area and height only); performance
     curves, control sequences, and the geometry and envelope an energy
     model needs, none of which Plenum holds.
+
+- **0.49.1: running totals, generation meters, and a loop's site (2026-12-26).** Asked for by
+  the owner: an energy point can be a meter's dial or the amount used in each
+  interval, both have the same Brick class, and a reader of the data
+  foundation could not tell which to subtract and which to sum.
+  - **The mark only, no conversion.** Plenum models what a point is, and
+    readers do the math. The samples stay as they were read, so nothing is
+    lost to a choice of interval, and one mark serves every reader.
+  - **A default by class and source.** A number point of an energy or usage
+    class that Plenum reads from a device is a running total: that is what a
+    meter's register is. What another system sends is as often an amount
+    already worked out for an interval, and what a formula gives can be
+    either. A point of any other class is not a running total.
+  - **Unknown is blank, not false.** An energy or usage point that no device
+    of ours sends, and that nobody has marked, is published as null. False
+    would tell a reader to sum a meter's dial. The column's description says
+    to check before doing math. Data quality does not check such a point as
+    a counter.
+  - **A nullable override.** `point.totalized` is empty until someone answers.
+    Empty follows the rule, so a point whose class is corrected gets the
+    right default, and a person's answer is told apart from the rule's.
+  - **How it is described, not what its number means.** The mark is not in
+    the setup hash: it changes no sample, so it holds none.
+  - **One answer for the checks too.** Data quality's counter check took its
+    points from the class alone; it now takes them from the mark. A rule can
+    still turn the check off for a group. A rule that turns it on does not
+    overrule a point marked as not a running total.
+  - **Generation is a mark on the meter.** A meter measures something the
+    site uses, the default, or something it produces, such as solar. Meters
+    are used one way, so it is one yes or no and not a direction per
+    reading. It is a column on `equipment` (`generation`), next to
+    `metered_only`: Brick has no property for it.
+  - **Generation changes no total.** Whether production adds to a building's
+    use or comes off what was bought depends on where the meter sits. The
+    person's building meter already says it: for example a virtual meter
+    that adds what is bought and what is produced.
+  - **A loop names its site.** A campus loop has no building, so nothing on
+    its row said where it was. Every loop now has the site's id, code and
+    name, as a building has. `loop_member` is left as it is: it joins to
+    `loop`.
+  - **Not done:** working out usage per interval, guessing the mark from a
+    point's samples, and leaving generation out of a total or adding it in.

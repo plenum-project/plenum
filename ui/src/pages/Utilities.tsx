@@ -247,6 +247,13 @@ export default function Utilities() {
             Virtual meter
           </label>
 
+          <h3>Generation</h3>
+          <label className="row" style={{ gap: 8 }}>
+            <input type="checkbox" checked={m.generation} disabled={busy || !canEdit} onChange={(e) => void run(() => api.setMeterGeneration(m.id, e.target.checked))} />
+            Generation
+          </label>
+          <div className="muted small">Measures what the site produces, such as solar. Not ticked: what it uses.</div>
+
           <h3>Under</h3>
           {m.submeter_of ? (
             refRow(m.submeter_of, `take ${m.name} out from under ${m.submeter_of.name}`, canEdit ? () => unlink(m.submeter_of!.id, "hasSubMeter", m.id) : null)

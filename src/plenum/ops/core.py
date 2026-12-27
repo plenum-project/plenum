@@ -1030,6 +1030,13 @@ def tree(
                         if vrow
                         else None
                     )
+                    # a running total or not, and whether that is its own mark or
+                    # the default for its class and source (0.49.1)
+                    from plenum.ops import totalized as _totalized
+
+                    mark = _totalized.of(cur, node.id)
+                    node.point["totalized"] = mark.value(_totalized.metered_classes(cur))
+                    node.point["totalized_from"] = "default" if mark.mark is None else "point"
                     node.point["object"] = _acq.object_tag(
                         conn_kind, node.point["external_id"], modbus
                     )

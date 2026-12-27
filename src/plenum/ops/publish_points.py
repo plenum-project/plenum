@@ -24,6 +24,10 @@ as unchanged.
 0.48.1: a point read from a device names it (`device_id`, `device_name`),
 and the building's devices are published with its points
 (`ops.publish_devices`). A point another system sends has neither key.
+
+0.49.1: a point says whether it is a running total (`totalized`,
+`ops.totalized`). It describes the point and changes no number, so it is not
+in the setup hash.
 """
 
 from __future__ import annotations
@@ -38,7 +42,7 @@ import psycopg
 from plenum.ops import publish as core
 from plenum.ops import publish_devices as devices
 from plenum.ops import publish_mechanical as pm
-from plenum.ops import sampling, service
+from plenum.ops import sampling, service, totalized
 from plenum.ops.mechanical import HISTORIAN
 from plenum.publish import design
 
@@ -157,7 +161,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
                  where i.entity_id = p.id and i.source_system = %s),
                v.formula, v.inputs::text[], v.step_s, v.missing,
                p.adjust_mul, p.adjust_div, p.adjust_add, p.convert_from,
-               k.id::text, k.label, cp.enum_labels
+               p.totalized, k.id::text, k.label, cp.enum_labels
         from point p
         left join virtual_point v on v.point_id = p.id
         join entity e on e.id = p.id
@@ -176,6 +180,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
 
     targets = setpoint_links(cur)  # setpoint id -> (sensor id, sensor name), 0.44.0
     statuses = service.status_of(cur)  # equipment in service or not, 0.45.0
+    metered = totalized.metered_classes(cur)
     decide = sampling.resolver(cur, sampling.load_rules(cur))
 
     model = Model(scopes={})
@@ -211,6 +216,7 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
         step_s,
         missing,
         *adjustment,
+        mark,
         device_id,
         device_name,
         labels,
@@ -270,6 +276,9 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
         if keep and "every_s" in keep:
             # never finer than the device is read
             interval_s = max(keep["every_s"], interval_s or 0)
+        # a sync source's point (0.30.0): its samples carry the source's times,
+        # at the source's own spacing, which Plenum does not know
+        origin = totalized.origin(formula is not None, protocol)
         row = {
             "point_id": pid,
             "point_name": name,
@@ -283,13 +292,8 @@ def load(cur: psycopg.Cursor, building_ids: list[str]) -> Model:
             "owner_kind": owner_kind,
             "kind": kind,
             "unit": unit,
-            # a sync source's point (0.30.0): its samples carry the source's times,
-            # at the source's own spacing, which Plenum does not know
-            "origin": "generated"
-            if formula is not None
-            else "sync"
-            if protocol == "sync"
-            else "device",
+            "totalized": totalized.effective(mark, kind, origin, iri in metered),
+            "origin": origin,
             "sample_interval_s": interval_s,
             "historian_id": historian_id,
             "removed_at": None,

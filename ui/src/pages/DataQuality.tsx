@@ -1109,7 +1109,7 @@ function RuleForm({ start, groups, onDone, onCancel }: { start: RuleStart; group
         </label>
       ) : null}
       {!off && check === "range" ? <div className="muted">Leave one side empty to keep what Plenum already uses for it.</div> : null}
-      {!off && check === "counter" ? <div className="muted">Use this for points that count up, such as a meter's energy total, when Plenum has not taken them for one.</div> : null}
+      {!off && check === "counter" ? <div className="muted">Use this for a group of points that count up when Plenum has not taken them for running totals. For one point, tick Totalized on the point instead: readers see that too.</div> : null}
       <label className="muted">
         <input type="checkbox" checked={off} onChange={(e) => setOff(e.target.checked)} /> Do not look for this on these points at all
       </label>
