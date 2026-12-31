@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 790" width="960" height="790" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">From building data to AI agents, in six levels</title>
+<desc id="d">Levels 1 to 4 are the data foundation that Plenum builds: connect, model, clean, publish. Levels 5 and 6, analyze and AI agents, are what you build on it.</desc>
+<text x="40" y="52" font-size="30" font-weight="700" fill="#E6EDF3">From building data to AI agents</text>
+<text x="40" y="82" font-size="17" fill="#9FB0C3">Six levels. Plenum builds the first four: the data foundation everything else stands on.</text>
+<rect x="430" y="112" width="490" height="84" rx="10" fill="#16202C"/>
+<rect x="140" y="112" width="230" height="84" rx="10" fill="#0D1722" stroke="#9FB0C3" stroke-width="2.5"/>
+<text x="168" y="166" font-size="34" font-weight="800" fill="#E6EDF3">6</text>
+<text x="208" y="163" font-size="23" font-weight="700" letter-spacing="1.5" fill="#E6EDF3">AI AGENTS</text>
+<text x="450" y="148" font-size="16.5" font-weight="600" fill="#E6EDF3">Plain-language answers grounded in real records</text>
+<text x="450" y="172" font-size="15" fill="#9FB0C3">Every fact has a source, so an answer can be checked</text>
+<rect x="430" y="206" width="490" height="84" rx="10" fill="#16202C"/>
+<rect x="140" y="206" width="230" height="84" rx="10" fill="#0D1722" stroke="#9FB0C3" stroke-width="2.5"/>
+<text x="168" y="260" font-size="34" font-weight="800" fill="#E6EDF3">5</text>
+<text x="208" y="257" font-size="23" font-weight="700" letter-spacing="1.5" fill="#E6EDF3">ANALYZE</text>
+<text x="450" y="242" font-size="16.5" font-weight="600" fill="#E6EDF3">Fault detection, dashboards, energy and cost reports</text>
+<text x="450" y="266" font-size="15" fill="#9FB0C3">Built once, they work for every modeled building</text>
+<line x1="40" y1="316" x2="920" y2="316" stroke="#6B7C90" stroke-width="2.5"/>
+<line x1="48" y1="325" x2="56" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="64" y1="325" x2="72" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="80" y1="325" x2="88" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="96" y1="325" x2="104" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="112" y1="325" x2="120" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="128" y1="325" x2="136" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="144" y1="325" x2="152" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="160" y1="325" x2="168" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="176" y1="325" x2="184" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="192" y1="325" x2="200" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="208" y1="325" x2="216" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="224" y1="325" x2="232" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="240" y1="325" x2="248" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="256" y1="325" x2="264" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="272" y1="325" x2="280" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="288" y1="325" x2="296" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="304" y1="325" x2="312" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="320" y1="325" x2="328" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="336" y1="325" x2="344" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="352" y1="325" x2="360" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="368" y1="325" x2="376" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="384" y1="325" x2="392" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="400" y1="325" x2="408" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="416" y1="325" x2="424" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="432" y1="325" x2="440" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="448" y1="325" x2="456" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="464" y1="325" x2="472" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="480" y1="325" x2="488" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="496" y1="325" x2="504" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="512" y1="325" x2="520" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="528" y1="325" x2="536" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="544" y1="325" x2="552" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="560" y1="325" x2="568" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="576" y1="325" x2="584" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="592" y1="325" x2="600" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="608" y1="325" x2="616" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="624" y1="325" x2="632" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="640" y1="325" x2="648" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="656" y1="325" x2="664" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="672" y1="325" x2="680" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="688" y1="325" x2="696" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="704" y1="325" x2="712" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="720" y1="325" x2="728" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="736" y1="325" x2="744" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="752" y1="325" x2="760" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="768" y1="325" x2="776" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="784" y1="325" x2="792" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="800" y1="325" x2="808" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="816" y1="325" x2="824" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="832" y1="325" x2="840" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="848" y1="325" x2="856" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="864" y1="325" x2="872" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="880" y1="325" x2="888" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="896" y1="325" x2="904" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<line x1="912" y1="325" x2="920" y2="317" stroke="#6B7C90" stroke-width="1.5"/>
+<rect x="430" y="344" width="490" height="84" rx="10" fill="#16202C"/>
+<rect x="100" y="344" width="310" height="84" rx="10" fill="#1463FF"/>
+<text x="128" y="398" font-size="34" font-weight="800" fill="#FFFFFF">4</text>
+<text x="168" y="395" font-size="23" font-weight="700" letter-spacing="1.5" fill="#FFFFFF">PUBLISH</text>
+<text x="450" y="380" font-size="16.5" font-weight="600" fill="#E6EDF3">One open database (ClickHouse) for everything above</text>
+<text x="450" y="404" font-size="15" fill="#9FB0C3">Model and readings together, on your own hardware</text>
+<rect x="430" y="438" width="490" height="84" rx="10" fill="#16202C"/>
+<rect x="100" y="438" width="310" height="84" rx="10" fill="#0EA5F5"/>
+<text x="128" y="492" font-size="34" font-weight="800" fill="#0B2A4A">3</text>
+<text x="168" y="489" font-size="23" font-weight="700" letter-spacing="1.5" fill="#0B2A4A">CLEAN</text>
+<text x="450" y="474" font-size="16.5" font-weight="600" fill="#E6EDF3">Find and fix bad readings: gaps, spikes, stuck values</text>
+<text x="450" y="498" font-size="15" fill="#9FB0C3">Every correction is recorded and can be undone</text>
+<rect x="430" y="532" width="490" height="84" rx="10" fill="#16202C"/>
+<rect x="100" y="532" width="310" height="84" rx="10" fill="#00D5F2"/>
+<text x="128" y="586" font-size="34" font-weight="800" fill="#0B2A4A">2</text>
+<text x="168" y="583" font-size="23" font-weight="700" letter-spacing="1.5" fill="#0B2A4A">MODEL</text>
+<text x="450" y="568" font-size="16.5" font-weight="600" fill="#E6EDF3">Spaces, equipment, meters and points, named one way</text>
+<text x="450" y="592" font-size="15" fill="#9FB0C3">Built in Postgres: what serves what, in Brick and ASHRAE 223</text>
+<rect x="430" y="626" width="490" height="84" rx="10" fill="#16202C"/>
+<rect x="100" y="626" width="310" height="84" rx="10" fill="#34D35A"/>
+<text x="128" y="680" font-size="34" font-weight="800" fill="#0B2A4A">1</text>
+<text x="168" y="677" font-size="23" font-weight="700" letter-spacing="1.5" fill="#0B2A4A">CONNECT</text>
+<text x="450" y="662" font-size="16.5" font-weight="600" fill="#E6EDF3">BACnet, Modbus, MQTT, Haystack, history files</text>
+<text x="450" y="686" font-size="15" fill="#9FB0C3">Plus space and equipment records from the systems you run</text>
+<path d="M62 112 H50 V290 H62" fill="none" stroke="#E6EDF3" stroke-width="2.5"/>
+<text transform="translate(36 201.0) rotate(-90)" text-anchor="middle" font-size="14" font-weight="700" letter-spacing="1.5" fill="#E6EDF3">BUILT ON IT</text>
+<path d="M62 344 H50 V710 H62" fill="none" stroke="#E6EDF3" stroke-width="2.5"/>
+<text transform="translate(36 527.0) rotate(-90)" text-anchor="middle" font-size="14" font-weight="700" letter-spacing="1.5" fill="#E6EDF3">PLENUM: THE DATA FOUNDATION</text>
+<text x="40" y="748" font-size="15" fill="#9FB0C3">Levels 1 to 4 are Plenum, worked with an AI assistant: it proposes, you review and say go.</text>
+<text x="40" y="770" font-size="15" fill="#9FB0C3">Levels 5 and 6 are yours to build, with any tool that can read the database.</text>
+</svg>

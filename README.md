@@ -52,6 +52,17 @@ meter and point is named the same way, tied to what it belongs to and what
 it serves, and its readings are checked and cleaned. Everything else is
 built on top of it.
 
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/data-foundation-levels-dark.svg">
+    <img src="docs/assets/data-foundation-levels.svg" alt="Six levels from building data to AI agents. Levels 1 to 4 are the data foundation Plenum builds: connect the sources, model them in Postgres, clean the readings, publish to ClickHouse. Levels 5 and 6, analysis and AI agents, are built on it." width="760">
+  </picture>
+</p>
+
+Plenum is the first four levels: it connects the sources, builds the
+model, cleans the readings and publishes the result. Analysis and AI
+agents are what you build on it, with whatever tools you choose.
+
 **Operations**
 
 - Dashboards and reports built once that work for every modeled building.
