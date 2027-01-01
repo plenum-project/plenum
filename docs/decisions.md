@@ -5522,3 +5522,21 @@ got there.
     `loop`.
   - **Not done:** working out usage per interval, guessing the mark from a
     point's samples, and leaving generation out of a total or adding it in.
+
+- **0.49.2: an icon for each page in the side panel (2027-01-01).** Asked for
+  by the maintainer, after a picture of the panel with and without them.
+  - **The name stays beside the icon.** Sixteen pages, several with close
+    names (Data sources, Data integration, Data quality; Model check, Point
+    check): no icon says which is which by itself. The icon helps the eye
+    find a page it already knows.
+  - **One line style, one colour.** Grey icons, the current page's in the
+    accent colour with its name, as the Help button's is drawn.
+  - **One column.** The pages under a title were set in from it (0.40.1).
+    With icons that made a ragged column, so every page starts at the same
+    place; the titles and the lines between groups still say what belongs
+    together.
+  - **No new library.** The icons are sixteen more from the set the Spatial
+    tree already uses, named one by one so only those are in the script
+    (about 3 kB more, 1 kB compressed).
+  - **Not done:** a panel that folds down to icons alone, and icons in the
+    narrow window's dropdown.

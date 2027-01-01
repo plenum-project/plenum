@@ -5,6 +5,23 @@ every release, with its migration, are in the table at the end of
 [`docs/runbook.md`](docs/runbook.md). Releases before 0.24.0 are described
 there and in [`docs/decisions.md`](docs/decisions.md).
 
+## 0.49.2
+
+Every page in the side panel has an icon in front of its name.
+
+- **Sixteen icons, one for each page**, from Home to Diagnostics. The names
+  stay: an icon alone does not say "Data integration". The icons are grey,
+  and the icon of the page you are on turns the accent colour with its name.
+- **The icons stand in one column.** The pages under MODEL and POINT DATA
+  were set in from their heading; now every page starts at the same place,
+  and the headings and lines keep the groups apart.
+- The icons come from the icon set Plenum already uses in the Spatial tree,
+  so nothing new is installed. The panel is as wide as before, and a narrow
+  window still shows the dropdown.
+
+Web app only. No migration, nothing needs publishing again, and the node
+packages are unchanged but for the version number.
+
 ## 0.49.1
 
 A point says whether it is a running total, a meter says whether it measures
