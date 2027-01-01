@@ -3573,15 +3573,23 @@ table.points-all th {
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.side .side-title ~ a {
-  padding-left: 20px;
-}
+/* every page has an icon in front of its name (0.49.2), and the icons stand
+   in one column: the pages under a title are no longer set in from it */
 .side a {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 9px;
   padding: 6px 10px;
   border-radius: var(--r);
   color: var(--ink);
   font-weight: 500;
+}
+.side a svg {
+  flex: none;
+  color: var(--muted);
+}
+.side a.active svg {
+  color: var(--accent);
 }
 .side a:hover {
   background: var(--idle-bg);
@@ -3830,7 +3838,7 @@ button.primary:disabled {
 }
 .side a .side-mark {
   display: inline-block;
-  margin-left: 6px;
+  margin-left: auto;
   min-width: 16px;
   padding: 0 5px;
   border-radius: 999px;

@@ -19,6 +19,24 @@ import Activity from "./pages/Activity";
 import Ask from "./pages/Ask";
 import Diagnostics, { DIAGNOSTICS_CHANGED } from "./pages/Diagnostics";
 import Wiki from "./pages/Wiki";
+import {
+  BookOpen,
+  BrushCleaning,
+  Building2,
+  ChartLine,
+  Fan,
+  Gauge,
+  History as HistoryIcon,
+  House,
+  Link2,
+  ListChecks,
+  MessageCircleQuestionMark,
+  Plug,
+  Settings as SettingsIcon,
+  ShieldCheck,
+  Stethoscope,
+  Upload,
+} from "lucide-react";
 import HelpButton from "./Help";
 import Tips from "./Tips";
 import { Loading } from "./States";
@@ -26,32 +44,33 @@ import { Loading } from "./States";
 // The main workflows: every one of them in view down the left side, in the
 // order the work goes (decisions 2026-12-07; a dropdown up top before that,
 // and still on a narrow window). What is inside each one is that workflow's
-// own navigation.
+// own navigation. Each has an icon in front of its name down the side
+// (0.49.2): the name stays, since no picture says "Data integration".
 const WORKFLOWS = [
-  { key: "home", label: "Home", home: "/home", match: ["/home"], group: "" },
-  { key: "spatial", label: "Spatial", home: "/tree", match: ["/tree"], group: "Model" },
-  { key: "mechanical", label: "Mechanical", home: "/mechanical", match: ["/mechanical"], group: "Model" },
-  { key: "utilities", label: "Utilities", home: "/utilities", match: ["/utilities"], group: "Model" },
-  { key: "wiki", label: "Wiki", home: "/wiki", match: ["/wiki"], group: "Model" },
+  { key: "home", icon: House, label: "Home", home: "/home", match: ["/home"], group: "" },
+  { key: "spatial", icon: Building2, label: "Spatial", home: "/tree", match: ["/tree"], group: "Model" },
+  { key: "mechanical", icon: Fan, label: "Mechanical", home: "/mechanical", match: ["/mechanical"], group: "Model" },
+  { key: "utilities", icon: Gauge, label: "Utilities", home: "/utilities", match: ["/utilities"], group: "Model" },
+  { key: "wiki", icon: BookOpen, label: "Wiki", home: "/wiki", match: ["/wiki"], group: "Model" },
   // was "Ontology check" (0.17.7 to 0.46.0); the old address still opens it
-  { key: "ontology", label: "Model check", home: "/model-check", match: ["/model-check", "/ontology-check"], group: "Model" },
+  { key: "ontology", icon: ShieldCheck, label: "Model check", home: "/model-check", match: ["/model-check", "/ontology-check"], group: "Model" },
   // the data's path: where it comes from, how it is joined to the model, how
   // good it is, then what is published
-  { key: "datasources", label: "Data sources", home: "/datasources", match: ["/datasources"], group: "Point data" },
-  { key: "integration", label: "Data integration", home: "/integration", match: ["/integration"], group: "Point data" },
-  { key: "quality", label: "Data quality", home: "/quality", match: ["/quality"], group: "Point data" },
-  { key: "trends", label: "Trends", home: "/trends", match: ["/trends"], group: "Point data" },
+  { key: "datasources", icon: Plug, label: "Data sources", home: "/datasources", match: ["/datasources"], group: "Point data" },
+  { key: "integration", icon: Link2, label: "Data integration", home: "/integration", match: ["/integration"], group: "Point data" },
+  { key: "quality", icon: BrushCleaning, label: "Data quality", home: "/quality", match: ["/quality"], group: "Point data" },
+  { key: "trends", icon: ChartLine, label: "Trends", home: "/trends", match: ["/trends"], group: "Point data" },
   // what wants a person on the points once they are integrated (0.46.1; was
   // Needs attention on Data integration's Points tab, 0.45.3 to 0.46.0)
-  { key: "pointcheck", label: "Point check", home: "/point-check", match: ["/point-check"], group: "Point data" },
-  { key: "publish", label: "Publish", home: "/publish", match: ["/publish"], group: " " },
+  { key: "pointcheck", icon: ListChecks, label: "Point check", home: "/point-check", match: ["/point-check"], group: "Point data" },
+  { key: "publish", icon: Upload, label: "Publish", home: "/publish", match: ["/publish"], group: " " },
   // questions answered from what is published (0.46.0): every signed-in user's
-  { key: "ask", label: "Ask", home: "/ask", match: ["/ask"], group: " " },
+  { key: "ask", icon: MessageCircleQuestionMark, label: "Ask", home: "/ask", match: ["/ask"], group: " " },
   // who changed what (0.26.0)
-  { key: "activity", label: "Activity", home: "/activity", match: ["/activity"], group: " " },
-  { key: "settings", label: "Settings", home: "/settings", match: ["/settings"], group: " " },
+  { key: "activity", icon: HistoryIcon, label: "Activity", home: "/activity", match: ["/activity"], group: " " },
+  { key: "settings", icon: SettingsIcon, label: "Settings", home: "/settings", match: ["/settings"], group: " " },
   // how the install itself is doing (0.24.0): an admin's, and so only in an admin's menu
-  { key: "diagnostics", label: "Diagnostics", home: "/diagnostics", match: ["/diagnostics"], group: " ", admin: true },
+  { key: "diagnostics", icon: Stethoscope, label: "Diagnostics", home: "/diagnostics", match: ["/diagnostics"], group: " ", admin: true },
 ];
 const GROUPS = [...new Set(WORKFLOWS.map((w) => w.group))];
 const workflowsFor = (me: Me | null) => WORKFLOWS.filter((w) => !("admin" in w && w.admin) || can(me, "admin"));
@@ -69,6 +88,7 @@ function SideNav({ me, warnings }: { me: Me; warnings: number }) {
             .filter((w) => w.group === g)
             .map((w) => (
               <NavLink key={w.key} to={w.home}>
+                <w.icon size={16} strokeWidth={1.75} aria-hidden="true" />
                 {w.label}
                 {w.key === "diagnostics" && warnings ? (
                   <span className="side-mark" title={`${warnings} ${warnings === 1 ? "warning" : "warnings"}`}>
